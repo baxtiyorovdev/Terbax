@@ -1,0 +1,343 @@
+import { Theme } from "../theme.slint";
+import { SftpEntry, TransferItem } from "../models.slint";
+import { AppButton } from "../components/button.slint";
+import { StatusIndicator } from "../components/status_indicator.slint";
+
+component FilePane inherits Rectangle {
+    in property <string> title;
+    in property <string> current-path;
+    in property <[SftpEntry]> entries: [];
+    in property <bool> compact: false;
+    callback entry-activated(string);
+    callback action-triggered(string);
+
+    background: Theme.bg-surface;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    border-radius: Theme.radius-md;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Pane header + path breadcrumb
+        HorizontalLayout {
+            padding: Theme.space-sm;
+            spacing: Theme.space-sm;
+            alignment: space-between;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+
+                Text {
+                    text: root.title;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-2xs;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: root.current-path;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-xs;
+                    font-family: "Consolas";
+                    overflow: elide;
+                }
+            }
+
+            AppButton {
+                label: "New Folder";
+                variant: "ghost";
+                size: "sm";
+                clicked => { root.action-triggered("mkdir:" + root.title); }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border-subtle;
+        }
+
+        // File rows
+        Flickable {
+            vertical-stretch: 1;
+            content-height: rows.preferred-height;
+
+            rows := VerticalLayout {
+                width: parent.width;
+                padding: 4px;
+                spacing: 2px;
+
+                for entry in root.entries : Rectangle {
+                    height: root.compact ? 42px : 32px;
+                    border-radius: Theme.radius-xs;
+                    background: entry-touch.has-hover ? Theme.bg-hover : transparent;
+
+                    entry-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.entry-activated(entry.name); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: Theme.space-sm;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 8px;
+
+                            Text {
+                                text: entry.is-dir ? "DIR" : "FIL";
+                                color: entry.is-dir ? Theme.accent-text : Theme.text-muted;
+                                font-size: Theme.font-2xs;
+                                font-family: "Consolas";
+                                font-weight: 700;
+                                width: 24px;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: entry.name;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-sm;
+                                font-weight: entry.is-dir ? 600 : 400;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+
+                            if !root.compact : Text {
+                                text: entry.permissions;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-2xs;
+                                font-family: "Consolas";
+                                width: 76px;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: entry.size;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-xs;
+                                font-family: "Consolas";
+                                width: 58px;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+
+                            if !root.compact : Text {
+                                text: entry.modified;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                width: 76px;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component SftpPage inherits VerticalLayout {
+    in property <string> connected-host: "prod-api-eu-01 (deploy@10.24.0.12)";
+    in property <string> local-path: "~/projects/terbax-releases";
+    in property <string> remote-path: "/srv/app/releases/current";
+    in property <[SftpEntry]> local-entries: [];
+    in property <[SftpEntry]> remote-entries: [];
+    in property <[TransferItem]> transfers: [];
+    in property <bool> compact: false;
+
+    // On mobile/compact: 0 = Remote, 1 = Local
+    in-out property <int> mobile-pane: 0;
+
+    callback upload-clicked();
+    callback download-clicked();
+    callback entry-clicked(string);
+    callback pane-action(string);
+
+    padding: root.compact ? Theme.space-md : Theme.space-lg;
+    spacing: Theme.space-md;
+
+    // Header strip
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+
+            StatusIndicator {
+                status: 1;
+                pill: true;
+                y: (parent.height - self.height) / 2;
+            }
+
+            VerticalLayout {
+                spacing: 1px;
+
+                Text {
+                    text: "SFTP Browser";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-md;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: root.connected-host;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    font-family: "Consolas";
+                    overflow: elide;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+
+            AppButton {
+                label: "Upload";
+                glyph: "↑";
+                variant: "primary";
+                size: "sm";
+                touch-friendly: root.compact;
+                clicked => { root.upload-clicked(); }
+            }
+
+            AppButton {
+                label: "Download";
+                glyph: "↓";
+                variant: "secondary";
+                size: "sm";
+                touch-friendly: root.compact;
+                clicked => { root.download-clicked(); }
+            }
+        }
+    }
+
+    // Mobile pane toggle
+    if root.compact : HorizontalLayout {
+        spacing: Theme.space-xs;
+
+        AppButton {
+            horizontal-stretch: 1;
+            label: "Remote";
+            variant: root.mobile-pane == 0 ? "primary" : "secondary";
+            touch-friendly: true;
+            clicked => { root.mobile-pane = 0; }
+        }
+
+        AppButton {
+            horizontal-stretch: 1;
+            label: "Local";
+            variant: root.mobile-pane == 1 ? "primary" : "secondary";
+            touch-friendly: true;
+            clicked => { root.mobile-pane = 1; }
+        }
+    }
+
+    // Dual-pane desktop view
+    if !root.compact : HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: Theme.space-md;
+
+        FilePane {
+            horizontal-stretch: 1;
+            title: "LOCAL FILESYSTEM";
+            current-path: root.local-path;
+            entries: root.local-entries;
+            entry-activated(name) => { root.entry-clicked("local:" + name); }
+            action-triggered(act) => { root.pane-action(act); }
+        }
+
+        FilePane {
+            horizontal-stretch: 1;
+            title: "REMOTE SFTP";
+            current-path: root.remote-path;
+            entries: root.remote-entries;
+            entry-activated(name) => { root.entry-clicked("remote:" + name); }
+            action-triggered(act) => { root.pane-action(act); }
+        }
+    }
+
+    // Single-pane mobile view
+    if root.compact && root.mobile-pane == 0 : FilePane {
+        vertical-stretch: 1;
+        title: "REMOTE SFTP";
+        current-path: root.remote-path;
+        entries: root.remote-entries;
+        compact: true;
+        entry-activated(name) => { root.entry-clicked("remote:" + name); }
+        action-triggered(act) => { root.pane-action(act); }
+    }
+
+    if root.compact && root.mobile-pane == 1 : FilePane {
+        vertical-stretch: 1;
+        title: "LOCAL FILESYSTEM";
+        current-path: root.local-path;
+        entries: root.local-entries;
+        compact: true;
+        entry-activated(name) => { root.entry-clicked("local:" + name); }
+        action-triggered(act) => { root.pane-action(act); }
+    }
+
+    // Transfer queue strip
+    Rectangle {
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+        border-radius: Theme.radius-md;
+
+        VerticalLayout {
+            padding: Theme.space-sm;
+            spacing: 4px;
+
+            Text {
+                text: "TRANSFER QUEUE";
+                color: Theme.text-muted;
+                font-size: Theme.font-2xs;
+                font-weight: 700;
+            }
+
+            for item in root.transfers : HorizontalLayout {
+                spacing: Theme.space-md;
+                alignment: space-between;
+                min-height: 24px;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+
+                    Text {
+                        text: item.direction;
+                        color: Theme.accent-text;
+                        font-size: Theme.font-xs;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: item.name;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-xs;
+                        font-family: "Consolas";
+                        overflow: elide;
+                    }
+                }
+
+                Text {
+                    text: item.size + " · " + item.progress + " · " + item.status;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                }
+            }
+        }
+    }
+}

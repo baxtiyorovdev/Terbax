@@ -1,0 +1,121 @@
+// Pure declarative view-model structs for the Terbax Slint UI.
+// No domain logic or service coupling here; populated by UI adapters from real local storage.
+
+export struct HostItem {
+    id: string,
+    name: string,
+    hostname: string,
+    port: int,
+    username: string,
+    group-id: string,
+    group: string,
+    tags: string,
+    tags-csv: string,
+    // 0 = Password, 1 = SSH Key, 2 = SSH Agent, 3 = Keyboard-Interactive
+    auth-code: int,
+    auth-type: string,
+    key-id: string,
+    key-name: string,
+    has-saved-password: bool,
+    // 0 = idle/disconnected, 1 = connected, 2 = connecting, 3 = error
+    status: int,
+    status-label: string,
+    active-sessions: int,
+    last-connected: string,
+    created-at: string,
+    updated-at: string,
+    notes: string,
+    favorite: bool,
+}
+
+export struct ActiveSessionItem {
+    tab-index: int,
+    session-id: string,
+    host-id: string,
+    title: string,
+    endpoint: string,
+    // 0 = disconnected, 1 = connected, 2 = connecting/reconnecting, 3 = error
+    status: int,
+    status-label: string,
+}
+
+export struct GroupItem {
+    id: string,
+    name: string,
+    description: string,
+    host-count: int,
+    online-count: int,
+}
+
+export struct SshKeyItem {
+    id: string,
+    name: string,
+    algorithm: string,
+    algorithm-full: string,
+    bits: string,
+    fingerprint: string,
+    public-key: string,
+    comment: string,
+    created-at: string,
+    has-private-key: bool,
+    passphrase-protected: bool,
+    storage-backend: string,
+    host-count: int,
+}
+
+export struct KeyHostLinkItem {
+    host-id: string,
+    host-name: string,
+    endpoint: string,
+    associated: bool,
+}
+
+export struct TabItem {
+    id: string,
+    label: string,
+    subtitle: string,
+    // 0 = offline, 1 = online, 2 = connecting, 3 = error, -1 = none
+    status: int,
+    closable: bool,
+}
+
+export struct TerminalSpanItem {
+    text: string,
+    start-col: int,
+    col-len: int,
+    fg: color,
+    bg: color,
+    has-bg: bool,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strikethrough: bool,
+}
+
+export struct TerminalRowItem {
+    spans: [TerminalSpanItem],
+}
+
+export struct TerminalLine {
+    prefix: string,
+    text: string,
+    // 0 = normal, 1 = prompt/accent, 2 = muted, 3 = success, 4 = warning/error
+    tone: int,
+}
+
+export struct SftpEntry {
+    name: string,
+    is-dir: bool,
+    size: string,
+    permissions: string,
+    modified: string,
+    owner: string,
+}
+
+export struct TransferItem {
+    name: string,
+    direction: string,
+    size: string,
+    progress: string,
+    status: string,
+}

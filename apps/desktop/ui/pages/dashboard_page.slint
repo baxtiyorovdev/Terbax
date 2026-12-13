@@ -1,0 +1,562 @@
+import { Theme } from "../theme.slint";
+import { HostItem, GroupItem, ActiveSessionItem } from "../models.slint";
+import { AppButton } from "../components/button.slint";
+import { StatusIndicator } from "../components/status_indicator.slint";
+import { ServerCard } from "../components/server_card.slint";
+import { ServerListItem } from "../components/server_list_item.slint";
+import { EmptyState } from "../components/empty_state.slint";
+
+component StatTile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> caption;
+
+    background: Theme.bg-surface;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    border-radius: Theme.radius-md;
+    min-height: 76px;
+
+    VerticalLayout {
+        padding: Theme.space-md;
+        spacing: 2px;
+        alignment: space-between;
+
+        Text {
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: Theme.font-2xs;
+            font-weight: 600;
+        }
+
+        Text {
+            text: root.value;
+            color: Theme.text-primary;
+            font-size: Theme.font-xl;
+            font-weight: 700;
+        }
+
+        Text {
+            text: root.caption;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+    }
+}
+
+export component DashboardPage inherits Flickable {
+    in property <[HostItem]> favorite-hosts: [];
+    in property <[HostItem]> recent-hosts: [];
+    in property <[GroupItem]> groups: [];
+    in property <[ActiveSessionItem]> active-session-items: [];
+    in property <int> total-hosts: 0;
+    in property <int> connected-sessions: 0;
+    in property <int> active-sessions: 0;
+    in property <int> key-count: 0;
+    in property <int> group-count: 0;
+    in property <bool> compact: false;
+
+    callback add-server-clicked();
+    callback open-server-list();
+    callback open-groups();
+    callback open-group(string);
+    callback open-terminal();
+    callback focus-session(int);
+    callback disconnect-session(int);
+    callback reconnect-session(int);
+    callback close-session(int);
+    callback connect-host(string);
+    callback inspect-host(string);
+    callback edit-host(string);
+    callback duplicate-host(string);
+    callback delete-host(string);
+    callback toggle-favorite(string);
+
+    content-height: body.preferred-height;
+
+    body := VerticalLayout {
+        width: parent.width;
+        padding: root.compact ? Theme.space-md : Theme.space-lg;
+        spacing: Theme.space-lg;
+
+        // Header + quick actions
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            alignment: space-between;
+
+            VerticalLayout {
+                spacing: 2px;
+
+                Text {
+                    text: "Dashboard";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-lg;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "Saved servers, favorite hosts, server groups, and live active SSH sessions.";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    overflow: elide;
+                }
+            }
+
+            if !root.compact : HorizontalLayout {
+                spacing: Theme.space-xs;
+
+                AppButton {
+                    label: "All Servers";
+                    variant: "secondary";
+                    size: "sm";
+                    clicked => { root.open-server-list(); }
+                }
+
+                AppButton {
+                    label: "Add Server";
+                    glyph: "+";
+                    variant: "primary";
+                    size: "sm";
+                    clicked => { root.add-server-clicked(); }
+                }
+            }
+        }
+
+        if root.compact : HorizontalLayout {
+            spacing: Theme.space-xs;
+
+            AppButton {
+                horizontal-stretch: 1;
+                label: "Add Server";
+                glyph: "+";
+                variant: "primary";
+                touch-friendly: true;
+                clicked => { root.add-server-clicked(); }
+            }
+
+            AppButton {
+                horizontal-stretch: 1;
+                label: "Terminal";
+                glyph: ">_";
+                variant: "secondary";
+                touch-friendly: true;
+                clicked => { root.open-terminal(); }
+            }
+        }
+
+        // Metric tiles (4-across on desktop, 2x2 on compact)
+        if !root.compact : HorizontalLayout {
+            spacing: Theme.space-sm;
+
+            StatTile {
+                horizontal-stretch: 1;
+                label: "SAVED SERVERS";
+                value: root.total-hosts;
+                caption: root.favorite-hosts.length + " favorite";
+            }
+
+            StatTile {
+                horizontal-stretch: 1;
+                label: "ACTIVE SESSIONS";
+                value: root.active-sessions;
+                caption: root.connected-sessions + " connected now";
+            }
+
+            StatTile {
+                horizontal-stretch: 1;
+                label: "SERVER GROUPS";
+                value: root.group-count;
+                caption: "Local storage groups";
+            }
+
+            StatTile {
+                horizontal-stretch: 1;
+                label: "SSH KEYS";
+                value: root.key-count;
+                caption: "Managed identities";
+            }
+        }
+
+        if root.compact : VerticalLayout {
+            spacing: Theme.space-xs;
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                StatTile {
+                    horizontal-stretch: 1;
+                    label: "SERVERS";
+                    value: root.total-hosts;
+                    caption: root.favorite-hosts.length + " favorite";
+                }
+                StatTile {
+                    horizontal-stretch: 1;
+                    label: "ACTIVE";
+                    value: root.active-sessions;
+                    caption: root.connected-sessions + " connected";
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                StatTile {
+                    horizontal-stretch: 1;
+                    label: "GROUPS";
+                    value: root.group-count;
+                    caption: "Saved groups";
+                }
+                StatTile {
+                    horizontal-stretch: 1;
+                    label: "SSH KEYS";
+                    value: root.key-count;
+                    caption: "Identities";
+                }
+            }
+        }
+
+        // First-run empty state when no servers have been saved yet
+        if root.total-hosts == 0 : EmptyState {
+            glyph: "SSH";
+            title: "No saved servers yet";
+            description: "Add your first SSH server to save connection details locally and connect with one click.";
+            action-label: "+ Add First Server";
+            touch-friendly: root.compact;
+            action-clicked => { root.add-server-clicked(); }
+        }
+
+        // Active Sessions status panel (derived strictly from live sessions — zero background pings)
+        VerticalLayout {
+            spacing: Theme.space-sm;
+
+            HorizontalLayout {
+                alignment: space-between;
+
+                Text {
+                    text: "Active Sessions (" + root.active-session-items.length + ")";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-md;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                if root.active-session-items.length > 0 : AppButton {
+                    label: "Open Terminal →";
+                    variant: "ghost";
+                    size: "sm";
+                    clicked => { root.open-terminal(); }
+                }
+            }
+
+            if root.active-session-items.length == 0 : Rectangle {
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                border-radius: Theme.radius-md;
+                min-height: 52px;
+
+                HorizontalLayout {
+                    padding: Theme.space-md;
+                    spacing: Theme.space-sm;
+                    alignment: space-between;
+
+                    Text {
+                        text: "No active SSH sessions. Click Connect on any server to start an interactive terminal.";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if root.active-session-items.length > 0 : VerticalLayout {
+                spacing: Theme.space-xs;
+
+                for sess in root.active-session-items : Rectangle {
+                    background: Theme.bg-surface;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    border-radius: Theme.radius-sm;
+                    min-height: 48px;
+
+                    HorizontalLayout {
+                        padding-left: Theme.space-md;
+                        padding-right: Theme.space-sm;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: Theme.space-sm;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: Theme.space-sm;
+
+                            StatusIndicator {
+                                status: sess.status;
+                                label: sess.status-label;
+                                pill: true;
+                                y: (parent.height - self.height) / 2;
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 1px;
+
+                                Text {
+                                    text: sess.title;
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-sm;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: sess.endpoint;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    font-family: "Consolas";
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            AppButton {
+                                label: "Focus";
+                                variant: "secondary";
+                                size: "sm";
+                                clicked => { root.focus-session(sess.tab-index); }
+                            }
+
+                            if sess.status == 1 : AppButton {
+                                label: "Disconnect";
+                                variant: "ghost";
+                                size: "sm";
+                                clicked => { root.disconnect-session(sess.tab-index); }
+                            }
+
+                            if sess.status == 0 || sess.status == 3 : AppButton {
+                                label: "Reconnect";
+                                variant: "primary";
+                                size: "sm";
+                                clicked => { root.reconnect-session(sess.tab-index); }
+                            }
+
+                            AppButton {
+                                label: "✕";
+                                variant: "ghost";
+                                size: "sm";
+                                clicked => { root.close-session(sess.tab-index); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Favorite Servers
+        if root.total-hosts > 0 : VerticalLayout {
+            spacing: Theme.space-sm;
+
+            HorizontalLayout {
+                alignment: space-between;
+
+                Text {
+                    text: "Favorite Servers (" + root.favorite-hosts.length + ")";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-md;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                AppButton {
+                    label: "View All Servers →";
+                    variant: "ghost";
+                    size: "sm";
+                    clicked => { root.open-server-list(); }
+                }
+            }
+
+            if root.favorite-hosts.length == 0 : Rectangle {
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                border-radius: Theme.radius-md;
+                min-height: 48px;
+
+                HorizontalLayout {
+                    padding: Theme.space-md;
+                    Text {
+                        text: "Star any server (☆) to pin it here for quick one-click access.";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if root.favorite-hosts.length > 0 : VerticalLayout {
+                spacing: Theme.space-sm;
+
+                for host in root.favorite-hosts : ServerCard {
+                    host: host;
+                    touch-friendly: root.compact;
+                    connect-clicked(id) => { root.connect-host(id); }
+                    details-clicked(id) => { root.inspect-host(id); }
+                    favorite-toggled(id) => { root.toggle-favorite(id); }
+                    edit-clicked(id) => { root.edit-host(id); }
+                    duplicate-clicked(id) => { root.duplicate-host(id); }
+                    delete-clicked(id) => { root.delete-host(id); }
+                }
+            }
+        }
+
+        // Recently Connected Servers
+        if root.total-hosts > 0 : VerticalLayout {
+            spacing: Theme.space-sm;
+
+            Text {
+                text: "Recently Connected (" + root.recent-hosts.length + ")";
+                color: Theme.text-primary;
+                font-size: Theme.font-md;
+                font-weight: 600;
+            }
+
+            if root.recent-hosts.length == 0 : Rectangle {
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                border-radius: Theme.radius-md;
+                min-height: 48px;
+
+                HorizontalLayout {
+                    padding: Theme.space-md;
+                    Text {
+                        text: "Servers you connect to will appear here ordered by most recent connection.";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if root.recent-hosts.length > 0 : VerticalLayout {
+                spacing: Theme.space-xs;
+
+                for host in root.recent-hosts : ServerListItem {
+                    host: host;
+                    compact: root.compact;
+                    connect-clicked(id) => { root.connect-host(id); }
+                    details-clicked(id) => { root.inspect-host(id); }
+                    favorite-toggled(id) => { root.toggle-favorite(id); }
+                    edit-clicked(id) => { root.edit-host(id); }
+                    duplicate-clicked(id) => { root.duplicate-host(id); }
+                    delete-clicked(id) => { root.delete-host(id); }
+                }
+            }
+        }
+
+        // Server Groups overview
+        VerticalLayout {
+            spacing: Theme.space-sm;
+
+            HorizontalLayout {
+                alignment: space-between;
+
+                Text {
+                    text: "Server Groups (" + root.groups.length + ")";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-md;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                AppButton {
+                    label: "Manage Groups →";
+                    variant: "ghost";
+                    size: "sm";
+                    clicked => { root.open-groups(); }
+                }
+            }
+
+            if root.groups.length == 0 : Rectangle {
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                border-radius: Theme.radius-md;
+                min-height: 48px;
+
+                HorizontalLayout {
+                    padding: Theme.space-md;
+                    Text {
+                        text: "No server groups yet. Create groups to organize servers by environment or cluster.";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if root.groups.length > 0 : VerticalLayout {
+                spacing: Theme.space-xs;
+
+                for grp in root.groups : Rectangle {
+                    background: grp-touch.has-hover ? Theme.bg-hover : Theme.bg-surface;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    border-radius: Theme.radius-sm;
+                    min-height: 44px;
+
+                    grp-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-group(grp.id); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: Theme.space-md;
+                        padding-right: Theme.space-md;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 1px;
+
+                            Text {
+                                text: grp.name;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-sm;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+
+                            if grp.description != "" : Text {
+                                text: grp.description;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-2xs;
+                                overflow: elide;
+                            }
+                        }
+
+                        Text {
+                            text: grp.host-count + (grp.host-count == 1 ? " server" : " servers")
+                                + (grp.online-count > 0 ? " · " + grp.online-count + " active" : "");
+                            color: grp.online-count > 0 ? Theme.status-online : Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

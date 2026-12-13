@@ -1,0 +1,83 @@
+import { Theme } from "../theme.slint";
+
+// Reusable labeled multiline text input styled with Terbax theme tokens.
+export component AppMultilineInput inherits VerticalLayout {
+    in property <string> label: "";
+    in-out property <string> text: "";
+    in property <string> placeholder: "";
+    in property <string> helper: "";
+    in property <string> error-text: "";
+    in property <bool> read-only: false;
+    in property <bool> monospace: true;
+    in property <length> box-height: 96px;
+    callback edited(string);
+
+    spacing: 4px;
+
+    if root.label != "" : Text {
+        text: root.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+        font-weight: 600;
+    }
+
+    Rectangle {
+        height: root.box-height;
+        border-radius: Theme.radius-sm;
+        background: root.read-only ? Theme.bg-surface-elevated : Theme.bg-input;
+        border-width: 1px;
+        border-color: root.error-text != "" ? Theme.status-error
+            : (editor.has-focus ? Theme.border-focus : Theme.border-subtle);
+        clip: true;
+
+        Flickable {
+            x: 8px;
+            y: 6px;
+            width: parent.width - 16px;
+            height: parent.height - 12px;
+            content-height: Math.max(parent.height - 12px, editor.preferred-height);
+
+            if root.text == "" && root.placeholder != "" : Text {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                text: root.placeholder;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                font-family: root.monospace ? "Consolas" : "";
+                wrap: word-wrap;
+            }
+
+            editor := TextInput {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: Math.max(parent.height, self.preferred-height);
+                text <=> root.text;
+                color: Theme.text-primary;
+                selection-background-color: Theme.accent-soft;
+                selection-foreground-color: Theme.text-primary;
+                font-size: Theme.font-xs;
+                font-family: root.monospace ? "Consolas" : "";
+                single-line: false;
+                wrap: word-wrap;
+                read-only: root.read-only;
+                edited => {
+                    root.edited(self.text);
+                }
+            }
+        }
+    }
+
+    if root.error-text != "" : Text {
+        text: root.error-text;
+        color: Theme.status-error;
+        font-size: Theme.font-xs;
+    }
+
+    if root.error-text == "" && root.helper != "" : Text {
+        text: root.helper;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+    }
+}

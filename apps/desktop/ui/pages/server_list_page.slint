@@ -1,0 +1,298 @@
+import { Theme } from "../theme.slint";
+import { HostItem, GroupItem } from "../models.slint";
+import { AppButton } from "../components/button.slint";
+import { IconButton } from "../components/icon_button.slint";
+import { ServerCard } from "../components/server_card.slint";
+import { ServerListItem } from "../components/server_list_item.slint";
+import { EmptyState } from "../components/empty_state.slint";
+
+component FilterChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 26px;
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.accent-soft : (chip-touch.has-hover ? Theme.bg-hover : Theme.bg-surface);
+    border-width: 1px;
+    border-color: root.active ? Theme.border-focus : Theme.border-subtle;
+
+    chip-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.label;
+            color: root.active ? Theme.accent-text : Theme.text-secondary;
+            font-size: Theme.font-xs;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component ServerListPage inherits Flickable {
+    in property <[HostItem]> hosts: [];
+    in property <[GroupItem]> groups: [];
+    in property <int> total-host-count: 0;
+    in property <string> selected-host-id: "";
+    // 0 = all, 1 = active sessions, 2 = favorites, 3 = recent
+    in-out property <int> filter-mode: 0;
+    // "" = all groups, "__unassigned__" = unassigned, or real GroupId
+    in-out property <string> group-filter-id: "";
+    // 0 = Name A-Z, 1 = Name Z-A, 2 = Recently Connected, 3 = Recently Updated, 4 = Hostname, 5 = Port
+    in-out property <int> sort-mode: 0;
+    in-out property <bool> grid-view: false;
+    in property <bool> compact: false;
+
+    callback filter-changed(int);
+    callback group-filter-changed(string);
+    callback sort-changed(int);
+    callback clear-filters();
+    callback add-server-clicked();
+    callback connect-host(string);
+    callback inspect-host(string);
+    callback edit-host(string);
+    callback duplicate-host(string);
+    callback delete-host(string);
+    callback toggle-favorite(string);
+
+    content-height: body.preferred-height;
+
+    body := VerticalLayout {
+        width: parent.width;
+        padding: root.compact ? Theme.space-md : Theme.space-lg;
+        spacing: Theme.space-md;
+
+        // Primary toolbar: status/category filters + view switcher + Add Server
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+
+                FilterChip {
+                    label: "All (" + root.total-host-count + ")";
+                    active: root.filter-mode == 0;
+                    clicked => {
+                        root.filter-mode = 0;
+                        root.filter-changed(0);
+                    }
+                }
+
+                FilterChip {
+                    label: "Favorites";
+                    active: root.filter-mode == 2;
+                    clicked => {
+                        root.filter-mode = 2;
+                        root.filter-changed(2);
+                    }
+                }
+
+                FilterChip {
+                    label: "Active";
+                    active: root.filter-mode == 1;
+                    clicked => {
+                        root.filter-mode = 1;
+                        root.filter-changed(1);
+                    }
+                }
+
+                FilterChip {
+                    label: "Recent";
+                    active: root.filter-mode == 3;
+                    clicked => {
+                        root.filter-mode = 3;
+                        root.filter-changed(3);
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+
+                if !root.compact : IconButton {
+                    glyph: "≡";
+                    active: !root.grid-view;
+                    clicked => { root.grid-view = false; }
+                }
+
+                if !root.compact : IconButton {
+                    glyph: "⊞";
+                    active: root.grid-view;
+                    clicked => { root.grid-view = true; }
+                }
+
+                AppButton {
+                    label: root.compact ? "Add" : "Add Server";
+                    glyph: "+";
+                    variant: "primary";
+                    size: "sm";
+                    touch-friendly: root.compact;
+                    clicked => { root.add-server-clicked(); }
+                }
+            }
+        }
+
+        // Secondary toolbar: Sort controls + Group filter chips
+        VerticalLayout {
+            spacing: Theme.space-xs;
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: start;
+
+                Text {
+                    text: "Sort:";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                FilterChip {
+                    label: "Name A–Z";
+                    active: root.sort-mode == 0;
+                    clicked => {
+                        root.sort-mode = 0;
+                        root.sort-changed(0);
+                    }
+                }
+
+                FilterChip {
+                    label: "Name Z–A";
+                    active: root.sort-mode == 1;
+                    clicked => {
+                        root.sort-mode = 1;
+                        root.sort-changed(1);
+                    }
+                }
+
+                FilterChip {
+                    label: "Recent";
+                    active: root.sort-mode == 2;
+                    clicked => {
+                        root.sort-mode = 2;
+                        root.sort-changed(2);
+                    }
+                }
+
+                if !root.compact : FilterChip {
+                    label: "Hostname";
+                    active: root.sort-mode == 4;
+                    clicked => {
+                        root.sort-mode = 4;
+                        root.sort-changed(4);
+                    }
+                }
+
+                if !root.compact : FilterChip {
+                    label: "Port";
+                    active: root.sort-mode == 5;
+                    clicked => {
+                        root.sort-mode = 5;
+                        root.sort-changed(5);
+                    }
+                }
+            }
+
+            if root.groups.length > 0 : HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: start;
+
+                Text {
+                    text: "Group:";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                FilterChip {
+                    label: "All Groups";
+                    active: root.group-filter-id == "";
+                    clicked => {
+                        root.group-filter-id = "";
+                        root.group-filter-changed("");
+                    }
+                }
+
+                FilterChip {
+                    label: "Unassigned";
+                    active: root.group-filter-id == "__unassigned__";
+                    clicked => {
+                        root.group-filter-id = "__unassigned__";
+                        root.group-filter-changed("__unassigned__");
+                    }
+                }
+
+                for grp in root.groups : FilterChip {
+                    label: grp.name;
+                    active: root.group-filter-id == grp.id;
+                    clicked => {
+                        root.group-filter-id = grp.id;
+                        root.group-filter-changed(grp.id);
+                    }
+                }
+            }
+        }
+
+        // Empty state: no saved servers at all
+        if root.total-host-count == 0 : EmptyState {
+            glyph: "SSH";
+            title: "No saved servers";
+            description: "Your server inventory is empty. Add your first SSH server to get started.";
+            action-label: "Add Server";
+            touch-friendly: root.compact;
+            action-clicked => { root.add-server-clicked(); }
+        }
+
+        // Empty state: saved servers exist, but search/filter matched none
+        if root.total-host-count > 0 && root.hosts.length == 0 : EmptyState {
+            glyph: "∅";
+            title: "No matching servers";
+            description: "No saved servers match your current search or filter criteria.";
+            action-label: "Clear Filters";
+            touch-friendly: root.compact;
+            action-clicked => { root.clear-filters(); }
+        }
+
+        // List layout
+        if root.hosts.length > 0 && (!root.grid-view || root.compact) : VerticalLayout {
+            spacing: Theme.space-xs;
+
+            for host in root.hosts : ServerListItem {
+                host: host;
+                selected: host.id == root.selected-host-id;
+                compact: root.compact;
+                connect-clicked(id) => { root.connect-host(id); }
+                details-clicked(id) => { root.inspect-host(id); }
+                favorite-toggled(id) => { root.toggle-favorite(id); }
+                edit-clicked(id) => { root.edit-host(id); }
+                duplicate-clicked(id) => { root.duplicate-host(id); }
+                delete-clicked(id) => { root.delete-host(id); }
+            }
+        }
+
+        // Card layout (grid view)
+        if root.hosts.length > 0 && root.grid-view && !root.compact : VerticalLayout {
+            spacing: Theme.space-sm;
+
+            for host in root.hosts : ServerCard {
+                host: host;
+                selected: host.id == root.selected-host-id;
+                connect-clicked(id) => { root.connect-host(id); }
+                details-clicked(id) => { root.inspect-host(id); }
+                favorite-toggled(id) => { root.toggle-favorite(id); }
+                edit-clicked(id) => { root.edit-host(id); }
+                duplicate-clicked(id) => { root.duplicate-host(id); }
+                delete-clicked(id) => { root.delete-host(id); }
+            }
+        }
+    }
+}

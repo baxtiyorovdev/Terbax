@@ -1,0 +1,273 @@
+import { Theme } from "../theme.slint";
+import { NavItem } from "nav_item.slint";
+
+// Desktop sidebar (expanded >= 920px, compact icon rail 640px..919px).
+// Sidebar pages: Hosts, Groups, Keys, Terminal, SFTP, Settings.
+export component Sidebar inherits Rectangle {
+    in property <string> app-title: "Terbax";
+    in property <string> app-version: "0.1.0";
+    in property <int> active-index: 0;
+    in property <int> host-count: 0;
+    in property <int> active-sessions: 0;
+    in property <bool> compact-rail: false;
+    callback select-section(int);
+
+    width: root.compact-rail ? 72px : 216px;
+    background: Theme.bg-sidebar;
+
+    HorizontalLayout {
+        spacing: 0px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: root.compact-rail ? Theme.space-sm : Theme.space-md;
+            spacing: Theme.space-sm;
+
+            // Brand identity header
+            Rectangle {
+                height: 40px;
+
+                if !root.compact-rail : HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    Rectangle {
+                        width: 26px;
+                        height: 26px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+
+                        Text {
+                            text: ">_";
+                            color: Theme.accent-text;
+                            font-size: Theme.font-xs;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+
+                        Text {
+                            text: root.app-title;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-md;
+                            font-weight: 700;
+                        }
+
+                        Text {
+                            text: "SSH Workspace";
+                            color: Theme.text-muted;
+                            font-size: Theme.font-2xs;
+                        }
+                    }
+                }
+
+                if root.compact-rail : Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.accent-soft;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+
+                    Text {
+                        text: ">_";
+                        color: Theme.accent-text;
+                        font-size: Theme.font-xs;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            // Primary navigation list
+            VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 3px;
+
+                NavItem {
+                    label: "Hosts";
+                    glyph: "HS";
+                    badge-count: root.host-count;
+                    active: root.active-index == 0;
+                    compact: root.compact-rail;
+                    activated => { root.select-section(0); }
+                }
+
+                NavItem {
+                    label: "Groups";
+                    glyph: "GR";
+                    active: root.active-index == 1;
+                    compact: root.compact-rail;
+                    activated => { root.select-section(1); }
+                }
+
+                NavItem {
+                    label: "Keys";
+                    glyph: "KY";
+                    active: root.active-index == 2;
+                    compact: root.compact-rail;
+                    activated => { root.select-section(2); }
+                }
+
+                NavItem {
+                    label: "Terminal";
+                    glyph: ">_";
+                    badge-count: root.active-sessions;
+                    active: root.active-index == 3;
+                    compact: root.compact-rail;
+                    activated => { root.select-section(3); }
+                }
+
+                NavItem {
+                    label: "SFTP";
+                    glyph: "FS";
+                    active: root.active-index == 4;
+                    compact: root.compact-rail;
+                    activated => { root.select-section(4); }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border-subtle;
+                }
+
+                NavItem {
+                    label: "Settings";
+                    glyph: "ST";
+                    active: root.active-index == 5;
+                    compact: root.compact-rail;
+                    activated => { root.select-section(5); }
+                }
+            }
+
+            // Quiet version footer
+            if !root.compact-rail : HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 2px;
+                alignment: space-between;
+
+                Text {
+                    text: "v" + root.app-version;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-2xs;
+                }
+
+                Text {
+                    text: Theme.dark-mode ? "Dark" : "Light";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-2xs;
+                }
+            }
+        }
+
+        // Right 1px divider
+        Rectangle {
+            width: 1px;
+            background: Theme.border-subtle;
+        }
+    }
+}
+
+// Mobile bottom navigation bar for narrow windows and phones (< 640px).
+export component MobileNavBar inherits Rectangle {
+    in property <int> active-index: 0;
+    callback select-section(int);
+
+    height: 58px;
+    background: Theme.bg-sidebar;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border-subtle;
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding-left: 4px;
+            padding-right: 4px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 2px;
+
+            NavItem {
+                horizontal-stretch: 1;
+                label: "Hosts";
+                glyph: "HS";
+                active: root.active-index == 0;
+                mobile: true;
+                activated => { root.select-section(0); }
+            }
+
+            NavItem {
+                horizontal-stretch: 1;
+                label: "Groups";
+                glyph: "GR";
+                active: root.active-index == 1;
+                mobile: true;
+                activated => { root.select-section(1); }
+            }
+
+            NavItem {
+                horizontal-stretch: 1;
+                label: "Keys";
+                glyph: "KY";
+                active: root.active-index == 2;
+                mobile: true;
+                activated => { root.select-section(2); }
+            }
+
+            NavItem {
+                horizontal-stretch: 1;
+                label: "Term";
+                glyph: ">_";
+                active: root.active-index == 3;
+                mobile: true;
+                activated => { root.select-section(3); }
+            }
+
+            NavItem {
+                horizontal-stretch: 1;
+                label: "SFTP";
+                glyph: "FS";
+                active: root.active-index == 4;
+                mobile: true;
+                activated => { root.select-section(4); }
+            }
+
+            NavItem {
+                horizontal-stretch: 1;
+                label: "More";
+                glyph: "ST";
+                active: root.active-index == 5;
+                mobile: true;
+                activated => { root.select-section(5); }
+            }
+        }
+    }
+}

@@ -1,0 +1,111 @@
+import { Theme } from "../theme.slint";
+
+// Reusable navigation item adapting across expanded sidebar, icon rail, and mobile bottom bar.
+export component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph;
+    in property <int> badge-count: 0;
+    in property <bool> active: false;
+    in property <bool> compact: false;
+    in property <bool> mobile: false;
+    callback activated();
+
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.bg-active : (touch.has-hover ? Theme.bg-hover : transparent);
+    border-width: root.active ? 1px : 0px;
+    border-color: root.active ? Theme.border-strong : transparent;
+    min-height: root.mobile ? 46px : (root.compact ? 42px : 34px);
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.activated();
+        }
+    }
+
+    if !root.compact && !root.mobile : HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            Rectangle {
+                width: 3px;
+                height: 14px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 2px;
+                background: root.active ? Theme.accent : transparent;
+            }
+
+            Text {
+                text: root.glyph;
+                color: root.active ? Theme.accent-text : Theme.text-muted;
+                font-size: Theme.font-xs;
+                font-weight: 700;
+                width: 22px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: root.label;
+                color: root.active ? Theme.text-primary : Theme.text-secondary;
+                font-size: Theme.font-md;
+                font-weight: root.active ? 600 : 400;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if root.badge-count > 0 : Rectangle {
+            height: 18px;
+            min-width: 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-xs;
+            background: root.active ? Theme.accent-soft : Theme.bg-surface-elevated;
+
+            HorizontalLayout {
+                padding-left: 5px;
+                padding-right: 5px;
+                Text {
+                    text: root.badge-count;
+                    color: root.active ? Theme.accent-text : Theme.text-muted;
+                    font-size: Theme.font-2xs;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+
+    if root.compact || root.mobile : VerticalLayout {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 2px;
+        alignment: center;
+
+        Text {
+            text: root.glyph;
+            color: root.active ? Theme.accent-text : Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.text-primary : Theme.text-secondary;
+            font-size: Theme.font-2xs;
+            font-weight: root.active ? 600 : 400;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+name = "terbax-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "terbax"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+app-core.workspace = true
+crypto.workspace = true
+platform.workspace = true
+slint.workspace = true
+ssh-core.workspace = true
+ssh-keys.workspace = true
+storage.workspace = true
+terminal-core.workspace = true
+tokio.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true

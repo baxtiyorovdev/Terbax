@@ -1,0 +1,299 @@
+import { Theme } from "../theme.slint";
+import { HostItem } from "../models.slint";
+import { AppButton } from "../components/button.slint";
+import { IconButton } from "../components/icon_button.slint";
+import { StatusIndicator } from "../components/status_indicator.slint";
+
+component DetailRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> monospace: false;
+
+    spacing: Theme.space-md;
+    alignment: space-between;
+    min-height: 28px;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: root.value;
+        color: Theme.text-primary;
+        font-size: Theme.font-sm;
+        font-family: root.monospace ? "Consolas" : "";
+        font-weight: 500;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        overflow: elide;
+    }
+}
+
+export component ServerDetailsPage inherits Flickable {
+    in property <HostItem> host;
+    in property <bool> compact: false;
+
+    callback back-clicked();
+    callback connect-terminal(string);
+    callback new-session-terminal(string);
+    callback edit-clicked(string);
+    callback duplicate-clicked(string);
+    callback toggle-favorite(string);
+    callback delete-requested(string);
+
+    content-height: body.preferred-height;
+
+    body := VerticalLayout {
+        width: parent.width;
+        padding: root.compact ? Theme.space-md : Theme.space-lg;
+        spacing: Theme.space-lg;
+
+        // Top bar with Back + actions
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            alignment: space-between;
+
+            AppButton {
+                label: "← Back to Servers";
+                variant: "ghost";
+                size: "sm";
+                touch-friendly: root.compact;
+                clicked => { root.back-clicked(); }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+
+                IconButton {
+                    glyph: root.host.favorite ? "★" : "☆";
+                    active: root.host.favorite;
+                    touch-friendly: root.compact;
+                    clicked => { root.toggle-favorite(root.host.id); }
+                }
+
+                AppButton {
+                    label: "Edit";
+                    variant: "secondary";
+                    size: "sm";
+                    touch-friendly: root.compact;
+                    clicked => { root.edit-clicked(root.host.id); }
+                }
+
+                AppButton {
+                    label: "Duplicate";
+                    variant: "secondary";
+                    size: "sm";
+                    touch-friendly: root.compact;
+                    clicked => { root.duplicate-clicked(root.host.id); }
+                }
+
+                AppButton {
+                    label: "Delete";
+                    variant: "danger";
+                    size: "sm";
+                    touch-friendly: root.compact;
+                    clicked => { root.delete-requested(root.host.id); }
+                }
+            }
+        }
+
+        // Identity header card
+        Rectangle {
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            border-radius: Theme.radius-md;
+
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-md;
+
+                HorizontalLayout {
+                    spacing: Theme.space-md;
+                    alignment: space-between;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+
+                        Text {
+                            text: root.host.name;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-xl;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: root.host.username + "@" + root.host.hostname + ":" + root.host.port;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            font-family: "Consolas";
+                            overflow: elide;
+                        }
+                    }
+
+                    StatusIndicator {
+                        status: root.host.status;
+                        label: root.host.status-label;
+                        pill: true;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+
+                    AppButton {
+                        label: root.host.status == 2 ? "Connecting..."
+                            : root.host.status == 1 ? "Focus Active Terminal" : "Connect SSH";
+                        glyph: ">_";
+                        variant: "primary";
+                        disabled: root.host.status == 2;
+                        touch-friendly: root.compact;
+                        clicked => { root.connect-terminal(root.host.id); }
+                    }
+
+                    if root.host.status == 1 : AppButton {
+                        label: "Open New Session";
+                        glyph: "+";
+                        variant: "secondary";
+                        touch-friendly: root.compact;
+                        clicked => { root.new-session-terminal(root.host.id); }
+                    }
+                }
+            }
+        }
+
+        // Two-column specs on desktop, stacked on compact
+        if !root.compact : HorizontalLayout {
+            spacing: Theme.space-md;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                border-radius: Theme.radius-md;
+
+                VerticalLayout {
+                    padding: Theme.space-lg;
+                    spacing: Theme.space-sm;
+
+                    Text {
+                        text: "CONNECTION PROFILE";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-2xs;
+                        font-weight: 700;
+                    }
+
+                    DetailRow { label: "Hostname"; value: root.host.hostname; monospace: true; }
+                    DetailRow { label: "SSH Port"; value: root.host.port; monospace: true; }
+                    DetailRow { label: "Username"; value: root.host.username; monospace: true; }
+                    DetailRow { label: "Group"; value: root.host.group; }
+                    DetailRow { label: "Active Sessions"; value: root.host.active-sessions; monospace: true; }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                border-radius: Theme.radius-md;
+
+                VerticalLayout {
+                    padding: Theme.space-lg;
+                    spacing: Theme.space-sm;
+
+                    Text {
+                        text: "AUTHENTICATION & HISTORY";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-2xs;
+                        font-weight: 700;
+                    }
+
+                    DetailRow { label: "Auth Method"; value: root.host.auth-type; }
+                    DetailRow {
+                        label: "Credential";
+                        value: root.host.auth-code == 1
+                            ? (root.host.key-name == "" ? "No key assigned" : root.host.key-name)
+                            : root.host.auth-code == 0
+                                ? (root.host.has-saved-password ? "Saved in OS secure store" : "Prompt on connect")
+                                : root.host.auth-type;
+                        monospace: true;
+                    }
+                    DetailRow { label: "Last Connected"; value: root.host.last-connected; }
+                    DetailRow { label: "Created"; value: root.host.created-at; }
+                    DetailRow { label: "Updated"; value: root.host.updated-at; }
+                }
+            }
+        }
+
+        if root.compact : VerticalLayout {
+            spacing: Theme.space-sm;
+
+            Rectangle {
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                border-radius: Theme.radius-md;
+
+                VerticalLayout {
+                    padding: Theme.space-md;
+                    spacing: Theme.space-xs;
+
+                    Text {
+                        text: "CONNECTION PROFILE";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-2xs;
+                        font-weight: 700;
+                    }
+
+                    DetailRow { label: "Hostname"; value: root.host.hostname; monospace: true; }
+                    DetailRow { label: "Port"; value: root.host.port; monospace: true; }
+                    DetailRow { label: "Username"; value: root.host.username; monospace: true; }
+                    DetailRow { label: "Group"; value: root.host.group; }
+                    DetailRow { label: "Auth"; value: root.host.auth-type; }
+                    DetailRow { label: "Last Connected"; value: root.host.last-connected; }
+                }
+            }
+        }
+
+        // Tags & Notes card
+        Rectangle {
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            border-radius: Theme.radius-md;
+
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-sm;
+
+                Text {
+                    text: "TAGS & NOTES";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-2xs;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: root.host.tags == "" ? "No tags assigned" : root.host.tags;
+                    color: Theme.accent-text;
+                    font-size: Theme.font-xs;
+                    font-family: "Consolas";
+                }
+
+                Text {
+                    text: root.host.notes == "" ? "No operator notes recorded for this server." : root.host.notes;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

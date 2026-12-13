@@ -1,0 +1,69 @@
+import { Theme } from "../theme.slint";
+
+// Minimalist button supporting primary, secondary, ghost, and danger variants.
+// Variant codes: "primary" | "secondary" | "ghost" | "danger"
+// Size codes: "sm" | "md"
+export component AppButton inherits Rectangle {
+    in property <string> label: "Button";
+    in property <string> glyph: "";
+    in property <string> variant: "secondary";
+    in property <string> size: "md";
+    in property <bool> disabled: false;
+    in property <bool> touch-friendly: false;
+    callback clicked();
+
+    property <bool> is-primary: root.variant == "primary";
+    property <bool> is-danger: root.variant == "danger";
+    property <bool> is-ghost: root.variant == "ghost";
+
+    min-height: root.touch-friendly ? Theme.touch-target-min : (root.size == "sm" ? Theme.control-height-sm : Theme.control-height-md);
+    border-radius: Theme.radius-sm;
+    border-width: root.is-ghost ? 0px : 1px;
+    border-color: root.disabled ? Theme.border-subtle
+        : root.is-primary ? Theme.accent
+        : root.is-danger ? Theme.status-error
+        : (touch.has-hover ? Theme.border-strong : Theme.border-subtle);
+    background: root.disabled ? Theme.bg-surface-elevated
+        : root.is-primary ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : root.is-danger ? (touch.has-hover ? Theme.status-error : Theme.status-error-soft)
+        : root.is-ghost ? (touch.has-hover ? Theme.bg-hover : transparent)
+        : (touch.has-hover ? Theme.bg-hover : Theme.bg-surface);
+
+    touch := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: root.size == "sm" ? 10px : 14px;
+        padding-right: root.size == "sm" ? 10px : 14px;
+        spacing: 6px;
+        alignment: center;
+
+        if root.glyph != "" : Text {
+            text: root.glyph;
+            color: root.disabled ? Theme.text-muted
+                : root.is-primary ? Theme.text-on-accent
+                : root.is-danger ? (touch.has-hover ? Theme.text-on-accent : Theme.status-error)
+                : Theme.text-secondary;
+            font-size: root.size == "sm" ? Theme.font-xs : Theme.font-sm;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.label;
+            color: root.disabled ? Theme.text-muted
+                : root.is-primary ? Theme.text-on-accent
+                : root.is-danger ? (touch.has-hover ? Theme.text-on-accent : Theme.status-error)
+                : Theme.text-primary;
+            font-size: root.size == "sm" ? Theme.font-sm : Theme.font-md;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}

@@ -1,0 +1,44 @@
+# Terbax Roadmap
+
+This roadmap outlines the phased evolution of Terbax from its Rust + Slint workspace foundation to a full cross-platform SSH client on Desktop, Android, and iOS.
+
+## Phase 1 — Workspace & Project Foundation (Completed)
+
+- [x] Initialize Cargo workspace (`resolver = "3"`, Rust Edition 2024) with 10 clean crates.
+- [x] Centralize workspace dependencies, lints, and balanced dev/release build profiles.
+- [x] Define UI-independent interfaces across `app-core`, `ssh-core`, `ssh-keys`, `terminal-core`, `storage`, `sftp-core`, `backup`, `crypto`, and `platform`.
+- [x] Build initial Slint desktop application (`apps/desktop`) with dark theme tokens, window sizing, basic navigation, and responsive wide/rail/compact layout.
+- [x] Document setup, architecture, and roadmap (`README.md`, `ARCHITECTURE.md`, `ROADMAP.md`).
+
+## Phase 2 — Local Storage, Crypto & Key Management
+
+- [ ] Implement authenticated encryption (`XChaCha20-Poly1305` / `AES-256-GCM`) and Argon2id key derivation in `crates/crypto` with zeroizing secret buffers.
+- [ ] Implement persistent SQLite-backed repositories in `crates/storage` for host profiles, tags, known hosts, and settings.
+- [ ] Implement desktop `SecretStore` and `ClipboardService` adapters in `crates/platform`.
+- [ ] Implement OpenSSH Ed25519/ECDSA/RSA key generation, import, fingerprint computation, and encrypted storage in `crates/ssh-keys`.
+- [ ] Build Hosts, SSH Keys, and Settings views in Slint.
+
+## Phase 3 — SSH Transport & Terminal Emulator
+
+- [ ] Implement async SSH client transport, host-key verification (TOFU + mismatch protection), keepalives, and jump-host/ProxyJump support in `crates/ssh-core`.
+- [ ] Implement VT100/xterm-256color parser, scrollback buffer, selection, and damage tracking in `crates/terminal-core`.
+- [ ] Add custom high-FPS terminal canvas rendering and multi-tab session management in `apps/desktop`.
+
+## Phase 4 — SFTP Subsystem & Offline Encrypted Backups
+
+- [ ] Implement SFTP directory browsing, upload/download queue, progress reporting, and remote file operations in `crates/sftp-core`.
+- [ ] Implement portable offline encrypted archive export/import in `crates/backup`.
+- [ ] Add SFTP dual-pane / remote browser and Backup management views to the UI.
+
+## Phase 5 — Mobile Targets (Android & iOS)
+
+- [ ] Extract shared Slint components and responsive layouts into a shared UI module.
+- [ ] Add `apps/android` (Slint Android backend, Android Keystore, touch keyboard toolbar with Esc/Tab/Ctrl/Arrow accessory keys).
+- [ ] Add `apps/ios` (Slint iOS backend, iOS Keychain, hardware & software keyboard integration).
+- [ ] Add mobile-specific size-tuned release profiles where compatible with mobile FFI requirements.
+
+## Phase 6 — Polish, Packaging & Security Hardening
+
+- [ ] Native desktop installers/packages (Windows MSIX/MSI, macOS DMG/notarization, Linux AppImage/Flatpak).
+- [ ] Keyboard shortcut customization, accessibility audit, and theme refinement.
+- [ ] Security review of cryptographic vault handling, known-host validation, and memory zeroization.

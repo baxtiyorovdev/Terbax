@@ -1,0 +1,90 @@
+[workspace]
+resolver = "3"
+members = [
+    "apps/desktop",
+    "crates/app-core",
+    "crates/ssh-core",
+    "crates/ssh-keys",
+    "crates/terminal-core",
+    "crates/storage",
+    "crates/sftp-core",
+    "crates/backup",
+    "crates/crypto",
+    "crates/platform",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# Internal workspace crates
+app-core = { path = "crates/app-core" }
+backup = { path = "crates/backup" }
+crypto = { path = "crates/crypto" }
+platform = { path = "crates/platform" }
+sftp-core = { path = "crates/sftp-core" }
+ssh-core = { path = "crates/ssh-core" }
+ssh-keys = { path = "crates/ssh-keys" }
+storage = { path = "crates/storage" }
+terminal-core = { path = "crates/terminal-core" }
+
+# External dependencies (strictly limited to actively used crates)
+android-native-keyring-store = "2.0.0"
+apple-native-keyring-store = "1.0.3"
+arboard = "3.7.0"
+argon2 = { version = "0.6.0", features = ["zeroize"] }
+base64 = "0.23.1"
+chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
+getrandom = "0.4.4"
+keyring-core = "1.1.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+russh = { version = "0.55.0", default-features = false, features = ["ring", "flate2", "rsa"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+slint = "1.19.1"
+slint-build = "1.19.1"
+ssh-key = { version = "0.7.0", features = ["ed25519", "p256", "p384", "rsa", "encryption", "getrandom", "std"] }
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["rt", "rt-multi-thread", "sync", "net", "time", "io-util"] }
+unicode-width = "0.2.3"
+vte = "0.15.0"
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Development profile: keep workspace crates fast to rebuild with full debug symbols,
+# while lightly optimizing third-party dependencies (notably Slint rendering) so the UI
+# stays responsive during local development.
+[profile.dev]
+opt-level = 0
+debug = true
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 1
+
+# Release profile: balanced performance and build time across desktop platforms.
+# - Thin LTO + 4 codegen units delivers strong cross-crate optimization without the
+#   compile-time and memory cost of fat LTO with a single codegen unit.
+# - `strip = "symbols"` trims symbol tables on Unix targets without removing unwind info.
+# - `panic = "unwind"` is intentionally preserved so `cargo test`, `catch_unwind` FFI
+#   boundaries (future Android JNI / iOS Swift bridges), and platform event loops remain
+#   compatible across all targets.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+panic = "unwind"

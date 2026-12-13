@@ -1,0 +1,53 @@
+import { Theme } from "../theme.slint";
+
+// Connection status indicator (0=offline, 1=online, 2=connecting, 3=error).
+// Zero animations for minimal CPU/GPU overhead.
+export component StatusIndicator inherits Rectangle {
+    in property <int> status: 0;
+    in property <string> label: "";
+    in property <bool> pill: false;
+    in property <bool> show-label: true;
+
+    property <color> dot-color: root.status == 1 ? Theme.status-online
+        : root.status == 2 ? Theme.status-connecting
+        : root.status == 3 ? Theme.status-error
+        : Theme.status-offline;
+
+    property <color> pill-bg: root.status == 1 ? Theme.status-online-soft
+        : root.status == 2 ? Theme.status-connecting-soft
+        : root.status == 3 ? Theme.status-error-soft
+        : Theme.status-offline-soft;
+
+    property <string> resolved-label: root.label != "" ? root.label
+        : root.status == 1 ? "Online"
+        : root.status == 2 ? "Connecting"
+        : root.status == 3 ? "Error"
+        : "Offline";
+
+    height: root.pill ? 22px : 18px;
+    border-radius: root.pill ? Theme.radius-xs : 0px;
+    background: root.pill ? root.pill-bg : transparent;
+
+    HorizontalLayout {
+        padding-left: root.pill ? 7px : 0px;
+        padding-right: root.pill ? 7px : 0px;
+        spacing: 6px;
+        alignment: start;
+
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4px;
+            background: root.dot-color;
+        }
+
+        if root.show-label : Text {
+            text: root.resolved-label;
+            color: root.pill ? root.dot-color : Theme.text-secondary;
+            font-size: Theme.font-xs;
+            font-weight: root.pill ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+}

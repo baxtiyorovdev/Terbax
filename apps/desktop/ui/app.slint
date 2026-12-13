@@ -1,0 +1,1202 @@
+import { Theme } from "theme.slint";
+import {
+    HostItem,
+    ActiveSessionItem,
+    GroupItem,
+    SshKeyItem,
+    KeyHostLinkItem,
+    TabItem,
+    TerminalLine,
+    TerminalRowItem,
+    TerminalSpanItem,
+    SftpEntry,
+    TransferItem,
+} from "models.slint";
+import { Sidebar, MobileNavBar } from "components/sidebar.slint";
+import { SearchInput } from "components/search_input.slint";
+import { StatusIndicator } from "components/status_indicator.slint";
+import { IconButton } from "components/icon_button.slint";
+import { AppButton } from "components/button.slint";
+import { AppTextInput } from "components/text_input.slint";
+import { TabBar } from "components/tab_bar.slint";
+import { Modal } from "components/modal.slint";
+import { ConfirmationDialog } from "components/confirmation_dialog.slint";
+import { Toast } from "components/toast.slint";
+import {
+    GenerateKeyDialog,
+    ImportKeyDialog,
+    ExportKeyDialog,
+    UnlockVaultDialog,
+} from "components/ssh_key_dialogs.slint";
+import {
+    ConnectSshDialog,
+    HostKeyVerifyDialog,
+} from "components/terminal_dialogs.slint";
+import {
+    ConnectingBanner,
+    ConnectionFailureDialog,
+    AuthCredentialDialog,
+    GroupFormDialog,
+} from "components/server_dialogs.slint";
+
+import { DashboardPage } from "pages/dashboard_page.slint";
+import { ServerListPage } from "pages/server_list_page.slint";
+import { AddServerPage } from "pages/add_server_page.slint";
+import { ServerDetailsPage } from "pages/server_details_page.slint";
+import { GroupsPage } from "pages/groups_page.slint";
+import { SshKeysPage } from "pages/ssh_keys_page.slint";
+import { SshKeyDetailsPage } from "pages/ssh_key_details_page.slint";
+import { TerminalPage } from "pages/terminal_page.slint";
+import { SftpPage } from "pages/sftp_page.slint";
+import { SettingsPage } from "pages/settings_page.slint";
+import { ImportExportPage } from "pages/import_export_page.slint";
+
+export {
+    Theme,
+    HostItem,
+    ActiveSessionItem,
+    GroupItem,
+    SshKeyItem,
+    KeyHostLinkItem,
+    TabItem,
+    TerminalLine,
+    TerminalRowItem,
+    TerminalSpanItem,
+    SftpEntry,
+    TransferItem,
+}
+
+export component MainWindow inherits Window {
+    // Core app metadata from app-core
+    in property <string> app-title: "Terbax";
+    in property <string> app-version: "0.1.0";
+    in property <string> platform-label: "Desktop";
+    in property <string> config-dir: "";
+    in property <string> default-terminal-size: "120x36";
+
+    // Navigation state
+    // Sidebar sections: 0=Hosts, 1=Groups, 2=Keys, 3=Terminal, 4=SFTP, 5=Settings
+    in-out property <int> active-section-index: 0;
+    in property <string> section-title: "Hosts";
+    // Hosts sub-view: 0=Dashboard, 1=Server List, 2=Add/Edit Server, 3=Server Details
+    in-out property <int> hosts-subview: 0;
+    // Keys sub-view: 0=Key List, 1=Key Details
+    in-out property <int> keys-subview: 0;
+    // Settings sub-view: 0=Settings, 1=Import / Export
+    in-out property <int> settings-subview: 0;
+
+    // Global server search, filter & sort state
+    in-out property <string> search-query: "";
+    in-out property <int> host-filter-mode: 0;
+    in-out property <string> host-group-filter-id: "";
+    in-out property <int> host-sort-mode: 0;
+
+    // Real storage-backed Server Manager view models
+    in property <[HostItem]> hosts: [];
+    in property <[HostItem]> favorite-hosts: [];
+    in property <[HostItem]> recent-hosts: [];
+    in property <[ActiveSessionItem]> active-session-items: [];
+    in property <HostItem> selected-host;
+    in property <int> total-host-count: 0;
+    in property <int> active-session-count: 0;
+    in property <int> connected-session-count: 0;
+
+    // Add / Edit Server form state
+    in-out property <string> server-form-editing-id: "";
+    in-out property <string> server-form-name: "";
+    in-out property <string> server-form-hostname: "";
+    in-out property <string> server-form-port: "22";
+    in-out property <string> server-form-username: "";
+    // 0 = Password, 1 = SSH Key, 2 = SSH Agent, 3 = Keyboard-Interactive
+    in-out property <int> server-form-auth-method: 1;
+    in-out property <string> server-form-password: "";
+    in property <bool> server-form-has-saved-password: false;
+    in-out property <bool> server-form-clear-saved-password: false;
+    in-out property <string> server-form-key-id: "";
+    in-out property <string> server-form-group-id: "";
+    in-out property <string> server-form-tags: "";
+    in-out property <string> server-form-notes: "";
+    in-out property <bool> server-form-favorite: false;
+    in-out property <string> server-form-error: "";
+
+    // Groups view models (100% real SQLite groups)
+    in property <[GroupItem]> groups: [];
+    in property <[HostItem]> group-hosts: [];
+    in property <string> selected-group-id: "";
+    in property <string> selected-group-name: "";
+    in property <int> unassigned-host-count: 0;
+
+    // Non-blocking connection loading indicator state
+    in property <bool> connecting-banner-active: false;
+    in property <string> connecting-banner-server: "";
+    in property <string> connecting-banner-endpoint: "";
+    in property <string> connecting-banner-stage: "Connecting...";
+
+    // Connection failure dialog state
+    in-out property <bool> connection-failure-open: false;
+    in property <string> connection-failure-host-id: "";
+    in property <string> connection-failure-server: "";
+    in property <string> connection-failure-endpoint: "";
+    in property <string> connection-failure-title: "Connection Failed";
+    in property <string> connection-failure-category: "Network";
+    in property <string> connection-failure-message: "";
+    in property <string> connection-failure-hint: "";
+    in property <bool> connection-failure-host-key-changed: false;
+
+    // Authentication error / credential prompt dialog state
+    in-out property <bool> auth-prompt-open: false;
+    in property <string> auth-prompt-host-id: "";
+    in property <string> auth-prompt-server: "";
+    in property <string> auth-prompt-endpoint: "";
+    in-out property <int> auth-prompt-mode: 0;
+    in property <string> auth-prompt-key-label: "";
+    in-out property <string> auth-prompt-key-id: "";
+    in-out property <string> auth-prompt-secret: "";
+    in-out property <bool> auth-prompt-save-password: false;
+    in-out property <string> auth-prompt-error: "";
+
+    // Managed SSH keys view models
+    in property <[SshKeyItem]> ssh-keys: [];
+    in property <SshKeyItem> selected-key;
+    in property <[KeyHostLinkItem]> selected-key-hosts: [];
+    in property <string> secret-store-label: "OS Secure Storage";
+    in property <bool> secret-store-available: true;
+    in property <bool> uses-encrypted-vault: false;
+    in property <bool> encrypted-vault-exists: false;
+
+    // Interactive Terminal view models
+    in property <[TabItem]> terminal-tabs: [];
+    in-out property <int> active-terminal-tab: 0;
+    in property <string> active-terminal-title: "";
+    in property <string> active-terminal-endpoint: "";
+    in property <int> active-terminal-status: 0;
+    in property <string> active-terminal-status-label: "Disconnected";
+    in property <[TerminalRowItem]> terminal-rows: [];
+    in property <int> terminal-grid-cols: 80;
+    in property <int> terminal-grid-rows: 24;
+    in property <bool> terminal-cursor-visible: true;
+    in property <int> terminal-cursor-col: 0;
+    in property <int> terminal-cursor-row: 0;
+    in property <int> terminal-cursor-style: 0;
+    in property <string> terminal-cursor-char: " ";
+    in property <color> terminal-cursor-bg: #38bdf8;
+    in property <color> terminal-cursor-fg: #090c10;
+    in property <int> terminal-scroll-offset: 0;
+    in property <int> terminal-scrollback-len: 0;
+    in property <int> terminal-scrollback-limit: 5000;
+    in property <bool> terminal-has-selection: false;
+    in-out property <string> terminal-font-family: "JetBrains Mono";
+    in-out property <int> terminal-font-size: 13;
+
+    // Quick Connect & Host Key Verification modal state
+    in-out property <bool> connect-ssh-modal-open: false;
+    in-out property <string> connect-label: "";
+    in-out property <string> connect-hostname: "";
+    in-out property <string> connect-port: "22";
+    in-out property <string> connect-username: "";
+    in-out property <int> connect-auth-mode: 0;
+    in-out property <string> connect-password: "";
+    in-out property <string> connect-key-id: "";
+    in-out property <string> connect-key-passphrase: "";
+    in-out property <string> connect-error: "";
+
+    in-out property <bool> host-key-modal-open: false;
+    in property <string> host-key-pattern: "";
+    in property <string> host-key-algorithm: "";
+    in property <string> host-key-fingerprint: "";
+    in property <string> host-key-expected-fingerprint: "";
+    in property <string> host-key-warning-message: "";
+    in property <bool> host-key-changed: false;
+
+    // SFTP placeholder view models (deferred to next phase)
+    in property <string> sftp-host-label: "No SFTP session";
+    in property <string> sftp-local-path: "";
+    in property <string> sftp-remote-path: "";
+    in property <[SftpEntry]> sftp-local-entries: [];
+    in property <[SftpEntry]> sftp-remote-entries: [];
+    in property <[TransferItem]> sftp-transfers: [];
+
+    // Modal & dialog state
+    in-out property <bool> key-modal-open: false;
+    in-out property <string> draft-key-name: "id_ed25519_prod";
+    in-out property <string> draft-key-comment: "";
+    in-out property <string> draft-key-passphrase: "";
+    in-out property <string> draft-key-passphrase-confirm: "";
+    in-out property <string> generate-key-error: "";
+
+    in-out property <bool> import-key-modal-open: false;
+    in-out property <int> import-key-mode: 0;
+    in-out property <string> import-key-name: "";
+    in-out property <string> import-key-file-path: "";
+    in-out property <string> import-key-content: "";
+    in-out property <string> import-key-passphrase: "";
+    in-out property <string> import-key-backup-passphrase: "";
+    in-out property <string> import-key-error: "";
+
+    in-out property <bool> export-key-modal-open: false;
+    in-out property <SshKeyItem> export-target-key;
+    in-out property <int> export-key-mode: 0;
+    in-out property <string> export-destination-path: "";
+    in-out property <string> export-key-passphrase: "";
+    in-out property <string> export-backup-passphrase: "";
+    in-out property <string> export-backup-passphrase-confirm: "";
+    in-out property <int> export-private-format: 0;
+    in-out property <bool> export-risk-acknowledged: false;
+    in-out property <string> export-confirmation-phrase: "";
+    in-out property <string> export-key-error: "";
+
+    in-out property <bool> unlock-vault-modal-open: false;
+    in-out property <string> unlock-vault-passphrase: "";
+    in-out property <string> unlock-vault-passphrase-confirm: "";
+    in-out property <string> unlock-vault-error: "";
+
+    in-out property <bool> group-modal-open: false;
+    in-out property <string> group-modal-editing-id: "";
+    in-out property <string> draft-group-name: "";
+    in-out property <string> draft-group-description: "";
+    in-out property <string> group-modal-error: "";
+
+    in-out property <bool> confirm-open: false;
+    in-out property <string> confirm-title: "Confirm Action";
+    in-out property <string> confirm-message: "";
+    in-out property <string> confirm-action-label: "Delete";
+    in-out property <bool> confirm-destructive: true;
+
+    // Toast notification state
+    in-out property <bool> toast-visible: false;
+    in-out property <string> toast-message: "";
+    in-out property <int> toast-kind: 0;
+
+    // Callbacks wired in Rust adapter
+    callback select-section(int);
+    callback search-changed(string);
+    callback host-filter-changed(int);
+    callback host-group-filter-changed(string);
+    callback host-sort-changed(int);
+    callback clear-host-filters();
+
+    // Server Manager CRUD & one-click connection callbacks
+    callback open-add-server(string);
+    callback open-edit-server(string);
+    callback submit-server-form();
+    callback duplicate-host(string);
+    callback connect-host(string);
+    callback connect-host-new-session(string);
+    callback cancel-connecting();
+    callback submit-auth-prompt(string, int, string, string, bool);
+    callback retry-failed-connection(string);
+    callback forget-host-key-for-server(string);
+    callback inspect-host(string);
+    callback toggle-favorite(string);
+    callback request-delete-host(string);
+
+    // Dashboard active session control callbacks
+    callback dashboard-focus-session(int);
+    callback dashboard-disconnect-session(int);
+    callback dashboard-reconnect-session(int);
+    callback dashboard-close-session(int);
+
+    // Group management callbacks
+    callback select-group(string);
+    callback open-new-group();
+    callback open-edit-group(string);
+    callback submit-group-form(string, string, string);
+    callback request-delete-group(string);
+
+    // SSH Key Manager callbacks
+    callback create-ssh-key(string, string, string);
+    callback load-key-file(string);
+    callback import-private-key(string, string, string);
+    callback import-public-key(string, string);
+    callback import-backup-key(string, string, string, string);
+    callback inspect-ssh-key(string);
+    callback rename-ssh-key(string, string);
+    callback copy-public-key(string);
+    callback copy-fingerprint(string);
+    callback open-export-key(string);
+    callback export-public-key-file(string, string);
+    callback export-backup-key-file(string, string, string, string, bool);
+    callback export-private-key-file(string, string, string, int, bool);
+    callback toggle-host-key-association(string, string, bool);
+    callback request-delete-key(string);
+    callback unlock-encrypted-vault(string);
+    callback lock-encrypted-vault();
+
+    // Terminal callbacks
+    callback select-terminal-tab(int);
+    callback close-terminal-tab(int);
+    callback open-new-terminal-tab();
+    callback terminal-key-pressed(string, bool, bool, bool, bool);
+    callback terminal-touch-key(string);
+    callback terminal-resized(int, int);
+    callback terminal-scrolled(int);
+    callback terminal-scroll-bottom();
+    callback terminal-selection-changed(int, int, int, int);
+    callback terminal-selection-cleared();
+    callback terminal-copy();
+    callback terminal-paste();
+    callback terminal-clear();
+    callback terminal-reconnect();
+    callback terminal-close-active();
+    callback terminal-cycle-font();
+    callback terminal-font-changed(string);
+    callback terminal-font-size-changed(int);
+    callback terminal-font-size-delta(int);
+    callback terminal-scrollback-limit-changed(int);
+    callback submit-connect-ssh(string, string, string, string, int, string, string, string);
+    callback host-key-decision(int);
+
+    // SFTP & Import/Export callbacks
+    callback sftp-upload();
+    callback sftp-download();
+    callback sftp-entry-clicked(string);
+    callback sftp-pane-action(string);
+    callback export-archive();
+    callback import-archive();
+    callback import-ssh-config(string);
+    callback confirm-dialog-accepted();
+    callback show-toast(string, int);
+
+    // Responsive viewport breakpoints
+    property <bool> is-compact: root.width < Theme.breakpoint-compact;
+    property <bool> is-rail: !root.is-compact && root.width < Theme.breakpoint-medium;
+
+    title: root.app-title;
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 380px;
+    min-height: 520px;
+    background: Theme.bg-base;
+
+    // Main root layout
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        spacing: 0px;
+
+        // Primary body: Sidebar (desktop/tablet) + Main content column
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            if !root.is-compact : Sidebar {
+                app-title: root.app-title;
+                app-version: root.app-version;
+                active-index: root.active-section-index;
+                host-count: root.total-host-count;
+                active-sessions: root.active-session-count;
+                compact-rail: root.is-rail;
+                select-section(idx) => {
+                    root.select-section(idx);
+                }
+            }
+
+            // Main content workspace
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 0px;
+
+                // Top navigation bar
+                Rectangle {
+                    height: root.is-compact ? 52px : 54px;
+                    background: Theme.bg-base;
+
+                    VerticalLayout {
+                        spacing: 0px;
+
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            padding-left: root.is-compact ? Theme.space-md : Theme.space-lg;
+                            padding-right: root.is-compact ? Theme.space-md : Theme.space-lg;
+                            spacing: Theme.space-md;
+                            alignment: space-between;
+
+                            // Left: Brand (on mobile) + Section title
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                if root.is-compact : Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: Theme.radius-xs;
+                                    background: Theme.accent-soft;
+                                    border-width: 1px;
+                                    border-color: Theme.accent;
+
+                                    Text {
+                                        text: ">_";
+                                        color: Theme.accent-text;
+                                        font-size: Theme.font-2xs;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Text {
+                                    text: root.section-title;
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-lg;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            // Center: Global Server Search (desktop/tablet)
+                            if !root.is-compact : SearchInput {
+                                horizontal-stretch: 1;
+                                max-width: 380px;
+                                y: (parent.height - self.height) / 2;
+                                query <=> root.search-query;
+                                placeholder: "Search servers, IPs, tags, groups...";
+                                shortcut-hint: "Ctrl+K";
+                                edited(q) => {
+                                    if q != "" && root.active-section-index != 0 {
+                                        root.select-section(0);
+                                    }
+                                    if q != "" {
+                                        root.hosts-subview = 1;
+                                    }
+                                    root.search-changed(q);
+                                }
+                            }
+
+                            // Right: Active session status indicator + Theme toggle + Quick Add
+                            HorizontalLayout {
+                                spacing: Theme.space-xs;
+                                alignment: end;
+
+                                if !root.is-compact : StatusIndicator {
+                                    status: root.connecting-banner-active ? 2
+                                        : root.connected-session-count > 0 ? 1 : 0;
+                                    label: root.connecting-banner-active ? "Connecting..."
+                                        : root.connected-session-count + " connected";
+                                    pill: true;
+                                    y: (parent.height - self.height) / 2;
+                                }
+
+                                IconButton {
+                                    glyph: Theme.dark-mode ? "☀" : "☾";
+                                    subtle: true;
+                                    touch-friendly: root.is-compact;
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => {
+                                        Theme.dark-mode = !Theme.dark-mode;
+                                        root.show-toast(Theme.dark-mode ? "Switched to Dark theme" : "Switched to Light theme", 0);
+                                    }
+                                }
+
+                                IconButton {
+                                    glyph: "+";
+                                    touch-friendly: root.is-compact;
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => {
+                                        root.open-add-server("");
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border-subtle;
+                        }
+                    }
+                }
+
+                // Non-blocking async connection loading indicator bar
+                ConnectingBanner {
+                    active: root.connecting-banner-active;
+                    server-name: root.connecting-banner-server;
+                    endpoint: root.connecting-banner-endpoint;
+                    stage-label: root.connecting-banner-stage;
+                    compact: root.is-compact;
+                    cancel-clicked => { root.cancel-connecting(); }
+                }
+
+                // Compact/mobile search strip (shown on Hosts view for narrow screens)
+                if root.is-compact && root.active-section-index == 0 && root.hosts-subview <= 1 : Rectangle {
+                    height: 52px;
+                    background: Theme.bg-base;
+
+                    VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            padding-left: Theme.space-md;
+                            padding-right: Theme.space-md;
+
+                            SearchInput {
+                                horizontal-stretch: 1;
+                                y: (parent.height - self.height) / 2;
+                                query <=> root.search-query;
+                                placeholder: "Search servers, IPs, tags...";
+                                touch-friendly: true;
+                                edited(q) => {
+                                    if q != "" {
+                                        root.hosts-subview = 1;
+                                    }
+                                    root.search-changed(q);
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.border-subtle; }
+                    }
+                }
+
+                // Hosts sub-navigation tabs (Dashboard | Servers | Add/Edit Server)
+                if root.active-section-index == 0 && root.hosts-subview != 3 : TabBar {
+                    tabs: [
+                        { id: "dash", label: "Dashboard", subtitle: "", status: -1, closable: false },
+                        { id: "list", label: "Servers (" + root.total-host-count + ")", subtitle: "", status: -1, closable: false },
+                        {
+                            id: "add",
+                            label: root.server-form-editing-id == "" ? "+ Add Server" : "Edit Server",
+                            subtitle: "",
+                            status: -1,
+                            closable: false
+                        },
+                    ];
+                    active-index: root.hosts-subview;
+                    touch-friendly: root.is-compact;
+                    tab-selected(idx) => {
+                        if idx == 2 && root.hosts-subview != 2 {
+                            root.open-add-server("");
+                        } else {
+                            root.hosts-subview = idx;
+                        }
+                    }
+                }
+
+                // Settings sub-navigation tabs (Preferences | Import / Export)
+                if root.active-section-index == 5 : TabBar {
+                    tabs: [
+                        { id: "prefs", label: "Preferences", subtitle: "", status: -1, closable: false },
+                        { id: "io", label: "Import / Export", subtitle: "", status: -1, closable: false },
+                    ];
+                    active-index: root.settings-subview;
+                    touch-friendly: root.is-compact;
+                    tab-selected(idx) => {
+                        root.settings-subview = idx;
+                    }
+                }
+
+                // Active page surface
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.bg-base;
+                    clip: true;
+
+                    // 0.0 Dashboard
+                    if root.active-section-index == 0 && root.hosts-subview == 0 : DashboardPage {
+                        width: 100%;
+                        height: 100%;
+                        favorite-hosts: root.favorite-hosts;
+                        recent-hosts: root.recent-hosts;
+                        groups: root.groups;
+                        active-session-items: root.active-session-items;
+                        total-hosts: root.total-host-count;
+                        connected-sessions: root.connected-session-count;
+                        active-sessions: root.active-session-count;
+                        key-count: root.ssh-keys.length;
+                        group-count: root.groups.length;
+                        compact: root.is-compact;
+                        add-server-clicked => { root.open-add-server(""); }
+                        open-server-list => { root.hosts-subview = 1; }
+                        open-groups => { root.select-section(1); }
+                        open-group(gid) => {
+                            root.select-group(gid);
+                            root.select-section(1);
+                        }
+                        open-terminal => { root.select-section(3); }
+                        focus-session(idx) => { root.dashboard-focus-session(idx); }
+                        disconnect-session(idx) => { root.dashboard-disconnect-session(idx); }
+                        reconnect-session(idx) => { root.dashboard-reconnect-session(idx); }
+                        close-session(idx) => { root.dashboard-close-session(idx); }
+                        connect-host(id) => { root.connect-host(id); }
+                        inspect-host(id) => {
+                            root.inspect-host(id);
+                            root.hosts-subview = 3;
+                        }
+                        edit-host(id) => { root.open-edit-server(id); }
+                        duplicate-host(id) => { root.duplicate-host(id); }
+                        delete-host(id) => { root.request-delete-host(id); }
+                        toggle-favorite(id) => { root.toggle-favorite(id); }
+                    }
+
+                    // 0.1 Server List
+                    if root.active-section-index == 0 && root.hosts-subview == 1 : ServerListPage {
+                        width: 100%;
+                        height: 100%;
+                        hosts: root.hosts;
+                        groups: root.groups;
+                        total-host-count: root.total-host-count;
+                        selected-host-id: root.selected-host.id;
+                        filter-mode <=> root.host-filter-mode;
+                        group-filter-id <=> root.host-group-filter-id;
+                        sort-mode <=> root.host-sort-mode;
+                        compact: root.is-compact;
+                        filter-changed(mode) => { root.host-filter-changed(mode); }
+                        group-filter-changed(gid) => { root.host-group-filter-changed(gid); }
+                        sort-changed(mode) => { root.host-sort-changed(mode); }
+                        clear-filters => { root.clear-host-filters(); }
+                        add-server-clicked => { root.open-add-server(""); }
+                        connect-host(id) => { root.connect-host(id); }
+                        inspect-host(id) => {
+                            root.inspect-host(id);
+                            root.hosts-subview = 3;
+                        }
+                        edit-host(id) => { root.open-edit-server(id); }
+                        duplicate-host(id) => { root.duplicate-host(id); }
+                        delete-host(id) => { root.request-delete-host(id); }
+                        toggle-favorite(id) => { root.toggle-favorite(id); }
+                    }
+
+                    // 0.2 Add / Edit Server
+                    if root.active-section-index == 0 && root.hosts-subview == 2 : AddServerPage {
+                        width: 100%;
+                        height: 100%;
+                        compact: root.is-compact;
+                        available-keys: root.ssh-keys;
+                        available-groups: root.groups;
+                        secret-store-available: root.secret-store-available;
+                        editing-host-id <=> root.server-form-editing-id;
+                        host-name <=> root.server-form-name;
+                        hostname <=> root.server-form-hostname;
+                        port <=> root.server-form-port;
+                        username <=> root.server-form-username;
+                        auth-method <=> root.server-form-auth-method;
+                        password <=> root.server-form-password;
+                        has-existing-saved-password: root.server-form-has-saved-password;
+                        clear-saved-password <=> root.server-form-clear-saved-password;
+                        key-id <=> root.server-form-key-id;
+                        group-id <=> root.server-form-group-id;
+                        tags-csv <=> root.server-form-tags;
+                        notes <=> root.server-form-notes;
+                        favorite <=> root.server-form-favorite;
+                        form-error <=> root.server-form-error;
+                        cancelled => {
+                            root.server-form-password = "";
+                            root.server-form-editing-id = "";
+                            root.server-form-error = "";
+                            root.hosts-subview = 1;
+                        }
+                        saved => {
+                            root.submit-server-form();
+                        }
+                    }
+
+                    // 0.3 Server Details
+                    if root.active-section-index == 0 && root.hosts-subview == 3 : ServerDetailsPage {
+                        width: 100%;
+                        height: 100%;
+                        host: root.selected-host;
+                        compact: root.is-compact;
+                        back-clicked => { root.hosts-subview = 1; }
+                        connect-terminal(id) => { root.connect-host(id); }
+                        new-session-terminal(id) => { root.connect-host-new-session(id); }
+                        edit-clicked(id) => { root.open-edit-server(id); }
+                        duplicate-clicked(id) => { root.duplicate-host(id); }
+                        toggle-favorite(id) => { root.toggle-favorite(id); }
+                        delete-requested(id) => { root.request-delete-host(id); }
+                    }
+
+                    // 1. Groups
+                    if root.active-section-index == 1 : GroupsPage {
+                        width: 100%;
+                        height: 100%;
+                        groups: root.groups;
+                        group-hosts: root.group-hosts;
+                        selected-group-id: root.selected-group-id;
+                        selected-group-name: root.selected-group-name;
+                        unassigned-host-count: root.unassigned-host-count;
+                        compact: root.is-compact;
+                        group-selected(gid) => { root.select-group(gid); }
+                        new-group-clicked => { root.open-new-group(); }
+                        edit-group-clicked(gid) => { root.open-edit-group(gid); }
+                        delete-group-clicked(gid) => { root.request-delete-group(gid); }
+                        connect-host(id) => { root.connect-host(id); }
+                        inspect-host(id) => {
+                            root.inspect-host(id);
+                            root.select-section(0);
+                            root.hosts-subview = 3;
+                        }
+                        edit-host(id) => { root.open-edit-server(id); }
+                        duplicate-host(id) => { root.duplicate-host(id); }
+                        delete-host(id) => { root.request-delete-host(id); }
+                        toggle-favorite(id) => { root.toggle-favorite(id); }
+                        add-server-in-group(gid) => { root.open-add-server(gid); }
+                    }
+
+                    // 2.0 SSH Keys List
+                    if root.active-section-index == 2 && root.keys-subview == 0 : SshKeysPage {
+                        width: 100%;
+                        height: 100%;
+                        keys: root.ssh-keys;
+                        secret-store-label: root.secret-store-label;
+                        secret-store-available: root.secret-store-available;
+                        uses-encrypted-vault: root.uses-encrypted-vault;
+                        compact: root.is-compact;
+                        generate-key-clicked => {
+                            root.draft-key-name = "";
+                            root.draft-key-comment = "";
+                            root.draft-key-passphrase = "";
+                            root.draft-key-passphrase-confirm = "";
+                            root.generate-key-error = "";
+                            root.key-modal-open = true;
+                        }
+                        import-key-clicked => {
+                            root.import-key-mode = 0;
+                            root.import-key-name = "";
+                            root.import-key-file-path = "";
+                            root.import-key-content = "";
+                            root.import-key-passphrase = "";
+                            root.import-key-backup-passphrase = "";
+                            root.import-key-error = "";
+                            root.import-key-modal-open = true;
+                        }
+                        inspect-key(id) => {
+                            root.inspect-ssh-key(id);
+                            root.keys-subview = 1;
+                        }
+                        copy-public-key(id) => { root.copy-public-key(id); }
+                        copy-fingerprint(id) => { root.copy-fingerprint(id); }
+                        export-key-clicked(id) => { root.open-export-key(id); }
+                        delete-key-requested(id) => { root.request-delete-key(id); }
+                        unlock-vault-clicked => {
+                            root.unlock-vault-passphrase = "";
+                            root.unlock-vault-passphrase-confirm = "";
+                            root.unlock-vault-error = "";
+                            root.unlock-vault-modal-open = true;
+                        }
+                        lock-vault-clicked => { root.lock-encrypted-vault(); }
+                    }
+
+                    // 2.1 SSH Key Details
+                    if root.active-section-index == 2 && root.keys-subview == 1 : SshKeyDetailsPage {
+                        width: 100%;
+                        height: 100%;
+                        key: root.selected-key;
+                        host-links: root.selected-key-hosts;
+                        compact: root.is-compact;
+                        back-clicked => { root.keys-subview = 0; }
+                        rename-submitted(id, new-name) => { root.rename-ssh-key(id, new-name); }
+                        copy-fingerprint(id) => { root.copy-fingerprint(id); }
+                        copy-public-key(id) => { root.copy-public-key(id); }
+                        export-clicked(id) => { root.open-export-key(id); }
+                        delete-requested(id) => { root.request-delete-key(id); }
+                        toggle-host-association(host-id, key-id, assoc) => {
+                            root.toggle-host-key-association(host-id, key-id, assoc);
+                        }
+                    }
+
+                    // 3. Terminal
+                    if root.active-section-index == 3 : TerminalPage {
+                        width: 100%;
+                        height: 100%;
+                        tabs: root.terminal-tabs;
+                        active-tab-index: root.active-terminal-tab;
+                        active-session-title: root.active-terminal-title;
+                        active-host-endpoint: root.active-terminal-endpoint;
+                        active-status: root.active-terminal-status;
+                        active-status-label: root.active-terminal-status-label;
+                        terminal-size-label: root.default-terminal-size;
+                        rows: root.terminal-rows;
+                        grid-cols: root.terminal-grid-cols;
+                        grid-rows: root.terminal-grid-rows;
+                        cursor-visible: root.terminal-cursor-visible;
+                        cursor-col: root.terminal-cursor-col;
+                        cursor-row: root.terminal-cursor-row;
+                        cursor-style: root.terminal-cursor-style;
+                        cursor-char: root.terminal-cursor-char;
+                        cursor-bg: root.terminal-cursor-bg;
+                        cursor-fg: root.terminal-cursor-fg;
+                        scroll-offset: root.terminal-scroll-offset;
+                        scrollback-len: root.terminal-scrollback-len;
+                        scrollback-limit: root.terminal-scrollback-limit;
+                        has-selection: root.terminal-has-selection;
+                        terminal-font-family: root.terminal-font-family;
+                        terminal-font-size: root.terminal-font-size;
+                        compact: root.is-compact;
+                        tab-selected(idx) => { root.select-terminal-tab(idx); }
+                        tab-closed(idx) => { root.close-terminal-tab(idx); }
+                        new-tab-clicked => { root.open-new-terminal-tab(); }
+                        key-pressed-input(text, ctrl, alt, shift, meta) => {
+                            root.terminal-key-pressed(text, ctrl, alt, shift, meta);
+                        }
+                        touch-key-pressed(k) => { root.terminal-touch-key(k); }
+                        terminal-resized(c, r) => { root.terminal-resized(c, r); }
+                        terminal-scrolled(delta) => { root.terminal-scrolled(delta); }
+                        terminal-scroll-bottom => { root.terminal-scroll-bottom(); }
+                        terminal-selection-changed(sc, sr, ec, er) => {
+                            root.terminal-selection-changed(sc, sr, ec, er);
+                        }
+                        terminal-selection-cleared => { root.terminal-selection-cleared(); }
+                        copy-clicked => { root.terminal-copy(); }
+                        paste-clicked => { root.terminal-paste(); }
+                        clear-clicked => { root.terminal-clear(); }
+                        reconnect-clicked => { root.terminal-reconnect(); }
+                        close-session-clicked => { root.terminal-close-active(); }
+                        cycle-font-family => { root.terminal-cycle-font(); }
+                        font-size-delta(d) => { root.terminal-font-size-delta(d); }
+                    }
+
+                    // 4. SFTP
+                    if root.active-section-index == 4 : SftpPage {
+                        width: 100%;
+                        height: 100%;
+                        connected-host: root.sftp-host-label;
+                        local-path: root.sftp-local-path;
+                        remote-path: root.sftp-remote-path;
+                        local-entries: root.sftp-local-entries;
+                        remote-entries: root.sftp-remote-entries;
+                        transfers: root.sftp-transfers;
+                        compact: root.is-compact;
+                        upload-clicked => { root.sftp-upload(); }
+                        download-clicked => { root.sftp-download(); }
+                        entry-clicked(e) => { root.sftp-entry-clicked(e); }
+                        pane-action(a) => { root.sftp-pane-action(a); }
+                    }
+
+                    // 5.0 Settings
+                    if root.active-section-index == 5 && root.settings-subview == 0 : SettingsPage {
+                        width: 100%;
+                        height: 100%;
+                        config-dir: root.config-dir;
+                        platform-label: root.platform-label;
+                        app-version: root.app-version;
+                        terminal-font-family: root.terminal-font-family;
+                        font-size-pt: root.terminal-font-size;
+                        scrollback-limit: root.terminal-scrollback-limit;
+                        compact: root.is-compact;
+                        theme-changed(dark) => {
+                            root.show-toast(dark ? "Dark theme active" : "Light theme active", 0);
+                        }
+                        open-import-export => { root.settings-subview = 1; }
+                        setting-notified(msg) => { root.show-toast(msg, 0); }
+                        terminal-font-changed(font) => { root.terminal-font-changed(font); }
+                        terminal-font-size-changed(size) => { root.terminal-font-size-changed(size); }
+                        scrollback-limit-changed(limit) => { root.terminal-scrollback-limit-changed(limit); }
+                    }
+
+                    // 5.1 Import / Export
+                    if root.active-section-index == 5 && root.settings-subview == 1 : ImportExportPage {
+                        width: 100%;
+                        height: 100%;
+                        host-count: root.total-host-count;
+                        group-count: root.groups.length;
+                        key-count: root.ssh-keys.length;
+                        compact: root.is-compact;
+                        back-clicked => { root.settings-subview = 0; }
+                        export-archive-clicked => { root.export-archive(); }
+                        import-archive-clicked => { root.import-archive(); }
+                        import-ssh-config-clicked(path) => { root.import-ssh-config(path); }
+                    }
+                }
+
+                // Desktop bottom status bar
+                if !root.is-compact : Rectangle {
+                    height: 26px;
+                    background: Theme.bg-sidebar;
+
+                    VerticalLayout {
+                        spacing: 0px;
+                        Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            padding-left: Theme.space-md;
+                            padding-right: Theme.space-md;
+                            alignment: space-between;
+
+                            Text {
+                                text: "Terbax · SQLite Storage + " + root.secret-store-label;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-2xs;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: root.platform-label + " · " + root.total-host-count + " saved · " + root.connected-session-count + " connected";
+                                color: Theme.text-muted;
+                                font-size: Theme.font-2xs;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Mobile bottom navigation bar (< 640px)
+        if root.is-compact : MobileNavBar {
+            active-index: root.active-section-index;
+            select-section(idx) => {
+                root.select-section(idx);
+            }
+        }
+    }
+
+    // Generate SSH Key Modal
+    GenerateKeyDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: root.key-modal-open;
+        compact: root.is-compact;
+        key-name <=> root.draft-key-name;
+        key-comment <=> root.draft-key-comment;
+        passphrase <=> root.draft-key-passphrase;
+        passphrase-confirm <=> root.draft-key-passphrase-confirm;
+        error-message <=> root.generate-key-error;
+        closed => { root.key-modal-open = false; }
+        generate-submitted(name, comment, pass) => {
+            root.create-ssh-key(name, comment, pass);
+        }
+    }
+
+    // Import SSH Key Modal
+    ImportKeyDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: root.import-key-modal-open;
+        compact: root.is-compact;
+        import-mode <=> root.import-key-mode;
+        key-name <=> root.import-key-name;
+        file-path <=> root.import-key-file-path;
+        key-content <=> root.import-key-content;
+        passphrase <=> root.import-key-passphrase;
+        backup-passphrase <=> root.import-key-backup-passphrase;
+        error-message <=> root.import-key-error;
+        closed => { root.import-key-modal-open = false; }
+        load-file-clicked(path) => { root.load-key-file(path); }
+        import-private-submitted(name, pem, pass) => {
+            root.import-private-key(name, pem, pass);
+        }
+        import-public-submitted(name, pub-line) => {
+            root.import-public-key(name, pub-line);
+        }
+        import-backup-submitted(name, armored, backup-pass, key-pass) => {
+            root.import-backup-key(name, armored, backup-pass, key-pass);
+        }
+    }
+
+    // Export SSH Key Modal
+    ExportKeyDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: root.export-key-modal-open;
+        compact: root.is-compact;
+        key: root.export-target-key;
+        export-mode <=> root.export-key-mode;
+        destination-path <=> root.export-destination-path;
+        key-passphrase <=> root.export-key-passphrase;
+        backup-passphrase <=> root.export-backup-passphrase;
+        backup-passphrase-confirm <=> root.export-backup-passphrase-confirm;
+        private-export-format <=> root.export-private-format;
+        risk-acknowledged <=> root.export-risk-acknowledged;
+        confirmation-phrase <=> root.export-confirmation-phrase;
+        error-message <=> root.export-key-error;
+        closed => { root.export-key-modal-open = false; }
+        copy-public-key-clicked(id) => { root.copy-public-key(id); }
+        export-public-file-submitted(id, path) => {
+            root.export-public-key-file(id, path);
+        }
+        export-backup-file-submitted(id, path, key-pass, backup-pass, confirmed) => {
+            root.export-backup-key-file(id, path, key-pass, backup-pass, confirmed);
+        }
+        export-private-file-submitted(id, path, key-pass, fmt, confirmed) => {
+            root.export-private-key-file(id, path, key-pass, fmt, confirmed);
+        }
+    }
+
+    // Explicit Encrypted File Vault Unlock Modal (when OS store unavailable)
+    UnlockVaultDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: root.unlock-vault-modal-open;
+        compact: root.is-compact;
+        vault-exists: root.encrypted-vault-exists;
+        passphrase <=> root.unlock-vault-passphrase;
+        passphrase-confirm <=> root.unlock-vault-passphrase-confirm;
+        error-message <=> root.unlock-vault-error;
+        closed => { root.unlock-vault-modal-open = false; }
+        unlock-submitted(pass) => { root.unlock-encrypted-vault(pass); }
+    }
+
+    // Create / Edit Server Group Modal (real SQLite persistence)
+    GroupFormDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: root.group-modal-open;
+        compact: root.is-compact;
+        editing-group-id: root.group-modal-editing-id;
+        group-name <=> root.draft-group-name;
+        group-description <=> root.draft-group-description;
+        error-message <=> root.group-modal-error;
+        closed => {
+            root.group-modal-error = "";
+            root.group-modal-open = false;
+        }
+        submitted(gid, name, desc) => {
+            root.submit-group-form(gid, name, desc);
+        }
+    }
+
+    // Quick-Connect Interactive SSH Terminal Dialog
+    ConnectSshDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: root.connect-ssh-modal-open;
+        compact: root.is-compact;
+        available-keys: root.ssh-keys;
+        label <=> root.connect-label;
+        hostname <=> root.connect-hostname;
+        port <=> root.connect-port;
+        username <=> root.connect-username;
+        auth-mode <=> root.connect-auth-mode;
+        password <=> root.connect-password;
+        selected-key-id <=> root.connect-key-id;
+        key-passphrase <=> root.connect-key-passphrase;
+        error-message <=> root.connect-error;
+        closed => {
+            root.connect-password = "";
+            root.connect-key-passphrase = "";
+            root.connect-error = "";
+            root.connect-ssh-modal-open = false;
+        }
+        connect-submitted(lbl, host, port, user, auth-mode, pass, key-id, key-pass) => {
+            root.submit-connect-ssh(lbl, host, port, user, auth-mode, pass, key-id, key-pass);
+        }
+    }
+
+    // Saved Server Credential & Authentication Error Dialog
+    AuthCredentialDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: root.auth-prompt-open;
+        compact: root.is-compact;
+        host-id: root.auth-prompt-host-id;
+        server-name: root.auth-prompt-server;
+        endpoint: root.auth-prompt-endpoint;
+        prompt-mode <=> root.auth-prompt-mode;
+        key-label: root.auth-prompt-key-label;
+        selected-key-id <=> root.auth-prompt-key-id;
+        available-keys: root.ssh-keys;
+        secret-input <=> root.auth-prompt-secret;
+        save-password <=> root.auth-prompt-save-password;
+        can-save-password: root.secret-store-available;
+        error-message: root.auth-prompt-error;
+        closed => {
+            root.auth-prompt-secret = "";
+            root.auth-prompt-error = "";
+            root.auth-prompt-open = false;
+        }
+        submitted(hid, mode, secret, kid, save-pw) => {
+            root.submit-auth-prompt(hid, mode, secret, kid, save-pw);
+        }
+        edit-server-clicked(hid) => {
+            root.auth-prompt-secret = "";
+            root.auth-prompt-open = false;
+            root.open-edit-server(hid);
+        }
+    }
+
+    // Connection Failure Dialog
+    ConnectionFailureDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: root.connection-failure-open;
+        compact: root.is-compact;
+        host-id: root.connection-failure-host-id;
+        server-name: root.connection-failure-server;
+        endpoint: root.connection-failure-endpoint;
+        failure-title: root.connection-failure-title;
+        failure-category: root.connection-failure-category;
+        failure-message: root.connection-failure-message;
+        failure-hint: root.connection-failure-hint;
+        is-host-key-changed: root.connection-failure-host-key-changed;
+        closed => { root.connection-failure-open = false; }
+        retry-clicked(hid) => {
+            root.connection-failure-open = false;
+            root.retry-failed-connection(hid);
+        }
+        edit-server-clicked(hid) => {
+            root.connection-failure-open = false;
+            root.open-edit-server(hid);
+        }
+        forget-host-key-clicked(hid) => {
+            root.connection-failure-open = false;
+            root.forget-host-key-for-server(hid);
+        }
+    }
+
+    // Explicit SSH Host Key Verification Modal (Unknown Host / Changed Host Key warning)
+    HostKeyVerifyDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: root.host-key-modal-open;
+        compact: root.is-compact;
+        host-pattern: root.host-key-pattern;
+        algorithm: root.host-key-algorithm;
+        fingerprint: root.host-key-fingerprint;
+        expected-fingerprint: root.host-key-expected-fingerprint;
+        warning-message: root.host-key-warning-message;
+        key-changed: root.host-key-changed;
+        closed => { root.host-key-decision(0); }
+        reject-clicked => { root.host-key-decision(0); }
+        trust-once-clicked => { root.host-key-decision(1); }
+        trust-and-save-clicked => { root.host-key-decision(2); }
+    }
+
+    // Shared ConfirmationDialog for destructive operations
+    ConfirmationDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: root.confirm-open;
+        compact: root.is-compact;
+        title: root.confirm-title;
+        message: root.confirm-message;
+        confirm-label: root.confirm-action-label;
+        destructive: root.confirm-destructive;
+        cancelled => { root.confirm-open = false; }
+        confirmed => {
+            root.confirm-open = false;
+            root.confirm-dialog-accepted();
+        }
+    }
+
+    // Floating Toast notification
+    Toast {
+        width: root.is-compact ? Math.max(260px, root.width - 24px) : 360px;
+        x: root.is-compact ? (root.width - self.width) / 2 : root.width - self.width - 16px;
+        y: root.is-compact ? 60px : root.height - self.height - 38px;
+        shown: root.toast-visible;
+        message: root.toast-message;
+        kind: root.toast-kind;
+        dismissed => { root.toast-visible = false; }
+    }
+}

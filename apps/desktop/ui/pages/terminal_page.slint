@@ -1,0 +1,670 @@
+import { Theme } from "../theme.slint";
+import { TabItem, TerminalRowItem } from "../models.slint";
+import { TabBar } from "../components/tab_bar.slint";
+import { StatusIndicator } from "../components/status_indicator.slint";
+import { AppButton } from "../components/button.slint";
+import { EmptyState } from "../components/empty_state.slint";
+
+component TouchKeyButton inherits Rectangle {
+    in property <string> label;
+    callback pressed(string);
+
+    height: 32px;
+    min-width: 38px;
+    border-radius: Theme.radius-xs;
+    background: key-touch.has-hover ? Theme.bg-hover : Theme.bg-surface-elevated;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+
+    key-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.pressed(root.label); }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.label;
+            color: Theme.text-primary;
+            font-size: Theme.font-xs;
+            font-family: "Consolas";
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Genuine interactive VT100/xterm terminal emulator view backed by terminal-core & ssh-core.
+// Renders only the visible viewport rows with incremental dirty-row updates from Rust.
+export component TerminalPage inherits VerticalLayout {
+    // Tab bar & session metadata
+    in property <[TabItem]> tabs: [];
+    in property <int> active-tab-index: 0;
+    in property <string> active-session-title: "";
+    in property <string> active-host-endpoint: "";
+    in property <int> active-status: 0;
+    in property <string> active-status-label: "Disconnected";
+    in property <string> terminal-size-label: "80x24";
+
+    // Terminal rendering state (fed incrementally by terminal-core RenderUpdate)
+    in property <[TerminalRowItem]> rows: [];
+    in property <int> grid-cols: 80;
+    in property <int> grid-rows: 24;
+    in property <bool> cursor-visible: true;
+    in property <int> cursor-col: 0;
+    in property <int> cursor-row: 0;
+    // 0 = Block, 1 = Underline, 2 = Bar
+    in property <int> cursor-style: 0;
+    in property <string> cursor-char: " ";
+    in property <color> cursor-bg: #38bdf8;
+    in property <color> cursor-fg: #090c10;
+
+    // Scrollback & selection state
+    in property <int> scroll-offset: 0;
+    in property <int> scrollback-len: 0;
+    in property <int> scrollback-limit: 5000;
+    in property <bool> has-selection: false;
+
+    // Typography settings (synced with persisted AppSettings)
+    in property <string> terminal-font-family: "JetBrains Mono";
+    in property <int> terminal-font-size: 13;
+
+    in property <bool> compact: false;
+
+    // Callbacks wired to Rust terminal adapter
+    callback tab-selected(int);
+    callback tab-closed(int);
+    callback new-tab-clicked();
+    callback key-pressed-input(string, bool, bool, bool, bool);
+    callback touch-key-pressed(string);
+    callback terminal-resized(int, int);
+    callback terminal-scrolled(int);
+    callback terminal-scroll-bottom();
+    callback terminal-selection-changed(int, int, int, int);
+    callback terminal-selection-cleared();
+    callback copy-clicked();
+    callback paste-clicked();
+    callback clear-clicked();
+    callback reconnect-clicked();
+    callback close-session-clicked();
+    callback cycle-font-family();
+    callback font-size-delta(int);
+
+    // Local drag-selection anchor state
+    property <bool> dragging-selection: false;
+    property <int> sel-anchor-col: 0;
+    property <int> sel-anchor-row: 0;
+
+    // Measured monospace cell dimensions derived directly from Slint's text shaper
+    property <length> cell-width: Math.max(6px, font-probe.preferred-width / 20);
+    property <length> cell-height: Math.max(14px, font-probe.preferred-height + 2px);
+
+    spacing: 0px;
+
+    // Off-screen font metric probe for exact cross-platform monospace cell sizing
+    Rectangle {
+        height: 0px;
+        clip: true;
+
+        font-probe := Text {
+            x: 0px;
+            y: 0px;
+            text: "MMMMMMMMMMMMMMMMMMMM";
+            font-family: root.terminal-font-family;
+            font-size: root.terminal-font-size * 1px;
+            opacity: 0;
+        }
+    }
+
+    // Terminal tab bar with active terminal indicator
+    TabBar {
+        tabs: root.tabs;
+        active-index: root.active-tab-index;
+        show-add-button: true;
+        touch-friendly: root.compact;
+        tab-selected(idx) => { root.tab-selected(idx); }
+        tab-closed(idx) => { root.tab-closed(idx); }
+        add-tab-clicked => { root.new-tab-clicked(); }
+    }
+
+    if root.tabs.length == 0 : VerticalLayout {
+        vertical-stretch: 1;
+        padding: Theme.space-lg;
+
+        EmptyState {
+            vertical-stretch: 1;
+            glyph: ">_";
+            title: "No active terminal sessions";
+            description: "Connect to a saved SSH server or open a new interactive PTY session tab.";
+            action-label: "New SSH Session";
+            touch-friendly: root.compact;
+            action-clicked => { root.new-tab-clicked(); }
+        }
+    }
+
+    if root.tabs.length > 0 : VerticalLayout {
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        // Session info & terminal controls toolbar
+        Rectangle {
+            height: root.compact ? 42px : 38px;
+            background: Theme.bg-surface;
+
+            VerticalLayout {
+                spacing: 0px;
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    padding-left: Theme.space-md;
+                    padding-right: Theme.space-sm;
+                    spacing: Theme.space-sm;
+                    alignment: space-between;
+
+                    // Left: Connection status + session title + endpoint + PTY geometry
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        horizontal-stretch: 1;
+
+                        StatusIndicator {
+                            status: root.active-status;
+                            label: root.active-status-label;
+                            pill: true;
+                            y: (parent.height - self.height) / 2;
+                        }
+
+                        if root.active-session-title != "" : Text {
+                            text: root.active-session-title;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-xs;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        if !root.compact && root.active-host-endpoint != "" : Text {
+                            text: root.active-host-endpoint;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            font-family: "Consolas";
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        if !root.compact : Text {
+                            text: "· " + root.terminal-size-label;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-2xs;
+                            font-family: "Consolas";
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Right: Font controls, Copy/Paste, Clear, Reconnect, Close
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+
+                        if !root.compact : AppButton {
+                            label: root.terminal-font-family;
+                            variant: "ghost";
+                            size: "sm";
+                            height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                root.cycle-font-family();
+                                term-focus.focus();
+                            }
+                        }
+
+                        if !root.compact : AppButton {
+                            label: "A-";
+                            variant: "ghost";
+                            size: "sm";
+                            height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                root.font-size-delta(-1);
+                                term-focus.focus();
+                            }
+                        }
+
+                        if !root.compact : Text {
+                            text: root.terminal-font-size + "px";
+                            color: Theme.text-muted;
+                            font-size: Theme.font-2xs;
+                            font-family: "Consolas";
+                            vertical-alignment: center;
+                        }
+
+                        if !root.compact : AppButton {
+                            label: "A+";
+                            variant: "ghost";
+                            size: "sm";
+                            height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                root.font-size-delta(1);
+                                term-focus.focus();
+                            }
+                        }
+
+                        if !root.compact : Rectangle {
+                            width: 1px;
+                            height: 16px;
+                            y: (parent.height - self.height) / 2;
+                            background: Theme.border-subtle;
+                        }
+
+                        if !root.compact : AppButton {
+                            label: "Copy";
+                            variant: root.has-selection ? "secondary" : "ghost";
+                            size: "sm";
+                            height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                root.copy-clicked();
+                                term-focus.focus();
+                            }
+                        }
+
+                        if !root.compact : AppButton {
+                            label: "Paste";
+                            variant: "ghost";
+                            size: "sm";
+                            height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                root.paste-clicked();
+                                term-focus.focus();
+                            }
+                        }
+
+                        AppButton {
+                            label: "Clear";
+                            variant: "ghost";
+                            size: "sm";
+                            height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                root.clear-clicked();
+                                term-focus.focus();
+                            }
+                        }
+
+                        AppButton {
+                            label: "Reconnect";
+                            variant: root.active-status == 0 || root.active-status == 3 ? "primary" : "secondary";
+                            size: "sm";
+                            height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                root.reconnect-clicked();
+                                term-focus.focus();
+                            }
+                        }
+
+                        AppButton {
+                            label: "Close";
+                            variant: "ghost";
+                            size: "sm";
+                            height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.close-session-clicked(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border-subtle;
+                }
+            }
+        }
+
+        // Interactive VT100/xterm terminal viewport surface
+        viewport-shell := Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg-terminal;
+            clip: true;
+
+            property <int> computed-cols: Math.max(10, Math.floor((viewport-inner.width - 4px) / root.cell-width));
+            property <int> computed-rows: Math.max(4, Math.floor((viewport-inner.height - 4px) / root.cell-height));
+
+            changed computed-cols => {
+                root.terminal-resized(self.computed-cols, self.computed-rows);
+            }
+
+            changed computed-rows => {
+                root.terminal-resized(self.computed-cols, self.computed-rows);
+            }
+
+            // Subtle active-focus top accent line so user always sees keyboard focus
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 2px;
+                background: term-focus.has-focus ? Theme.accent : transparent;
+            }
+
+            term-focus := FocusScope {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+
+                key-pressed(event) => {
+                    root.key-pressed-input(
+                        event.text,
+                        event.modifiers.control,
+                        event.modifiers.alt,
+                        event.modifiers.shift,
+                        event.modifiers.meta,
+                    );
+                    accept
+                }
+
+                viewport-inner := Rectangle {
+                    x: 8px;
+                    y: 6px;
+                    width: Math.max(60px, parent.width - 22px);
+                    height: Math.max(40px, parent.height - 12px);
+                    background: transparent;
+                    clip: true;
+
+                    // Render only the visible grid rows (incremental dirty-row updates via VecModel)
+                    for row[row-idx] in root.rows : Rectangle {
+                        x: 0px;
+                        y: row-idx * root.cell-height;
+                        width: parent.width;
+                        height: root.cell-height;
+                        background: transparent;
+
+                        for span in row.spans : Rectangle {
+                            x: span.start-col * root.cell-width;
+                            y: 0px;
+                            width: Math.max(root.cell-width, span.col-len * root.cell-width);
+                            height: root.cell-height;
+                            background: span.has-bg ? span.bg : transparent;
+
+                            Text {
+                                x: 0px;
+                                y: 0px;
+                                height: parent.height;
+                                text: span.text;
+                                color: span.fg;
+                                font-family: root.terminal-font-family;
+                                font-size: root.terminal-font-size * 1px;
+                                font-weight: span.bold ? 700 : 400;
+                                font-italic: span.italic;
+                                vertical-alignment: center;
+                            }
+
+                            if span.underline : Rectangle {
+                                x: 0px;
+                                y: parent.height - 2px;
+                                width: parent.width;
+                                height: 1px;
+                                background: span.fg;
+                            }
+
+                            if span.strikethrough : Rectangle {
+                                x: 0px;
+                                y: parent.height / 2;
+                                width: parent.width;
+                                height: 1px;
+                                background: span.fg;
+                            }
+                        }
+                    }
+
+                    // Cursor overlay (respects DECTCEM visibility, cursor shape, and keyboard focus)
+                    if root.cursor-visible && root.scroll-offset == 0 : Rectangle {
+                        x: root.cursor-col * root.cell-width;
+                        y: root.cursor-style == 1
+                            ? (root.cursor-row + 1) * root.cell-height - 2px
+                            : root.cursor-row * root.cell-height;
+                        width: root.cursor-style == 2 ? 2px : root.cell-width;
+                        height: root.cursor-style == 1 ? 2px : root.cell-height;
+                        background: term-focus.has-focus || root.cursor-style != 0 ? root.cursor-bg : transparent;
+                        border-width: (!term-focus.has-focus && root.cursor-style == 0) ? 1px : 0px;
+                        border-color: root.cursor-bg;
+
+                        if term-focus.has-focus && root.cursor-style == 0 : Text {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            height: parent.height;
+                            text: root.cursor-char;
+                            color: root.cursor-fg;
+                            font-family: root.terminal-font-family;
+                            font-size: root.terminal-font-size * 1px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    // Mouse interaction layer: focus, drag-select, right-click copy/paste, scrollback wheel
+                    term-mouse := TouchArea {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: text;
+
+                        pointer-event(ev) => {
+                            if ev.kind == PointerEventKind.down {
+                                term-focus.focus();
+                                if ev.button == PointerEventButton.left {
+                                    root.sel-anchor-col = Math.max(0, Math.min(root.grid-cols - 1, Math.floor(self.mouse-x / root.cell-width)));
+                                    root.sel-anchor-row = Math.max(0, Math.min(root.grid-rows - 1, Math.floor(self.mouse-y / root.cell-height)));
+                                    root.dragging-selection = true;
+                                    root.terminal-selection-cleared();
+                                } else if ev.button == PointerEventButton.right {
+                                    if root.has-selection {
+                                        root.copy-clicked();
+                                    } else {
+                                        root.paste-clicked();
+                                    }
+                                }
+                            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                root.dragging-selection = false;
+                            }
+                        }
+
+                        moved => {
+                            if root.dragging-selection {
+                                root.terminal-selection-changed(
+                                    root.sel-anchor-col,
+                                    root.sel-anchor-row,
+                                    Math.max(0, Math.min(root.grid-cols - 1, Math.floor(self.mouse-x / root.cell-width))),
+                                    Math.max(0, Math.min(root.grid-rows - 1, Math.floor(self.mouse-y / root.cell-height))),
+                                );
+                            }
+                        }
+
+                        scroll-event(ev) => {
+                            if ev.delta-y > 0px {
+                                root.terminal-scrolled(3);
+                                accept
+                            } else if ev.delta-y < 0px {
+                                root.terminal-scrolled(-3);
+                                accept
+                            } else {
+                                reject
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right-edge scrollback position indicator
+            if root.scrollback-len > 0 : Rectangle {
+                x: parent.width - 6px;
+                y: 6px;
+                width: 4px;
+                height: Math.max(20px, parent.height - 12px);
+                border-radius: 2px;
+                background: #ffffff14;
+
+                Rectangle {
+                    property <float> total-lines: Math.max(1, root.scrollback-len + root.grid-rows);
+                    property <float> thumb-ratio: Math.max(0.08, Math.min(1.0, root.grid-rows / self.total-lines));
+                    property <length> thumb-h: parent.height * self.thumb-ratio;
+                    property <float> progress: 1.0 - (root.scroll-offset / Math.max(1, root.scrollback-len));
+
+                    x: 0px;
+                    y: (parent.height - self.thumb-h) * self.progress;
+                    width: parent.width;
+                    height: self.thumb-h;
+                    border-radius: 2px;
+                    background: root.scroll-offset > 0 ? Theme.accent : #ffffff44;
+                }
+            }
+
+            // Floating scrollback jump-to-live badge when viewing history
+            if root.scroll-offset > 0 : Rectangle {
+                x: parent.width - self.width - 16px;
+                y: parent.height - self.height - 12px;
+                height: 28px;
+                border-radius: Theme.radius-sm;
+                background: Theme.bg-surface-elevated;
+                border-width: 1px;
+                border-color: Theme.accent;
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.terminal-scroll-bottom();
+                        term-focus.focus();
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 6px;
+
+                    Text {
+                        text: "↑ " + root.scroll-offset + " / " + root.scrollback-len + " lines · Jump to bottom";
+                        color: Theme.accent-text;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Unfocused keyboard hint chip (bottom-left) when live and unfocused
+            if root.active-status == 1 && !term-focus.has-focus : Rectangle {
+                x: 12px;
+                y: parent.height - self.height - 10px;
+                height: 24px;
+                border-radius: Theme.radius-xs;
+                background: #151a23dd;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { term-focus.focus(); }
+                }
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+
+                    Text {
+                        text: "Click terminal to focus keyboard input";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-2xs;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Disconnected / Error status banner (preserves full terminal output above for reading/copying)
+        if root.active-status == 0 || root.active-status == 3 : Rectangle {
+            height: 36px;
+            background: root.active-status == 3 ? Theme.status-error-soft : Theme.bg-surface;
+
+            VerticalLayout {
+                spacing: 0px;
+                Rectangle {
+                    height: 1px;
+                    background: root.active-status == 3 ? Theme.status-error : Theme.border-subtle;
+                }
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    padding-left: Theme.space-md;
+                    padding-right: Theme.space-md;
+                    alignment: space-between;
+
+                    Text {
+                        text: root.active-status-label;
+                        color: root.active-status == 3 ? Theme.status-error : Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-xs;
+
+                        AppButton {
+                            label: "Reconnect";
+                            variant: "primary";
+                            size: "sm";
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.reconnect-clicked(); }
+                        }
+
+                        AppButton {
+                            label: "Close Tab";
+                            variant: "ghost";
+                            size: "sm";
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.close-session-clicked(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Touch / compact accessory key bar (wired to real VT escape byte sequences)
+        if root.compact : Rectangle {
+            height: 44px;
+            background: Theme.bg-sidebar;
+
+            VerticalLayout {
+                spacing: 0px;
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 4px;
+                    alignment: start;
+
+                    TouchKeyButton { label: "ESC"; y: (parent.height - self.height) / 2; pressed(k) => { root.touch-key-pressed(k); term-focus.focus(); } }
+                    TouchKeyButton { label: "TAB"; y: (parent.height - self.height) / 2; pressed(k) => { root.touch-key-pressed(k); term-focus.focus(); } }
+                    TouchKeyButton { label: "^C"; y: (parent.height - self.height) / 2; pressed(k) => { root.touch-key-pressed(k); term-focus.focus(); } }
+                    TouchKeyButton { label: "^D"; y: (parent.height - self.height) / 2; pressed(k) => { root.touch-key-pressed(k); term-focus.focus(); } }
+                    TouchKeyButton { label: "↑"; y: (parent.height - self.height) / 2; pressed(k) => { root.touch-key-pressed(k); term-focus.focus(); } }
+                    TouchKeyButton { label: "↓"; y: (parent.height - self.height) / 2; pressed(k) => { root.touch-key-pressed(k); term-focus.focus(); } }
+                    TouchKeyButton { label: "←"; y: (parent.height - self.height) / 2; pressed(k) => { root.touch-key-pressed(k); term-focus.focus(); } }
+                    TouchKeyButton { label: "→"; y: (parent.height - self.height) / 2; pressed(k) => { root.touch-key-pressed(k); term-focus.focus(); } }
+                    TouchKeyButton { label: "PASTE"; y: (parent.height - self.height) / 2; pressed(k) => { root.paste-clicked(); term-focus.focus(); } }
+                }
+            }
+        }
+    }
+}

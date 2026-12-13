@@ -1,0 +1,321 @@
+import { Theme } from "../theme.slint";
+import { SshKeyItem } from "../models.slint";
+import { Modal } from "modal.slint";
+import { AppButton } from "button.slint";
+import { AppTextInput } from "text_input.slint";
+
+// Quick-connect / interactive SSH session dialog supporting password and managed SSH keys.
+export component ConnectSshDialog inherits Modal {
+    in property <[SshKeyItem]> available-keys: [];
+    in-out property <string> label: "";
+    in-out property <string> hostname: "";
+    in-out property <string> port: "22";
+    in-out property <string> username: "";
+    // 0 = Password, 1 = Managed SSH Key
+    in-out property <int> auth-mode: 0;
+    in-out property <string> password: "";
+    in-out property <string> selected-key-id: "";
+    in-out property <string> key-passphrase: "";
+    in-out property <string> error-message: "";
+
+    callback connect-submitted(string, string, string, string, int, string, string, string);
+
+    title: "Open SSH Terminal";
+    subtitle: "Connect to a remote SSH server and allocate an interactive PTY";
+    max-dialog-width: 500px;
+
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+
+        AppTextInput {
+            horizontal-stretch: 2;
+            label: "Host / IP Address";
+            text <=> root.hostname;
+            placeholder: "192.168.1.10 or server.example.com";
+            monospace: true;
+            touch-friendly: root.compact;
+        }
+
+        AppTextInput {
+            horizontal-stretch: 1;
+            label: "Port";
+            text <=> root.port;
+            placeholder: "22";
+            monospace: true;
+            touch-friendly: root.compact;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+
+        AppTextInput {
+            horizontal-stretch: 1;
+            label: "Username";
+            text <=> root.username;
+            placeholder: "ubuntu / root / ops";
+            monospace: true;
+            touch-friendly: root.compact;
+        }
+
+        AppTextInput {
+            horizontal-stretch: 1;
+            label: "Session Label (optional)";
+            text <=> root.label;
+            placeholder: "Production API";
+            touch-friendly: root.compact;
+        }
+    }
+
+    VerticalLayout {
+        spacing: 4px;
+
+        Text {
+            text: "Authentication";
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            font-weight: 600;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+
+            AppButton {
+                label: "Password";
+                variant: root.auth-mode == 0 ? "primary" : "secondary";
+                size: "sm";
+                touch-friendly: root.compact;
+                clicked => { root.auth-mode = 0; }
+            }
+
+            AppButton {
+                label: "Managed SSH Key";
+                variant: root.auth-mode == 1 ? "primary" : "secondary";
+                size: "sm";
+                touch-friendly: root.compact;
+                clicked => { root.auth-mode = 1; }
+            }
+        }
+    }
+
+    if root.auth-mode == 0 : AppTextInput {
+        label: "Password";
+        text <=> root.password;
+        placeholder: "Enter SSH password";
+        password: true;
+        touch-friendly: root.compact;
+        accepted => {
+            root.connect-submitted(
+                root.label,
+                root.hostname,
+                root.port,
+                root.username,
+                root.auth-mode,
+                root.password,
+                root.selected-key-id,
+                root.key-passphrase,
+            );
+        }
+    }
+
+    if root.auth-mode == 1 : VerticalLayout {
+        spacing: Theme.space-sm;
+
+        if root.available-keys.length == 0 : Text {
+            text: "No managed SSH keys found. Generate or import one in the Keys section.";
+            color: Theme.status-connecting;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+
+        if root.available-keys.length > 0 : VerticalLayout {
+            spacing: 4px;
+
+            Text {
+                text: "Select Private Key";
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                font-weight: 600;
+            }
+
+            for key in root.available-keys : Rectangle {
+                height: 34px;
+                border-radius: Theme.radius-sm;
+                background: root.selected-key-id == key.id ? Theme.accent-soft : Theme.bg-input;
+                border-width: 1px;
+                border-color: root.selected-key-id == key.id ? Theme.accent : Theme.border-subtle;
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.selected-key-id = key.id; }
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    alignment: space-between;
+
+                    Text {
+                        text: key.name + " (" + key.algorithm + ")";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: key.passphrase-protected ? "Passphrase" : "Unlocked";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-2xs;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        AppTextInput {
+            label: "Key Passphrase (if encrypted)";
+            text <=> root.key-passphrase;
+            placeholder: "Leave blank if key has no passphrase";
+            password: true;
+            touch-friendly: root.compact;
+        }
+    }
+
+    if root.error-message != "" : Rectangle {
+        border-radius: Theme.radius-sm;
+        background: Theme.status-error-soft;
+        border-width: 1px;
+        border-color: Theme.status-error;
+
+        HorizontalLayout {
+            padding: Theme.space-sm;
+            Text {
+                text: root.error-message;
+                color: Theme.status-error;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: Theme.space-sm;
+
+        AppButton {
+            label: "Cancel";
+            variant: "ghost";
+            touch-friendly: root.compact;
+            clicked => { root.closed(); }
+        }
+
+        AppButton {
+            label: "Connect";
+            variant: "primary";
+            touch-friendly: root.compact;
+            clicked => {
+                root.connect-submitted(
+                    root.label,
+                    root.hostname,
+                    root.port,
+                    root.username,
+                    root.auth-mode,
+                    root.password,
+                    root.selected-key-id,
+                    root.key-passphrase,
+                );
+            }
+        }
+    }
+}
+
+// Explicit SSH host key verification dialog (TOFU first-connection confirmation & MITM warning).
+export component HostKeyVerifyDialog inherits Modal {
+    in property <string> host-pattern: "";
+    in property <string> algorithm: "";
+    in property <string> fingerprint: "";
+    in property <string> expected-fingerprint: "";
+    in property <string> warning-message: "";
+    in property <bool> key-changed: false;
+
+    callback trust-once-clicked();
+    callback trust-and-save-clicked();
+    callback reject-clicked();
+
+    title: root.key-changed ? "WARNING: Host Key Changed" : "Verify SSH Host Key";
+    subtitle: root.key-changed
+        ? "Possible man-in-the-middle attack or reinstalled server"
+        : "First connection to this host — verify fingerprint before trusting";
+    max-dialog-width: 520px;
+
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        background: root.key-changed ? Theme.status-error-soft : Theme.status-connecting-soft;
+        border-width: 1px;
+        border-color: root.key-changed ? Theme.status-error : Theme.status-connecting;
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: 6px;
+
+            Text {
+                text: root.warning-message;
+                color: root.key-changed ? Theme.status-error : Theme.status-connecting;
+                font-size: Theme.font-xs;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: "Host: " + root.host-pattern + "  ·  Algorithm: " + root.algorithm;
+                color: Theme.text-primary;
+                font-size: Theme.font-xs;
+                font-family: "Consolas";
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: "Fingerprint: " + root.fingerprint;
+                color: Theme.text-primary;
+                font-size: Theme.font-xs;
+                font-family: "Consolas";
+                wrap: word-wrap;
+            }
+
+            if root.expected-fingerprint != "" : Text {
+                text: "Previously trusted: " + root.expected-fingerprint;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                font-family: "Consolas";
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: Theme.space-sm;
+
+        AppButton {
+            label: "Reject";
+            variant: root.key-changed ? "primary" : "ghost";
+            touch-friendly: root.compact;
+            clicked => { root.reject-clicked(); }
+        }
+
+        if !root.key-changed : AppButton {
+            label: "Trust Once";
+            variant: "secondary";
+            touch-friendly: root.compact;
+            clicked => { root.trust-once-clicked(); }
+        }
+
+        if !root.key-changed : AppButton {
+            label: "Trust & Save";
+            variant: "primary";
+            touch-friendly: root.compact;
+            clicked => { root.trust-and-save-clicked(); }
+        }
+    }
+}

@@ -1,0 +1,49 @@
+import { Theme } from "../theme.slint";
+import { Modal } from "modal.slint";
+import { AppButton } from "button.slint";
+
+// Confirmation dialog built on top of Modal for destructive or critical actions.
+export component ConfirmationDialog inherits Modal {
+    in property <string> message: "Are you sure you want to continue?";
+    in property <string> confirm-label: "Confirm";
+    in property <string> cancel-label: "Cancel";
+    in property <bool> destructive: false;
+    callback confirmed();
+    callback cancelled();
+
+    max-dialog-width: 420px;
+    closed => {
+        root.cancelled();
+    }
+
+    Text {
+        text: root.message;
+        color: Theme.text-secondary;
+        font-size: Theme.font-md;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        padding-top: Theme.space-sm;
+        spacing: Theme.space-sm;
+        alignment: end;
+
+        AppButton {
+            label: root.cancel-label;
+            variant: "secondary";
+            touch-friendly: root.compact;
+            clicked => {
+                root.cancelled();
+            }
+        }
+
+        AppButton {
+            label: root.confirm-label;
+            variant: root.destructive ? "danger" : "primary";
+            touch-friendly: root.compact;
+            clicked => {
+                root.confirmed();
+            }
+        }
+    }
+}

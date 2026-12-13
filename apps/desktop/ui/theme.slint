@@ -1,0 +1,79 @@
+// Terbax Design System Tokens
+// Minimalist, neutral developer palette with Dark default and optional Light theme.
+// Strictly declarative so future Android and iOS shells can share the same tokens.
+
+export global Theme {
+    in-out property <bool> dark-mode: true;
+
+    // Surface elevation scale
+    out property <color> bg-base: root.dark-mode ? #0c0f14 : #f6f7f9;
+    out property <color> bg-sidebar: root.dark-mode ? #10141b : #eef0f4;
+    out property <color> bg-surface: root.dark-mode ? #151a23 : #ffffff;
+    out property <color> bg-surface-elevated: root.dark-mode ? #1b222e : #f1f3f7;
+    out property <color> bg-input: root.dark-mode ? #0e1218 : #ffffff;
+    out property <color> bg-hover: root.dark-mode ? #1e2633 : #e8ecf2;
+    out property <color> bg-active: root.dark-mode ? #1b2a3c : #e1eef9;
+    out property <color> bg-overlay: root.dark-mode ? #00000099 : #0f172a66;
+    out property <color> bg-terminal: root.dark-mode ? #090c10 : #11161f;
+
+    // Borders and dividers (subtle 1px neutral lines)
+    out property <color> border-subtle: root.dark-mode ? #222a36 : #dce1e8;
+    out property <color> border-strong: root.dark-mode ? #323e50 : #bfc8d4;
+    out property <color> border-focus: root.dark-mode ? #38bdf8 : #0284c7;
+
+    // Text hierarchy
+    out property <color> text-primary: root.dark-mode ? #e6edf5 : #111827;
+    out property <color> text-secondary: root.dark-mode ? #98a6b9 : #4b5563;
+    out property <color> text-muted: root.dark-mode ? #68768a : #6b7280;
+    out property <color> text-on-accent: #ffffff;
+    out property <color> text-terminal: #d6e0ec;
+    out property <color> text-terminal-muted: #7b8a9f;
+
+    // Brand accent (restrained steel-sky)
+    out property <color> accent: root.dark-mode ? #38bdf8 : #0284c7;
+    out property <color> accent-hover: root.dark-mode ? #5ccbfa : #0369a1;
+    out property <color> accent-soft: root.dark-mode ? #132c40 : #e0f2fe;
+    out property <color> accent-text: root.dark-mode ? #7dd3fc : #0369a1;
+
+    // Semantic status colors
+    out property <color> status-online: root.dark-mode ? #22c55e : #16a34a;
+    out property <color> status-online-soft: root.dark-mode ? #12291c : #dcfce7;
+    out property <color> status-connecting: root.dark-mode ? #eab308 : #ca8a04;
+    out property <color> status-connecting-soft: root.dark-mode ? #2b2412 : #fef9c3;
+    out property <color> status-offline: root.dark-mode ? #64748b : #94a3b8;
+    out property <color> status-offline-soft: root.dark-mode ? #1d2430 : #f1f5f9;
+    out property <color> status-error: root.dark-mode ? #ef4444 : #dc2626;
+    out property <color> status-error-soft: root.dark-mode ? #2d1619 : #fee2e2;
+
+    // Compact spacing scale
+    out property <length> space-2xs: 2px;
+    out property <length> space-xs: 4px;
+    out property <length> space-sm: 8px;
+    out property <length> space-md: 12px;
+    out property <length> space-lg: 16px;
+    out property <length> space-xl: 24px;
+
+    // Border radii (crisp, restrained)
+    out property <length> radius-xs: 4px;
+    out property <length> radius-sm: 6px;
+    out property <length> radius-md: 8px;
+    out property <length> radius-lg: 12px;
+
+    // Typography scale
+    out property <length> font-2xs: 10px;
+    out property <length> font-xs: 11px;
+    out property <length> font-sm: 12px;
+    out property <length> font-md: 13px;
+    out property <length> font-lg: 16px;
+    out property <length> font-xl: 20px;
+
+    // Control heights (desktop vs touch-friendly compact)
+    out property <length> control-height-sm: 28px;
+    out property <length> control-height-md: 34px;
+    out property <length> touch-target-min: 42px;
+
+    // Responsive layout breakpoints
+    out property <length> breakpoint-compact: 640px;
+    out property <length> breakpoint-medium: 920px;
+    out property <length> breakpoint-wide: 1120px;
+}

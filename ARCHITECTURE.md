@@ -1,0 +1,89 @@
+# Terbax Architecture
+
+Terbax is structured as a multi-crate Cargo workspace that keeps **all business logic, domain models, cryptographic contracts, and platform abstractions strictly outside the UI layer**. This allows the desktop Slint shell (`apps/desktop`) to stay thin while future Android and iOS targets reuse the exact same core crates.
+
+## Layered Overview
+
+```text
++----------------------------------------------------------------------+
+|                         UI / Platform Shells                         |
+|     apps/desktop (Slint)  |  apps/android (future)  |  apps/ios      |
++----------------------------------------------------------------------+
+                                   |
+                                   v
++----------------------------------------------------------------------+
+|                      Application Orchestration                       |
+|                            crates/app-core                           |
+|       AppController, AppServices, NavigationSection, AppSnapshot     |
++----------------------------------------------------------------------+
+        |          |           |            |           |          |
+        v          v           v            v           v          v
++-----------+ +---------+ +----------+ +---------+ +---------+ +----------+
+| ssh-core  | |sftp-core| |terminal- | |ssh-keys | | backup  | | storage  |
+|           | |         | |  core    | |         | |         | |          |
++-----------+ +---------+ +----------+ +---------+ +---------+ +----------+
+     |   |        |                         |           |   |
+     |   +--------+-------------------------+           |   |
+     |            |                         |           |   |
+     v            v                         v           v   |
+  ssh-keys  terminal-core                crypto <-------+   +--> storage
+                                                                    ^
++-------------------------------------------------------------------+--+
+|                       OS / Device Abstractions                       |
+|                           crates/platform                            |
+|           PlatformPaths, SecretStore, ClipboardService               |
++----------------------------------------------------------------------+
+```
+
+## Crate Dependency Graph
+
+All workspace dependencies are strictly acyclic and declared once in the root `Cargo.toml` under `[workspace.dependencies]`:
+
+| Crate | Purpose | Workspace Dependencies |
+| --- | --- | --- |
+| `crates/crypto` | Cryptographic traits (`KeyDerivation`, `VaultCipher`), cipher suite definitions, and redacted `SecretBytes` | *(none)* |
+| `crates/platform` | OS/device contracts (`PlatformPaths`, `SecretStore`, `ClipboardService`, `PlatformContext`) plus desktop path resolution | *(none)* |
+| `crates/storage` | Domain records (`HostProfile`, `KnownHostRecord`, `AppSettings`), repository traits, and Phase 1 in-memory bootstrap stores | *(none)* |
+| `crates/terminal-core` | Headless VT grid/cursor types, events, input actions, and `TerminalEmulator` trait | *(none)* |
+| `crates/ssh-keys` | SSH key metadata, import/generate requests, and `KeyStore` trait | `crypto` |
+| `crates/ssh-core` | Connection request/state models and `SshEngine` trait | `ssh-keys`, `terminal-core` |
+| `crates/sftp-core` | Remote path/entry/transfer models and `SftpService` trait | `ssh-core` |
+| `crates/backup` | Portable offline encrypted backup manifest, scope, and `BackupService` trait | `crypto`, `storage` |
+| `crates/app-core` | UI-independent controller, navigation model, service registry (`AppServices`), and immutable view-model snapshots (`AppSnapshot`) | `backup`, `platform`, `sftp-core`, `ssh-core`, `ssh-keys`, `storage`, `terminal-core` |
+| `apps/desktop` | Thin Slint desktop binary (`terbax`) binding desktop platform services and UI callbacks to `app-core` | `app-core`, `platform`, `storage` |
+
+## Interface Boundaries
+
+1. **UI <-> Application Services (`apps/*` <-> `app-core`):**
+   - Slint `.slint` files are purely declarative (`ui/theme.slint`, `ui/components/nav_item.slint`, `ui/app.slint`) and contain no domain logic.
+   - `apps/desktop/src/main.rs` constructs `AppServices`, delegates user intents (e.g. `select-section`) to `AppController`, and pushes immutable `AppSnapshot` updates back to Slint properties.
+   - Because `app-core` has zero dependency on Slint, all application state transitions can be tested headlessly with `cargo test`.
+
+2. **Application Services <-> Domain Engines (`app-core` <-> `ssh-core`, `ssh-keys`, `terminal-core`, `sftp-core`, `backup`):**
+   - `AppServices` holds trait objects (`Arc<dyn HostRepository>`, `Arc<dyn SettingsRepository>`, and optional `SshEngine`, `KeyStore`, `SftpService`, `BackupService`).
+   - Concrete implementations can be swapped independently (in-memory vs encrypted SQLite, mock SSH driver in tests vs async `russh` driver in production) without changing UI adapters.
+
+3. **Core Crates <-> Operating System (`platform`):**
+   - File paths, OS keychains, and clipboard access are isolated behind traits in `crates/platform`.
+   - Desktop uses `DesktopPlatformPaths` (Windows `APPDATA`/`LOCALAPPDATA`, macOS `Application Support`, Linux XDG directories).
+
+## Preparing for Android and iOS
+
+The workspace is designed from Day 1 to add `apps/android` and `apps/ios` without refactoring core crates:
+
+- **Shared UI tokens & responsive layout:** `Theme` tokens and three responsive layout breakpoints (wide sidebar `>= 860px`, compact rail `600px..859px`, bottom navigation bar `< 600px`) can be promoted into a shared `ui/` directory or `crates/ui-common` crate once mobile targets are added.
+- **Target-specific platform adapters:**
+  - `apps/android`: Slint Android backend (`backend-android-activity-*`), `PlatformPaths` wired to Android `Context.filesDir`/`cacheDir`, and `SecretStore` backed by Android Keystore.
+  - `apps/ios`: Slint iOS backend (`backend-winit` / UIKit), `PlatformPaths` wired to App Group / Application Support directories, and `SecretStore` backed by iOS Keychain.
+- **No desktop-only crates in core:** None of `crates/*` depend on desktop windowing, X11/Win32 APIs, or native system-tray libraries.
+
+## Build Profile Rationale
+
+Build settings in the root `Cargo.toml` avoid blind optimization:
+
+- **`[profile.dev]`:** Keeps workspace crates at `opt-level = 0` with `debug = true` and `incremental = true` for fast edit-compile cycles, while setting `[profile.dev.package."*"] opt-level = 1` so Slint rendering stays smooth in debug runs.
+- **`[profile.release]`:**
+  - `opt-level = 3`: Appropriate for interactive terminal parsing/rendering throughput.
+  - `lto = "thin"` + `codegen-units = 4`: Captures most cross-crate inlining and dead-code elimination benefits without the severe build-time and RAM penalty of fat LTO with `codegen-units = 1`.
+  - `strip = "symbols"`: Trims symbol tables on Unix targets while preserving unwind tables.
+  - `panic = "unwind"`: Explicitly preserved (rather than `panic = "abort"`) so `cargo test`, `catch_unwind` FFI boundaries (needed for future Android JNI and iOS Swift/C bridges), and Slint platform callbacks remain safe and compatible across all targets.

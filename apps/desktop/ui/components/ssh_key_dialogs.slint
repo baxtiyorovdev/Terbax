@@ -1,0 +1,788 @@
+import { Theme } from "../theme.slint";
+import { SshKeyItem } from "../models.slint";
+import { Modal } from "modal.slint";
+import { AppButton } from "button.slint";
+import { AppTextInput } from "text_input.slint";
+import { AppMultilineInput } from "multiline_input.slint";
+
+component ModePill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    in property <bool> disabled: false;
+    callback clicked();
+
+    height: 30px;
+    border-radius: Theme.radius-sm;
+    background: root.disabled ? Theme.bg-surface-elevated
+        : (root.active
+            ? (root.danger ? Theme.status-error-soft : Theme.accent-soft)
+            : (touch.has-hover ? Theme.bg-hover : Theme.bg-input));
+    border-width: 1px;
+    border-color: root.disabled ? Theme.border-subtle
+        : (root.active
+            ? (root.danger ? Theme.status-error : Theme.border-focus)
+            : Theme.border-subtle);
+
+    touch := TouchArea {
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => {
+            if !root.disabled {
+                root.clicked();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.label;
+            color: root.disabled ? Theme.text-muted
+                : (root.active
+                    ? (root.danger ? Theme.status-error : Theme.accent-text)
+                    : Theme.text-secondary);
+            font-size: Theme.font-xs;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component CheckRow inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <string> label;
+    in property <bool> danger: false;
+
+    border-radius: Theme.radius-sm;
+    background: root.checked
+        ? (root.danger ? Theme.status-error-soft : Theme.accent-soft)
+        : Theme.bg-input;
+    border-width: 1px;
+    border-color: root.checked
+        ? (root.danger ? Theme.status-error : Theme.border-focus)
+        : Theme.border-subtle;
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; }
+    }
+
+    HorizontalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3px;
+            background: root.checked
+                ? (root.danger ? Theme.status-error : Theme.accent)
+                : Theme.bg-surface;
+            border-width: 1px;
+            border-color: root.checked
+                ? (root.danger ? Theme.status-error : Theme.accent)
+                : Theme.border-strong;
+
+            if root.checked : Text {
+                text: "✓";
+                color: Theme.text-on-accent;
+                font-size: Theme.font-2xs;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: Theme.text-primary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// ============================================================================
+// Generate Ed25519 Key Dialog
+// ============================================================================
+
+export component GenerateKeyDialog inherits Modal {
+    in-out property <string> key-name: "id_ed25519_prod";
+    in-out property <string> key-comment: "";
+    in-out property <string> passphrase: "";
+    in-out property <string> passphrase-confirm: "";
+    in-out property <string> error-message: "";
+
+    callback generate-submitted(string, string, string);
+
+    title: "Generate Ed25519 SSH Key";
+    subtitle: "Private key is generated locally with OS CSPRNG and stored in SecureSecretStore";
+    max-dialog-width: 500px;
+
+    AppTextInput {
+        label: "Key Name";
+        text <=> root.key-name;
+        placeholder: "e.g. id_ed25519_prod";
+        monospace: true;
+        touch-friendly: root.compact;
+    }
+
+    AppTextInput {
+        label: "Comment (Optional)";
+        text <=> root.key-comment;
+        placeholder: "user@workstation";
+        monospace: true;
+        touch-friendly: root.compact;
+    }
+
+    AppTextInput {
+        label: "Passphrase (Optional, Recommended)";
+        text <=> root.passphrase;
+        placeholder: "Leave blank for no passphrase";
+        password: true;
+        helper: "Encrypts the OpenSSH private key with bcrypt-pbkdf before storing in secure storage.";
+        touch-friendly: root.compact;
+    }
+
+    if root.passphrase != "" : AppTextInput {
+        label: "Confirm Passphrase";
+        text <=> root.passphrase-confirm;
+        placeholder: "Re-enter passphrase";
+        password: true;
+        touch-friendly: root.compact;
+    }
+
+    if root.error-message != "" : Text {
+        text: root.error-message;
+        color: Theme.status-error;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        alignment: end;
+
+        AppButton {
+            label: "Cancel";
+            variant: "secondary";
+            touch-friendly: root.compact;
+            clicked => {
+                root.passphrase = "";
+                root.passphrase-confirm = "";
+                root.error-message = "";
+                root.closed();
+            }
+        }
+
+        AppButton {
+            label: "Generate Ed25519";
+            variant: "primary";
+            touch-friendly: root.compact;
+            clicked => {
+                if root.key-name == "" {
+                    root.error-message = "Key name is required.";
+                } else if root.passphrase != "" && root.passphrase != root.passphrase-confirm {
+                    root.error-message = "Passphrases do not match.";
+                } else {
+                    root.error-message = "";
+                    root.generate-submitted(root.key-name, root.key-comment, root.passphrase);
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Import SSH Key Dialog (Private Key | Public Key | Encrypted Backup)
+// ============================================================================
+
+export component ImportKeyDialog inherits Modal {
+    // 0 = Private Key, 1 = Public Key, 2 = Encrypted Backup
+    in-out property <int> import-mode: 0;
+    in-out property <string> key-name: "";
+    in-out property <string> file-path: "";
+    in-out property <string> key-content: "";
+    in-out property <string> passphrase: "";
+    in-out property <string> backup-passphrase: "";
+    in-out property <string> error-message: "";
+
+    callback load-file-clicked(string);
+    callback import-private-submitted(string, string, string);
+    callback import-public-submitted(string, string);
+    callback import-backup-submitted(string, string, string, string);
+
+    title: "Import SSH Key";
+    subtitle: "Import an OpenSSH private key, public key, or Terbax encrypted backup";
+    max-dialog-width: 560px;
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        alignment: start;
+
+        ModePill {
+            label: "Private Key";
+            active: root.import-mode == 0;
+            clicked => {
+                root.import-mode = 0;
+                root.error-message = "";
+            }
+        }
+
+        ModePill {
+            label: "Public Key";
+            active: root.import-mode == 1;
+            clicked => {
+                root.import-mode = 1;
+                root.error-message = "";
+            }
+        }
+
+        ModePill {
+            label: "Encrypted Backup";
+            active: root.import-mode == 2;
+            clicked => {
+                root.import-mode = 2;
+                root.error-message = "";
+            }
+        }
+    }
+
+    AppTextInput {
+        label: root.import-mode == 2 ? "Key Name (Optional Override)" : "Key Name";
+        text <=> root.key-name;
+        placeholder: root.import-mode == 1 ? "e.g. deploy_pub_key" : "e.g. id_ed25519_work";
+        monospace: true;
+        touch-friendly: root.compact;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        alignment: stretch;
+
+        AppTextInput {
+            horizontal-stretch: 1;
+            label: "Load from File Path (Optional)";
+            text <=> root.file-path;
+            placeholder: root.import-mode == 1 ? "C:\\Users\\you\\.ssh\\id_ed25519.pub"
+                : (root.import-mode == 2 ? "C:\\Users\\you\\key.tbxkey" : "C:\\Users\\you\\.ssh\\id_ed25519");
+            monospace: true;
+            touch-friendly: root.compact;
+        }
+
+        VerticalLayout {
+            alignment: end;
+            AppButton {
+                label: "Load";
+                variant: "secondary";
+                touch-friendly: root.compact;
+                clicked => {
+                    if root.file-path != "" {
+                        root.load-file-clicked(root.file-path);
+                    }
+                }
+            }
+        }
+    }
+
+    AppMultilineInput {
+        label: root.import-mode == 0 ? "OpenSSH Private Key Material (Cleared After Import)"
+            : (root.import-mode == 1 ? "OpenSSH Public Key Line"
+                : "Terbax Encrypted Backup Block");
+        text <=> root.key-content;
+        placeholder: root.import-mode == 0 ? "-----BEGIN OPENSSH PRIVATE KEY-----\n..."
+            : (root.import-mode == 1 ? "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... user@host"
+                : "-----BEGIN TERBAX ENCRYPTED SSH KEY BACKUP-----\n...");
+        helper: root.import-mode == 0
+            ? "Supports Ed25519, ECDSA (P-256/P-384), and RSA (>= 2048-bit). DSA and weak keys are rejected."
+            : (root.import-mode == 1
+                ? "Public-only keys are saved in SQLite without touching private credential storage."
+                : "Authenticated with Argon2id + XChaCha20-Poly1305.");
+        box-height: 92px;
+    }
+
+    if root.import-mode == 2 : AppTextInput {
+        label: "Backup Passphrase";
+        text <=> root.backup-passphrase;
+        placeholder: "Passphrase protecting the encrypted backup";
+        password: true;
+        touch-friendly: root.compact;
+    }
+
+    if root.import-mode == 0 || root.import-mode == 2 : AppTextInput {
+        label: root.import-mode == 0
+            ? "Private Key Passphrase (Required if Encrypted)"
+            : "Inner Private Key Passphrase (If Key Is Passphrase-Protected)";
+        text <=> root.passphrase;
+        placeholder: "Leave blank if private key is not encrypted";
+        password: true;
+        touch-friendly: root.compact;
+    }
+
+    if root.error-message != "" : Text {
+        text: root.error-message;
+        color: Theme.status-error;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        alignment: end;
+
+        AppButton {
+            label: "Cancel";
+            variant: "secondary";
+            touch-friendly: root.compact;
+            clicked => {
+                root.key-content = "";
+                root.passphrase = "";
+                root.backup-passphrase = "";
+                root.error-message = "";
+                root.closed();
+            }
+        }
+
+        AppButton {
+            label: root.import-mode == 0 ? "Import Private Key"
+                : (root.import-mode == 1 ? "Import Public Key" : "Restore Backup");
+            variant: "primary";
+            touch-friendly: root.compact;
+            clicked => {
+                if root.import-mode != 2 && root.key-name == "" {
+                    root.error-message = "Key name is required.";
+                } else if root.key-content == "" {
+                    root.error-message = "Paste key content or load a file first.";
+                } else if root.import-mode == 0 {
+                    root.error-message = "";
+                    root.import-private-submitted(root.key-name, root.key-content, root.passphrase);
+                } else if root.import-mode == 1 {
+                    root.error-message = "";
+                    root.import-public-submitted(root.key-name, root.key-content);
+                } else {
+                    if root.backup-passphrase == "" {
+                        root.error-message = "Backup passphrase is required.";
+                    } else {
+                        root.error-message = "";
+                        root.import-backup-submitted(
+                            root.key-name,
+                            root.key-content,
+                            root.backup-passphrase,
+                            root.passphrase
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Export SSH Key Dialog (Public Key | Encrypted Backup | Private Key w/ Confirmation)
+// ============================================================================
+
+export component ExportKeyDialog inherits Modal {
+    in property <SshKeyItem> key;
+    // 0 = Public Key, 1 = Encrypted Backup, 2 = Private Key (requires explicit confirmation)
+    in-out property <int> export-mode: 0;
+    in-out property <string> destination-path: "";
+    in-out property <string> key-passphrase: "";
+    in-out property <string> backup-passphrase: "";
+    in-out property <string> backup-passphrase-confirm: "";
+    // 0 = As Stored, 1 = Unencrypted OpenSSH PEM
+    in-out property <int> private-export-format: 0;
+    in-out property <bool> risk-acknowledged: false;
+    in-out property <string> confirmation-phrase: "";
+    in-out property <string> error-message: "";
+
+    callback copy-public-key-clicked(string);
+    callback export-public-file-submitted(string, string);
+    callback export-backup-file-submitted(string, string, string, string, bool);
+    callback export-private-file-submitted(string, string, string, int, bool);
+
+    title: "Export SSH Key";
+    subtitle: root.key.name + " · " + root.key.fingerprint;
+    max-dialog-width: 560px;
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        alignment: start;
+
+        ModePill {
+            label: "Public Key (.pub)";
+            active: root.export-mode == 0;
+            clicked => {
+                root.export-mode = 0;
+                root.error-message = "";
+            }
+        }
+
+        ModePill {
+            label: "Encrypted Backup";
+            active: root.export-mode == 1;
+            clicked => {
+                root.export-mode = 1;
+                root.error-message = "";
+            }
+        }
+
+        ModePill {
+            label: "Private Key";
+            active: root.export-mode == 2;
+            danger: true;
+            disabled: !root.key.has-private-key;
+            clicked => {
+                root.export-mode = 2;
+                root.error-message = "";
+            }
+        }
+    }
+
+    // Mode 0: Public Key Export
+    if root.export-mode == 0 : VerticalLayout {
+        spacing: Theme.space-sm;
+
+        Rectangle {
+            background: Theme.bg-input;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            border-radius: Theme.radius-sm;
+
+            VerticalLayout {
+                padding: Theme.space-md;
+                spacing: 4px;
+
+                Text {
+                    text: "PUBLIC KEY (SAFE TO SHARE)";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-2xs;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: root.key.public-key;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-family: "Consolas";
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        AppTextInput {
+            label: "Export to File Path";
+            text <=> root.destination-path;
+            placeholder: "e.g. C:\\Users\\you\\id_ed25519.pub";
+            monospace: true;
+            touch-friendly: root.compact;
+        }
+    }
+
+    // Mode 1: Portable Authenticated Encrypted Backup
+    if root.export-mode == 1 : VerticalLayout {
+        spacing: Theme.space-sm;
+
+        Text {
+            text: "Creates an authenticated encrypted .tbxkey archive protected with Argon2id + XChaCha20-Poly1305.";
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+
+        AppTextInput {
+            label: "Destination Backup File Path";
+            text <=> root.destination-path;
+            placeholder: "e.g. C:\\Users\\you\\id_ed25519.tbxkey";
+            monospace: true;
+            touch-friendly: root.compact;
+        }
+
+        if root.key.has-private-key && root.key.passphrase-protected : AppTextInput {
+            label: "Current Key Passphrase (Verification Required)";
+            text <=> root.key-passphrase;
+            placeholder: "Enter key passphrase";
+            password: true;
+            touch-friendly: root.compact;
+        }
+
+        AppTextInput {
+            label: "Backup Encryption Passphrase";
+            text <=> root.backup-passphrase;
+            placeholder: "Choose a strong passphrase for this backup";
+            password: true;
+            touch-friendly: root.compact;
+        }
+
+        AppTextInput {
+            label: "Confirm Backup Passphrase";
+            text <=> root.backup-passphrase-confirm;
+            placeholder: "Re-enter backup passphrase";
+            password: true;
+            touch-friendly: root.compact;
+        }
+
+        if root.key.has-private-key : CheckRow {
+            checked <=> root.risk-acknowledged;
+            label: "I confirm exporting this key's private material inside an encrypted backup archive.";
+        }
+    }
+
+    // Mode 2: Raw Private Key Export (Explicit Confirmation Required — Never Displayed)
+    if root.export-mode == 2 : VerticalLayout {
+        spacing: Theme.space-sm;
+
+        Rectangle {
+            background: Theme.status-error-soft;
+            border-width: 1px;
+            border-color: Theme.status-error;
+            border-radius: Theme.radius-sm;
+
+            VerticalLayout {
+                padding: Theme.space-md;
+                spacing: 4px;
+
+                Text {
+                    text: "SENSITIVE OPERATION — PRIVATE KEY EXPORT";
+                    color: Theme.status-error;
+                    font-size: Theme.font-2xs;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "Exporting writes your OpenSSH private key directly to disk (never displayed on screen). Anyone with access to an unencrypted private key can impersonate you on associated servers.";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        AppTextInput {
+            label: "Destination Private Key File Path";
+            text <=> root.destination-path;
+            placeholder: "e.g. C:\\Users\\you\\exported_id_ed25519";
+            monospace: true;
+            touch-friendly: root.compact;
+        }
+
+        if root.key.passphrase-protected : HorizontalLayout {
+            spacing: Theme.space-xs;
+            alignment: start;
+
+            ModePill {
+                label: "Keep Passphrase Encryption";
+                active: root.private-export-format == 0;
+                clicked => { root.private-export-format = 0; }
+            }
+
+            ModePill {
+                label: "Export Decrypted PEM";
+                active: root.private-export-format == 1;
+                danger: true;
+                clicked => { root.private-export-format = 1; }
+            }
+        }
+
+        if root.key.passphrase-protected : AppTextInput {
+            label: "Current Key Passphrase (Required)";
+            text <=> root.key-passphrase;
+            placeholder: "Enter key passphrase to verify ownership";
+            password: true;
+            touch-friendly: root.compact;
+        }
+
+        CheckRow {
+            checked <=> root.risk-acknowledged;
+            danger: true;
+            label: "I understand exporting this private key exposes sensitive credentials on disk.";
+        }
+
+        AppTextInput {
+            label: "Type EXPORT to confirm";
+            text <=> root.confirmation-phrase;
+            placeholder: "EXPORT";
+            monospace: true;
+            touch-friendly: root.compact;
+        }
+    }
+
+    if root.error-message != "" : Text {
+        text: root.error-message;
+        color: Theme.status-error;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        alignment: end;
+
+        AppButton {
+            label: "Cancel";
+            variant: "secondary";
+            touch-friendly: root.compact;
+            clicked => {
+                root.key-passphrase = "";
+                root.backup-passphrase = "";
+                root.backup-passphrase-confirm = "";
+                root.risk-acknowledged = false;
+                root.confirmation-phrase = "";
+                root.error-message = "";
+                root.closed();
+            }
+        }
+
+        if root.export-mode == 0 : AppButton {
+            label: "Copy Public Key";
+            variant: "secondary";
+            touch-friendly: root.compact;
+            clicked => { root.copy-public-key-clicked(root.key.id); }
+        }
+
+        if root.export-mode == 0 : AppButton {
+            label: "Save .pub File";
+            variant: "primary";
+            touch-friendly: root.compact;
+            clicked => {
+                if root.destination-path == "" {
+                    root.error-message = "Enter a destination file path.";
+                } else {
+                    root.error-message = "";
+                    root.export-public-file-submitted(root.key.id, root.destination-path);
+                }
+            }
+        }
+
+        if root.export-mode == 1 : AppButton {
+            label: "Export Encrypted Backup";
+            variant: "primary";
+            touch-friendly: root.compact;
+            clicked => {
+                if root.destination-path == "" {
+                    root.error-message = "Enter a destination file path.";
+                } else if root.backup-passphrase == "" {
+                    root.error-message = "Backup passphrase is required.";
+                } else if root.backup-passphrase != root.backup-passphrase-confirm {
+                    root.error-message = "Backup passphrases do not match.";
+                } else if root.key.has-private-key && !root.risk-acknowledged {
+                    root.error-message = "Please confirm exporting private key material inside the encrypted backup.";
+                } else {
+                    root.error-message = "";
+                    root.export-backup-file-submitted(
+                        root.key.id,
+                        root.destination-path,
+                        root.key-passphrase,
+                        root.backup-passphrase,
+                        root.risk-acknowledged
+                    );
+                }
+            }
+        }
+
+        if root.export-mode == 2 : AppButton {
+            label: "Confirm Private Key Export";
+            variant: "danger";
+            touch-friendly: root.compact;
+            clicked => {
+                if root.destination-path == "" {
+                    root.error-message = "Enter a destination file path.";
+                } else if !root.risk-acknowledged || root.confirmation-phrase != "EXPORT" {
+                    root.error-message = "Check the confirmation box and type EXPORT in uppercase to proceed.";
+                } else {
+                    root.error-message = "";
+                    root.export-private-file-submitted(
+                        root.key.id,
+                        root.destination-path,
+                        root.key-passphrase,
+                        root.private-export-format,
+                        root.risk-acknowledged && root.confirmation-phrase == "EXPORT"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Explicit Encrypted File Vault Unlock / Setup Dialog
+// ============================================================================
+
+export component UnlockVaultDialog inherits Modal {
+    in property <bool> vault-exists: false;
+    in-out property <string> passphrase: "";
+    in-out property <string> passphrase-confirm: "";
+    in-out property <string> error-message: "";
+
+    callback unlock-submitted(string);
+
+    title: root.vault-exists ? "Unlock Encrypted Key Vault" : "Create Encrypted Key Vault";
+    subtitle: "OS native secure storage is unavailable; private keys use an explicit Argon2id + XChaCha20-Poly1305 vault";
+    max-dialog-width: 480px;
+
+    Text {
+        text: "Terbax never falls back to plaintext storage. Enter your vault passphrase to encrypt and authenticate local SSH private keys.";
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+
+    AppTextInput {
+        label: "Vault Passphrase";
+        text <=> root.passphrase;
+        placeholder: "Enter vault passphrase";
+        password: true;
+        touch-friendly: root.compact;
+    }
+
+    if !root.vault-exists : AppTextInput {
+        label: "Confirm Vault Passphrase";
+        text <=> root.passphrase-confirm;
+        placeholder: "Re-enter vault passphrase";
+        password: true;
+        touch-friendly: root.compact;
+    }
+
+    if root.error-message != "" : Text {
+        text: root.error-message;
+        color: Theme.status-error;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        alignment: end;
+
+        AppButton {
+            label: "Cancel";
+            variant: "secondary";
+            touch-friendly: root.compact;
+            clicked => {
+                root.passphrase = "";
+                root.passphrase-confirm = "";
+                root.error-message = "";
+                root.closed();
+            }
+        }
+
+        AppButton {
+            label: root.vault-exists ? "Unlock Vault" : "Initialize Vault";
+            variant: "primary";
+            touch-friendly: root.compact;
+            clicked => {
+                if root.passphrase == "" {
+                    root.error-message = "Passphrase must not be empty.";
+                } else if !root.vault-exists && root.passphrase != root.passphrase-confirm {
+                    root.error-message = "Passphrases do not match.";
+                } else {
+                    root.error-message = "";
+                    root.unlock-submitted(root.passphrase);
+                }
+            }
+        }
+    }
+}

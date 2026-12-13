@@ -1,0 +1,491 @@
+import { Theme } from "../theme.slint";
+import { SshKeyItem } from "../models.slint";
+import { Modal } from "modal.slint";
+import { AppButton } from "button.slint";
+import { AppTextInput } from "text_input.slint";
+import { StatusIndicator } from "status_indicator.slint";
+
+// Non-blocking connection loading indicator banner displayed while an async SSH
+// handshake / authentication is in progress.
+export component ConnectingBanner inherits Rectangle {
+    in property <bool> active: false;
+    in property <string> server-name: "";
+    in property <string> endpoint: "";
+    in property <string> stage-label: "Connecting...";
+    in property <bool> compact: false;
+
+    callback cancel-clicked();
+
+    height: root.active ? (root.compact ? 54px : 40px) : 0px;
+    background: Theme.status-connecting-soft;
+    clip: true;
+
+    if root.active : VerticalLayout {
+        spacing: 0px;
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding-left: Theme.space-md;
+            padding-right: Theme.space-md;
+            spacing: Theme.space-sm;
+            alignment: space-between;
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-sm;
+
+                StatusIndicator {
+                    status: 2;
+                    label: root.stage-label;
+                    pill: true;
+                    y: (parent.height - self.height) / 2;
+                }
+
+                Text {
+                    text: root.server-name + (root.endpoint != "" ? " (" + root.endpoint + ")" : "");
+                    color: Theme.text-primary;
+                    font-size: Theme.font-xs;
+                    font-family: "Consolas";
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            AppButton {
+                label: "Cancel";
+                variant: "ghost";
+                size: "sm";
+                clicked => { root.cancel-clicked(); }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.status-connecting;
+        }
+    }
+}
+
+// Connection failure dialog surfacing structured SSH / network / host-key errors
+// with direct Retry, Edit Server, and optional Forget Known Host actions.
+export component ConnectionFailureDialog inherits Modal {
+    in property <string> server-name: "";
+    in property <string> endpoint: "";
+    in property <string> host-id: "";
+    in property <string> failure-title: "Connection Failed";
+    in property <string> failure-category: "Network";
+    in property <string> failure-message: "";
+    in property <string> failure-hint: "";
+    in property <bool> is-host-key-changed: false;
+
+    callback retry-clicked(string);
+    callback edit-server-clicked(string);
+    callback forget-host-key-clicked(string);
+
+    title: root.failure-title;
+    subtitle: root.server-name != ""
+        ? root.server-name + " · " + root.endpoint
+        : root.endpoint;
+    max-dialog-width: 520px;
+
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        background: Theme.status-error-soft;
+        border-width: 1px;
+        border-color: Theme.status-error;
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                Rectangle {
+                    height: 20px;
+                    border-radius: Theme.radius-xs;
+                    background: Theme.status-error;
+
+                    HorizontalLayout {
+                        padding-left: 7px;
+                        padding-right: 7px;
+                        Text {
+                            text: root.failure-category;
+                            color: #ffffff;
+                            font-size: Theme.font-2xs;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.endpoint;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-xs;
+                    font-family: "Consolas";
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            Text {
+                text: root.failure-message;
+                color: Theme.status-error;
+                font-size: Theme.font-xs;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            if root.failure-hint != "" : Text {
+                text: root.failure-hint;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+
+            if root.host-id != "" : AppButton {
+                label: "Edit Server";
+                variant: "ghost";
+                size: "sm";
+                touch-friendly: root.compact;
+                clicked => { root.edit-server-clicked(root.host-id); }
+            }
+
+            if root.is-host-key-changed && root.host-id != "" : AppButton {
+                label: "Forget Host Key";
+                variant: "danger";
+                size: "sm";
+                touch-friendly: root.compact;
+                clicked => { root.forget-host-key-clicked(root.host-id); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+
+            AppButton {
+                label: "Close";
+                variant: "secondary";
+                touch-friendly: root.compact;
+                clicked => { root.closed(); }
+            }
+
+            if root.host-id != "" : AppButton {
+                label: "Retry";
+                variant: "primary";
+                touch-friendly: root.compact;
+                clicked => { root.retry-clicked(root.host-id); }
+            }
+        }
+    }
+}
+
+// Credential & Authentication Error dialog:
+// Shown when one-click connect requires a password / key passphrase, OR when authentication fails
+// so the user can immediately correct credentials and retry without editing the whole profile.
+export component AuthCredentialDialog inherits Modal {
+    in property <string> host-id: "";
+    in property <string> server-name: "";
+    in property <string> endpoint: "";
+    // 0 = Password, 1 = SSH Key Passphrase, 2 = Select SSH Key
+    in-out property <int> prompt-mode: 0;
+    in property <string> key-label: "";
+    in-out property <string> selected-key-id: "";
+    in property <[SshKeyItem]> available-keys: [];
+    in-out property <string> secret-input: "";
+    in-out property <bool> save-password: false;
+    in property <bool> can-save-password: true;
+    in property <string> error-message: "";
+
+    callback submitted(string, int, string, string, bool);
+    callback edit-server-clicked(string);
+
+    title: root.error-message != ""
+        ? "Authentication Error"
+        : (root.prompt-mode == 1 ? "Unlock SSH Private Key"
+            : root.prompt-mode == 2 ? "Select SSH Key"
+            : "SSH Password Required");
+    subtitle: root.server-name + " · " + root.endpoint;
+    max-dialog-width: 480px;
+
+    if root.error-message != "" : Rectangle {
+        border-radius: Theme.radius-sm;
+        background: Theme.status-error-soft;
+        border-width: 1px;
+        border-color: Theme.status-error;
+
+        HorizontalLayout {
+            padding: Theme.space-sm;
+            Text {
+                text: root.error-message;
+                color: Theme.status-error;
+                font-size: Theme.font-xs;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if root.prompt-mode == 0 : VerticalLayout {
+        spacing: Theme.space-sm;
+
+        AppTextInput {
+            label: "SSH Password";
+            text <=> root.secret-input;
+            placeholder: "Enter password for " + root.endpoint;
+            password: true;
+            touch-friendly: root.compact;
+            accepted => {
+                root.submitted(
+                    root.host-id,
+                    root.prompt-mode,
+                    root.secret-input,
+                    root.selected-key-id,
+                    root.save-password,
+                );
+            }
+        }
+
+        if root.can-save-password : Rectangle {
+            height: 32px;
+            border-radius: Theme.radius-sm;
+            background: save-touch.has-hover ? Theme.bg-hover : transparent;
+
+            save-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.save-password = !root.save-password; }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 3px;
+                    background: root.save-password ? Theme.accent : Theme.bg-input;
+                    border-width: 1px;
+                    border-color: root.save-password ? Theme.accent : Theme.border-strong;
+
+                    Text {
+                        text: root.save-password ? "✓" : "";
+                        color: #ffffff;
+                        font-size: 11px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: "Save password securely in OS credential store";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    if root.prompt-mode == 1 : VerticalLayout {
+        spacing: Theme.space-sm;
+
+        Text {
+            text: "Private key `" + root.key-label + "` is passphrase-protected.";
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+
+        AppTextInput {
+            label: "Key Passphrase";
+            text <=> root.secret-input;
+            placeholder: "Enter passphrase to unlock private key";
+            password: true;
+            touch-friendly: root.compact;
+            accepted => {
+                root.submitted(
+                    root.host-id,
+                    root.prompt-mode,
+                    root.secret-input,
+                    root.selected-key-id,
+                    false,
+                );
+            }
+        }
+    }
+
+    if root.prompt-mode == 2 : VerticalLayout {
+        spacing: Theme.space-sm;
+
+        Text {
+            text: "This server uses SSH key authentication but has no managed key assigned.";
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+
+        if root.available-keys.length == 0 : Text {
+            text: "No managed SSH private keys available. Generate or import one in the Keys section.";
+            color: Theme.status-connecting;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+
+        if root.available-keys.length > 0 : VerticalLayout {
+            spacing: 4px;
+
+            for key in root.available-keys : Rectangle {
+                height: 34px;
+                border-radius: Theme.radius-sm;
+                background: root.selected-key-id == key.id ? Theme.accent-soft : Theme.bg-input;
+                border-width: 1px;
+                border-color: root.selected-key-id == key.id ? Theme.accent : Theme.border-subtle;
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.selected-key-id = key.id; }
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    alignment: space-between;
+
+                    Text {
+                        text: key.name + " (" + key.algorithm + ")";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: !key.has-private-key ? "Public only"
+                            : key.passphrase-protected ? "Passphrase" : "Ready";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-2xs;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        AppTextInput {
+            label: "Key Passphrase (if encrypted)";
+            text <=> root.secret-input;
+            placeholder: "Leave blank if key has no passphrase";
+            password: true;
+            touch-friendly: root.compact;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        alignment: space-between;
+
+        AppButton {
+            label: "Edit Server";
+            variant: "ghost";
+            size: "sm";
+            touch-friendly: root.compact;
+            clicked => { root.edit-server-clicked(root.host-id); }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+
+            AppButton {
+                label: "Cancel";
+                variant: "secondary";
+                touch-friendly: root.compact;
+                clicked => { root.closed(); }
+            }
+
+            AppButton {
+                label: "Connect";
+                variant: "primary";
+                touch-friendly: root.compact;
+                clicked => {
+                    root.submitted(
+                        root.host-id,
+                        root.prompt-mode,
+                        root.secret-input,
+                        root.selected-key-id,
+                        root.save-password,
+                    );
+                }
+            }
+        }
+    }
+}
+
+// Create or Edit Server Group modal backed by real SQLite storage.
+export component GroupFormDialog inherits Modal {
+    in property <string> editing-group-id: "";
+    in-out property <string> group-name: "";
+    in-out property <string> group-description: "";
+    in-out property <string> error-message: "";
+
+    callback submitted(string, string, string);
+
+    title: root.editing-group-id == "" ? "Create Server Group" : "Edit Server Group";
+    subtitle: "Organize servers by environment, cluster, or team";
+    max-dialog-width: 440px;
+
+    AppTextInput {
+        label: "Group Name";
+        text <=> root.group-name;
+        placeholder: "e.g. Production, Staging, Homelab";
+        touch-friendly: root.compact;
+    }
+
+    AppTextInput {
+        label: "Description (Optional)";
+        text <=> root.group-description;
+        placeholder: "e.g. EU-Central production API & DB nodes";
+        touch-friendly: root.compact;
+    }
+
+    if root.error-message != "" : Text {
+        text: root.error-message;
+        color: Theme.status-error;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        alignment: end;
+
+        AppButton {
+            label: "Cancel";
+            variant: "secondary";
+            touch-friendly: root.compact;
+            clicked => { root.closed(); }
+        }
+
+        AppButton {
+            label: root.editing-group-id == "" ? "Create Group" : "Save Changes";
+            variant: "primary";
+            touch-friendly: root.compact;
+            clicked => {
+                root.submitted(root.editing-group-id, root.group-name, root.group-description);
+            }
+        }
+    }
+}

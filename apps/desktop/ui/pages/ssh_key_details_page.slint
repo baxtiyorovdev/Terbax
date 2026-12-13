@@ -1,0 +1,486 @@
+import { Theme } from "../theme.slint";
+import { SshKeyItem, KeyHostLinkItem } from "../models.slint";
+import { AppButton } from "../components/button.slint";
+import { AppTextInput } from "../components/text_input.slint";
+
+component KeyDetailRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> monospace: false;
+
+    spacing: Theme.space-md;
+    alignment: space-between;
+    min-height: 26px;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: root.value;
+        color: Theme.text-primary;
+        font-size: Theme.font-sm;
+        font-family: root.monospace ? "Consolas" : "";
+        font-weight: 500;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        overflow: elide;
+    }
+}
+
+export component SshKeyDetailsPage inherits Flickable {
+    in property <SshKeyItem> key;
+    in property <[KeyHostLinkItem]> host-links: [];
+    in property <bool> compact: false;
+
+    in-out property <bool> renaming: false;
+    in-out property <string> draft-rename: "";
+
+    callback back-clicked();
+    callback rename-submitted(string, string);
+    callback copy-fingerprint(string);
+    callback copy-public-key(string);
+    callback export-clicked(string);
+    callback delete-requested(string);
+    callback toggle-host-association(string, string, bool);
+
+    content-height: body.preferred-height;
+
+    body := VerticalLayout {
+        width: parent.width;
+        padding: root.compact ? Theme.space-md : Theme.space-lg;
+        spacing: Theme.space-lg;
+
+        // Top navigation bar
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            alignment: space-between;
+
+            AppButton {
+                label: "← Back to SSH Keys";
+                variant: "ghost";
+                size: "sm";
+                touch-friendly: root.compact;
+                clicked => {
+                    root.renaming = false;
+                    root.back-clicked();
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+
+                AppButton {
+                    label: "Export";
+                    variant: "secondary";
+                    size: "sm";
+                    touch-friendly: root.compact;
+                    clicked => { root.export-clicked(root.key.id); }
+                }
+
+                AppButton {
+                    label: "Delete";
+                    variant: "danger";
+                    size: "sm";
+                    touch-friendly: root.compact;
+                    clicked => { root.delete-requested(root.key.id); }
+                }
+            }
+        }
+
+        // Key Identity & Rename Card
+        Rectangle {
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            border-radius: Theme.radius-md;
+
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-md;
+
+                if !root.renaming : HorizontalLayout {
+                    spacing: Theme.space-md;
+                    alignment: space-between;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            Rectangle {
+                                height: 22px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: Theme.radius-xs;
+                                background: Theme.accent-soft;
+
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: root.key.algorithm;
+                                        color: Theme.accent-text;
+                                        font-size: Theme.font-2xs;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            if root.key.passphrase-protected : Rectangle {
+                                height: 22px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: Theme.radius-xs;
+                                background: Theme.status-online-soft;
+
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: "Passphrase Protected";
+                                        color: Theme.status-online;
+                                        font-size: Theme.font-2xs;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            if !root.key.has-private-key : Rectangle {
+                                height: 22px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: Theme.radius-xs;
+                                background: Theme.status-offline-soft;
+
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: "Public Key Only";
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-2xs;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: root.key.name;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-xl;
+                            font-weight: 700;
+                            font-family: "Consolas";
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: root.key.algorithm-full + " · " + root.key.bits
+                                + (root.key.comment != "" ? " · " + root.key.comment : "");
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            overflow: elide;
+                        }
+                    }
+
+                    AppButton {
+                        label: "Rename";
+                        variant: "secondary";
+                        size: "sm";
+                        touch-friendly: root.compact;
+                        clicked => {
+                            root.draft-rename = root.key.name;
+                            root.renaming = true;
+                        }
+                    }
+                }
+
+                if root.renaming : VerticalLayout {
+                    spacing: Theme.space-sm;
+
+                    AppTextInput {
+                        label: "Rename SSH Key";
+                        text <=> root.draft-rename;
+                        placeholder: "Enter new key label";
+                        monospace: true;
+                        touch-friendly: root.compact;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-xs;
+                        alignment: end;
+
+                        AppButton {
+                            label: "Cancel";
+                            variant: "secondary";
+                            size: "sm";
+                            clicked => { root.renaming = false; }
+                        }
+
+                        AppButton {
+                            label: "Save Name";
+                            variant: "primary";
+                            size: "sm";
+                            clicked => {
+                                if root.draft-rename != "" {
+                                    root.rename-submitted(root.key.id, root.draft-rename);
+                                    root.renaming = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Prominent SHA-256 Fingerprint Display Card
+        Rectangle {
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            border-radius: Theme.radius-md;
+
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-sm;
+
+                HorizontalLayout {
+                    alignment: space-between;
+
+                    Text {
+                        text: "SHA-256 FINGERPRINT";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-2xs;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+
+                    AppButton {
+                        label: "Copy Fingerprint";
+                        variant: "secondary";
+                        size: "sm";
+                        touch-friendly: root.compact;
+                        clicked => { root.copy-fingerprint(root.key.id); }
+                    }
+                }
+
+                Rectangle {
+                    background: Theme.bg-input;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    border-radius: Theme.radius-sm;
+
+                    HorizontalLayout {
+                        padding: Theme.space-md;
+
+                        Text {
+                            text: root.key.fingerprint;
+                            color: Theme.accent-text;
+                            font-size: Theme.font-md;
+                            font-family: "Consolas";
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Specifications & Security Posture Card
+        Rectangle {
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            border-radius: Theme.radius-md;
+
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-sm;
+
+                Text {
+                    text: "KEY DETAILS & SECURITY";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-2xs;
+                    font-weight: 700;
+                }
+
+                KeyDetailRow { label: "Algorithm"; value: root.key.algorithm-full; }
+                KeyDetailRow { label: "Key Size"; value: root.key.bits; monospace: true; }
+                KeyDetailRow {
+                    label: "Key Type";
+                    value: root.key.has-private-key ? "Private + Public Keypair" : "Public Key Only";
+                }
+                KeyDetailRow {
+                    label: "Private Key Storage";
+                    value: root.key.has-private-key ? root.key.storage-backend : "None (public-only entry)";
+                }
+                KeyDetailRow {
+                    label: "Passphrase Protection";
+                    value: root.key.has-private-key
+                        ? (root.key.passphrase-protected ? "Enabled (OpenSSH encrypted)" : "Not set")
+                        : "Not applicable";
+                }
+                KeyDetailRow {
+                    label: "Comment";
+                    value: root.key.comment == "" ? "—" : root.key.comment;
+                    monospace: true;
+                }
+                KeyDetailRow { label: "Created"; value: root.key.created-at; monospace: true; }
+
+                Rectangle {
+                    background: Theme.bg-surface-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    border-radius: Theme.radius-sm;
+
+                    HorizontalLayout {
+                        padding: Theme.space-md;
+
+                        Text {
+                            text: root.key.has-private-key
+                                ? "Security guarantee: Private key contents are never displayed by default and are never written to SQLite. Use Export with explicit confirmation if you need to extract the private key."
+                                : "This entry contains only a public key. No private key material is stored on this device.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+
+        // OpenSSH Public Key Card
+        Rectangle {
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            border-radius: Theme.radius-md;
+
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-sm;
+
+                HorizontalLayout {
+                    alignment: space-between;
+
+                    Text {
+                        text: "OPENSSH PUBLIC KEY";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-2xs;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+
+                    AppButton {
+                        label: "Copy Public Key";
+                        variant: "secondary";
+                        size: "sm";
+                        touch-friendly: root.compact;
+                        clicked => { root.copy-public-key(root.key.id); }
+                    }
+                }
+
+                Rectangle {
+                    background: Theme.bg-input;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    border-radius: Theme.radius-sm;
+
+                    HorizontalLayout {
+                        padding: Theme.space-md;
+
+                        Text {
+                            text: root.key.public-key;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            font-family: "Consolas";
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Associated SSH Hosts Card
+        Rectangle {
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            border-radius: Theme.radius-md;
+
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-sm;
+
+                Text {
+                    text: "ASSOCIATED SSH HOSTS (" + root.key.host-count + ")";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-2xs;
+                    font-weight: 700;
+                }
+
+                if root.host-links.length == 0 : Text {
+                    text: "No SSH hosts saved in SQLite yet. Create a server in the Hosts section to associate it with this key.";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+
+                if root.host-links.length > 0 : VerticalLayout {
+                    spacing: Theme.space-xs;
+
+                    for link in root.host-links : Rectangle {
+                        background: link.associated ? Theme.accent-soft : Theme.bg-input;
+                        border-width: 1px;
+                        border-color: link.associated ? Theme.border-focus : Theme.border-subtle;
+                        border-radius: Theme.radius-sm;
+
+                        HorizontalLayout {
+                            padding: Theme.space-sm;
+                            spacing: Theme.space-sm;
+                            alignment: space-between;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+
+                                Text {
+                                    text: link.host-name;
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-sm;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: link.endpoint;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    font-family: "Consolas";
+                                    overflow: elide;
+                                }
+                            }
+
+                            AppButton {
+                                label: link.associated ? "Unlink" : "Associate";
+                                variant: link.associated ? "secondary" : "primary";
+                                size: "sm";
+                                touch-friendly: root.compact;
+                                clicked => {
+                                    root.toggle-host-association(link.host-id, root.key.id, !link.associated);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

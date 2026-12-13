@@ -1,0 +1,73 @@
+import { Theme } from "../theme.slint";
+import { AppButton } from "button.slint";
+
+// Minimalist centered empty state with glyph badge, copy, and optional action button.
+export component EmptyState inherits Rectangle {
+    in property <string> glyph: ">_";
+    in property <string> title: "Nothing here yet";
+    in property <string> description: "";
+    in property <string> action-label: "";
+    in property <bool> touch-friendly: false;
+    callback action-clicked();
+
+    background: Theme.bg-surface;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    border-radius: Theme.radius-md;
+    min-height: 200px;
+
+    VerticalLayout {
+        padding: Theme.space-xl;
+        spacing: Theme.space-sm;
+        alignment: center;
+
+        Rectangle {
+            width: 44px;
+            height: 44px;
+            x: (parent.width - self.width) / 2;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-surface-elevated;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+
+            Text {
+                text: root.glyph;
+                color: Theme.accent-text;
+                font-size: Theme.font-md;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: Theme.font-lg;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+
+        if root.description != "" : Text {
+            text: root.description;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+
+        if root.action-label != "" : HorizontalLayout {
+            padding-top: Theme.space-sm;
+            alignment: center;
+
+            AppButton {
+                label: root.action-label;
+                variant: "primary";
+                touch-friendly: root.touch-friendly;
+                clicked => {
+                    root.action-clicked();
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "app-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+backup.workspace = true
+crypto.workspace = true
+platform.workspace = true
+sftp-core.workspace = true
+ssh-core.workspace = true
+ssh-keys.workspace = true
+storage.workspace = true
+terminal-core.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+russh.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "sync"] }

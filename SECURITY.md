@@ -1,0 +1,134 @@
+# Terbax Security Architecture & Decisions
+
+This document records the cryptographic design, secret-storage boundaries, platform provider behavior, known limitations, and threat-model decisions for **Terbax** (specifically covering the Phase 4 SSH Key Manager and supporting `crypto`, `platform`, and `storage` crates).
+
+---
+
+## 1. Threat Model & Scope
+
+### In Scope (Current Phase)
+- Generating, importing, validating, fingerprinting, renaming, associating, exporting, and deleting SSH keys locally without ever writing plaintext private keys to SQLite.
+- Protecting private key material at rest using OS-managed secure storage where available, or an explicit passphrase-protected authenticated encrypted vault where unavailable.
+- Creating and restoring portable offline encrypted SSH key backups with authenticated encryption.
+- Preventing accidental exposure of private key material in logs, `Debug` output, database tables, or default UI views.
+
+### Out of Scope / Deferred
+- **SSH network transport and remote authentication** are intentionally not implemented in this phase (`crates/ssh-core` contains interfaces only).
+- **Hardware security keys** (FIDO2/U2F `sk-ssh-ed25519`, PKCS#11, PIV/YubiKey) are deferred to a future phase.
+- **OS biometric gating** (Windows Hello / Touch ID / Android BiometricPrompt per-operation prompts) is not yet integrated into the desktop UI.
+- **Compromised OS user session / root / kernel attacker**: Once the user's OS session is unlocked and an attacker can run arbitrary code as the same OS user, any local desktop credential store accessible to that user can be queried. Passphrase-protected private keys provide defense-in-depth against offline credential extraction.
+
+---
+
+## 2. Cryptographic Primitives & Key Policies
+
+All cryptographic code is written in 100% safe Rust (`unsafe_code = "deny"` at workspace level) using maintained RustCrypto crates:
+
+| Purpose | Algorithm / Format | Crate | Rationale |
+| --- | --- | --- | --- |
+| Default key generation | **Ed25519** (256-bit) | `ssh-key` + `ed25519-dalek` | Fast, constant-time, immune to weak-RNG nonce reuse, universally supported by modern OpenSSH servers. |
+| Key import | Ed25519, ECDSA (NIST P-256, P-384), RSA (≥ 2048-bit) | `ssh-key` (`0.7`) | Supports migrating existing secure keys while explicitly rejecting deprecated/weak algorithms (**DSA `ssh-dss`** and **RSA < 2048-bit**). |
+| Public key fingerprint | **SHA-256** (`SHA256:<base64-no-pad>`) | `ssh-key` (`HashAlg::Sha256`) | Matches OpenSSH `ssh-keygen -lf` canonical fingerprint representation. Legacy MD5 fingerprints are not used. |
+| OpenSSH private key passphrase encryption | OpenSSH `bcrypt-pbkdf` + symmetric cipher (`aes256-ctr`) | `ssh-key` (`encryption` feature) | Standard OpenSSH encrypted private key PEM format, interoperable with `ssh` and `ssh-keygen`. |
+| Vault & portable backup KDF | **Argon2id v1.3** (default: 64 MiB memory, 3 iterations, 1 lane) | `argon2` (`0.6`, `zeroize`) | Memory-hard KDF resistant to GPU/ASIC brute-force attacks. Parameters are bounds-checked on open (`<= 1 GiB`, `<= 100` iterations, `<= 16` lanes) to prevent OOM DoS from untrusted files. |
+| Vault & portable backup AEAD | **XChaCha20-Poly1305** (256-bit key, 192-bit random nonce, 128-bit Poly1305 tag) | `chacha20poly1305` (`0.11`, `zeroize`) | Fast in software across desktop & mobile CPUs without requiring hardware AES-NI; 192-bit nonces eliminate random nonce-collision risk. |
+| Entropy source | OS CSPRNG (`BCryptGenRandom`, `getrandom`, `SecRandomCopyBytes`) | `getrandom` (`0.4`) | Direct OS cryptographic RNG; no custom PRNG seeding. |
+
+### `TBX1` Authenticated Envelope Format (`crates/crypto`)
+Both `EncryptedFileSecretStore` and portable encrypted SSH key backups share the versioned `TBX1` binary envelope:
+
+```text
+Offset  Size   Field
+0       4      Magic: "TBX1"
+4       1      Version: 1
+5       1      Cipher suite: 1 (XChaCha20-Poly1305)
+6       1      KDF algorithm: 1 (Argon2id v1.3)
+7       1      Reserved: 0
+8       4      Argon2id memory_kib (big-endian u32)
+12      4      Argon2id iterations (big-endian u32)
+16      4      Argon2id parallelism (big-endian u32)
+20      32     Random Argon2id salt (256-bit OS CSPRNG)
+52      24     Random XChaCha20 nonce (192-bit OS CSPRNG)
+76      N+16   XChaCha20-Poly1305 ciphertext + 16-byte Poly1305 tag
+```
+
+**Domain Separation & Header Authentication:**
+The AEAD Associated Data (AAD) is `header[0..76] || purpose_context`:
+- Encrypted local vault files use `b"terbax.encrypted-secret-store.v1"`.
+- Portable encrypted SSH key backups use `b"terbax.ssh-key-backup.v1"` and are ASCII-armored between `-----BEGIN TERBAX ENCRYPTED SSH KEY BACKUP-----` and `-----END TERBAX ENCRYPTED SSH KEY BACKUP-----`.
+
+Modifying any single bit of the version, cipher ID, KDF parameters, salt, nonce, ciphertext, or swapping an envelope between vault and backup contexts causes Poly1305 authentication to fail immediately.
+
+---
+
+## 3. SQLite Boundary & Zero-Plaintext-Private-Key Guarantee
+
+Private keys are **never** stored in SQLite—neither as plaintext nor as base64 blobs:
+
+1. **Schema Separation (`crates/storage`):** The `ssh_keys` table stores **only** public metadata:
+   `id`, `name`, `key_type`, `fingerprint`, `public_key`, `comment`, `key_bits`, `has_private_key`, `passphrase_protected`, `created_at`.
+2. **Defense-in-Depth Validation:** `SshKeyMetadata::validate()` rejects any record whose `public_key`, `name`, `fingerprint`, or `comment` contains `PRIVATE KEY` or `-----BEGIN` markers.
+3. **Referential Integrity:** `hosts.key_id` references `ssh_keys(id) ON DELETE SET NULL`, so deleting a key cleanly dissociates linked hosts without leaving dangling references.
+4. **Atomic Rollback Across Stores (`crates/ssh-keys`):**
+   - When generating or importing a private key, `SshKeyManager` validates the key and checks for duplicate fingerprints first, writes the private key to `SecureSecretStore`, and then inserts public metadata into SQLite. If the SQLite write fails, `SshKeyManager` executes a compensating `delete_secret` on `SecureSecretStore` so no orphaned private key remains.
+   - When deleting a key, `SshKeyManager` removes the private key from `SecureSecretStore` **first**; if secure storage deletion fails, SQLite metadata is preserved and the error is surfaced to the user so a dangling private key is never silently abandoned.
+
+---
+
+## 4. `SecureSecretStore` Abstraction & Platform Providers
+
+All private key storage goes through `platform::SecureSecretStore` (`crates/platform/src/secret_store.rs`), under service namespace `"terbax.ssh-keys"` and account key `"ssh-key:<key-id>"`.
+
+### Platform Providers & Documented Limitations
+
+| Platform | Provider Struct | Underlying Mechanism | Honest Limitations & Runtime Requirements |
+| --- | --- | --- | --- |
+| **Windows** | `WindowsCredentialManagerStore` | Win32 Credential Manager (`windows-native-keyring-store`) | Windows caps `CRED_MAX_CREDENTIAL_BLOB_SIZE` at **2,560 bytes**. Keys ≤ 1,800 bytes (Ed25519, ECDSA) are stored in a single generic credential; larger keys (e.g. RSA-4096) are transparently split into 1,536-byte chunks (`<account>::chunk::N`) with a manifest at `<account>` and full rollback/cleanup on error or delete. Credentials are protected by Windows DPAPI tied to the logged-in Windows user account; another process running as the same Windows user can read generic credentials unless the SSH key itself is also passphrase-protected. |
+| **macOS** | `MacOsKeychainStore` | macOS Security Framework Keychain (`apple-native-keyring-store` with `keychain` feature) | Depends on the user's login Keychain being unlocked. Unsigned local development binaries may trigger repeated macOS Keychain ACL authorization dialogs on rebuild until signed with a consistent Developer ID / Apple Development certificate. |
+| **Linux** | `LinuxSecretServiceStore` | FreeDesktop Secret Service over D-Bus (`zbus-secret-service-keyring-store`, pure-Rust crypto) | Requires a running, unlocked D-Bus Secret Service daemon (e.g., `gnome-keyring-daemon` or KWallet's Secret Service bridge). On headless servers, minimal window managers, or SSH sessions without a Secret Service daemon, `platform_secure_secret_store()` returns `PlatformError::SecretStoreUnavailable` and Terbax prompts the user to unlock/initialize the explicit `EncryptedFileSecretStore` fallback. |
+| **Android** | `AndroidKeystoreStore` | Android Keystore + Encrypted SharedPreferences (`android-native-keyring-store`) | **Cannot run in desktop builds or unit tests.** Requires the Android host app (`apps/android`, planned in a future phase) to initialize `ndk-context` (or pass a JNI `AndroidContext`) from the Android Activity lifecycle. Hardware-backed TEE / StrongBox backing depends on device OEM support. |
+| **iOS** | `IosKeychainStore` | Apple Data Protection Keychain (`apple-native-keyring-store` with `protected` feature) | **Cannot run in desktop builds or unsigned CLI harnesses.** Requires a signed iOS app bundle (`apps/ios`, planned in a future phase) with Keychain Sharing / access group entitlements. |
+
+### Explicit Passphrase-Protected Encrypted-File Fallback (`EncryptedFileSecretStore`)
+When `platform_secure_secret_store()` returns `PlatformError::SecretStoreUnavailable`:
+- **Terbax NEVER silently falls back to plaintext storage.**
+- Terbax wires `EncryptedFileSecretStore` pointing to `<data_dir>/secrets.tbxvault` in a **locked** state.
+- Any attempt to store, read, or delete private keys while locked returns `PlatformError::SecretStoreLocked`.
+- The user must explicitly supply a passphrase via the UI (`UnlockVaultDialog`) or API (`initialize` / `unlock` / `unlock_or_initialize`).
+- Every write re-encrypts the entire vault with a fresh 256-bit salt and fresh 192-bit nonce using Argon2id + XChaCha20-Poly1305 (`TBX1` envelope), writes to a unique temporary file with `0600` permissions on Unix, calls `sync_all()`, and atomically renames over the target vault file.
+- Calling `lock()` drops and zeroes the cached decrypted secrets and vault passphrase from memory.
+
+---
+
+## 5. Passphrase-Protected Private Keys
+
+- **Generation:** Users may optionally supply a passphrase when generating Ed25519 keys. The OpenSSH private key is encrypted using `ssh_key::PrivateKey::encrypt` (`bcrypt-pbkdf`) **before** being handed to `SecureSecretStore`, providing double protection (passphrase encryption + OS credential store).
+- **Import:**
+  - Importing an encrypted OpenSSH private key **requires** the correct passphrase. Missing passphrase returns `SshKeyError::PassphraseRequired`; wrong passphrase returns `SshKeyError::InvalidPassphrase`.
+  - Terbax decrypts the key in memory solely to verify the passphrase and validate the algorithm/key size, and then persists the **encrypted** OpenSSH PEM in `SecureSecretStore` so passphrase protection is preserved.
+  - Importing an unencrypted private key with an optional passphrase encrypts it before storage.
+- **Export & Rotation:** Exporting a passphrase-protected key (raw PEM or encrypted backup) or changing its passphrase always verifies the current passphrase first.
+
+---
+
+## 6. Memory Handling & Known Rust/UI Limitations
+
+- `crypto::SecretBytes` implements `zeroize::Zeroize` and `zeroize::ZeroizeOnDrop` so heap buffers holding passphrases, derived keys, and private key PEMs are scrubbed when dropped.
+- `SecretBytes` redacts its `Debug` implementation (`SecretBytes([REDACTED])`), preventing accidental secret leakage via `{:?}` formatting or error chains.
+- `ssh-key`'s `PrivateKey::to_openssh` returns `Zeroizing<String>`.
+- **Honest UI / OS Memory Limitations:**
+  - Slint `SharedString` values passed from UI text fields are immutable reference-counted strings and cannot be deterministically zeroed in place by Slint itself. To minimize exposure windows, Terbax immediately clears passphrase and import-key UI properties (`""`) right after callback submission and immediately moves secrets into `SecretBytes`.
+  - Process memory is not currently locked with `mlock`/`VirtualLock`, so OS swap/hibernation files could retain transient pages on systems without full-disk/swap encryption.
+
+---
+
+## 7. UI Security Controls
+
+- **Never Display Private Keys by Default:** Neither the Key List nor the Key Details screen displays private key material. Only public metadata (`SHA256:...` fingerprint, algorithm, bit size, comment, public `.pub` key, protection badges, and associated hosts) is shown.
+- **Explicit Private Key Export Confirmation:**
+  - Enforced in **both** the UI (`ExportKeyDialog`) and the domain API (`PrivateKeyExportConfirmation::ExplicitlyConfirmed`).
+  - The UI requires acknowledging a red security warning checkbox, typing `EXPORT` in uppercase, and verifying the key's passphrase (if protected).
+  - Exported private keys are written directly to the chosen file path (with `0600` permissions on Unix) and are never printed to the UI or toast notifications.
+- **Masked Inputs:** All passphrase inputs use `InputType.password`.
+- **Clipboard Hygiene:** Only public keys and SHA-256 fingerprints offer clipboard copy actions; private keys are never copied to the system clipboard.
+- **Destructive Delete Confirmation:** Deleting a key requires confirmation via `ConfirmationDialog`, showing the key name, SHA-256 fingerprint, storage backend, and count of hosts that will be unlinked.

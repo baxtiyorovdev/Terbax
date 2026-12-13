@@ -1,0 +1,402 @@
+import { Theme } from "../theme.slint";
+import { AppButton } from "../components/button.slint";
+
+component SettingRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> description;
+
+    spacing: Theme.space-md;
+    alignment: space-between;
+    min-height: 44px;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+
+        Text {
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: Theme.font-md;
+            font-weight: 500;
+        }
+
+        Text {
+            text: root.description;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+
+    @children
+}
+
+component TogglePill inherits Rectangle {
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+
+    width: 44px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.checked ? Theme.accent : Theme.bg-surface-elevated;
+    border-width: 1px;
+    border-color: root.checked ? Theme.accent : Theme.border-strong;
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        x: root.checked ? 22px : 3px;
+        y: 2px;
+        border-radius: 9px;
+        background: root.checked ? Theme.text-on-accent : Theme.text-secondary;
+    }
+}
+
+export component SettingsPage inherits Flickable {
+    in property <string> config-dir: "";
+    in property <string> platform-label: "Desktop";
+    in property <string> app-version: "0.1.0";
+    in property <bool> compact: false;
+
+    in-out property <bool> strict-host-key: true;
+    in-out property <bool> keepalive-enabled: true;
+    in-out property <bool> compact-density: true;
+    in-out property <string> terminal-font-family: "JetBrains Mono";
+    in-out property <int> font-size-pt: 13;
+    in-out property <int> scrollback-limit: 5000;
+
+    callback theme-changed(bool);
+    callback open-import-export();
+    callback setting-notified(string);
+    callback terminal-font-changed(string);
+    callback terminal-font-size-changed(int);
+    callback scrollback-limit-changed(int);
+
+    content-height: body.preferred-height;
+
+    body := VerticalLayout {
+        width: parent.width;
+        padding: root.compact ? Theme.space-md : Theme.space-lg;
+        spacing: Theme.space-lg;
+
+        HorizontalLayout {
+            alignment: space-between;
+
+            VerticalLayout {
+                spacing: 2px;
+
+                Text {
+                    text: "Settings";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-lg;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "Appearance, terminal defaults, SSH safety, and workspace diagnostics.";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                }
+            }
+
+            AppButton {
+                label: "Import / Export";
+                variant: "secondary";
+                size: "sm";
+                touch-friendly: root.compact;
+                clicked => { root.open-import-export(); }
+            }
+        }
+
+        // Appearance card
+        Rectangle {
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            border-radius: Theme.radius-md;
+
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-md;
+
+                Text {
+                    text: "APPEARANCE";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-2xs;
+                    font-weight: 700;
+                }
+
+                SettingRow {
+                    title: "Theme Mode";
+                    description: "Dark theme is default; switch to Light theme anytime.";
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+
+                        AppButton {
+                            label: "Dark";
+                            variant: Theme.dark-mode ? "primary" : "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                Theme.dark-mode = true;
+                                root.theme-changed(true);
+                            }
+                        }
+
+                        AppButton {
+                            label: "Light";
+                            variant: !Theme.dark-mode ? "primary" : "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                Theme.dark-mode = false;
+                                root.theme-changed(false);
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                SettingRow {
+                    title: "Compact Interface Density";
+                    description: "Reduce vertical padding in lists and tables for high information density.";
+
+                    TogglePill {
+                        checked <=> root.compact-density;
+                        toggled(val) => {
+                            root.setting-notified(val ? "Compact density enabled" : "Standard density enabled");
+                        }
+                    }
+                }
+            }
+        }
+
+        // Terminal & SSH defaults card
+        Rectangle {
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            border-radius: Theme.radius-md;
+
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-md;
+
+                Text {
+                    text: "TERMINAL & SSH DEFAULTS";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-2xs;
+                    font-weight: 700;
+                }
+
+                SettingRow {
+                    title: "Terminal Font Family";
+                    description: "Monospace typeface used in interactive terminal sessions (" + root.terminal-font-family + ").";
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+
+                        AppButton {
+                            label: "JetBrains Mono";
+                            variant: root.terminal-font-family == "JetBrains Mono" ? "primary" : "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.terminal-font-changed("JetBrains Mono"); }
+                        }
+
+                        AppButton {
+                            label: "Consolas";
+                            variant: root.terminal-font-family == "Consolas" ? "primary" : "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.terminal-font-changed("Consolas"); }
+                        }
+
+                        AppButton {
+                            label: "Cascadia Mono";
+                            variant: root.terminal-font-family == "Cascadia Mono" ? "primary" : "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.terminal-font-changed("Cascadia Mono"); }
+                        }
+
+                        AppButton {
+                            label: "Courier New";
+                            variant: root.terminal-font-family == "Courier New" ? "primary" : "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.terminal-font-changed("Courier New"); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                SettingRow {
+                    title: "Terminal Font Size";
+                    description: "Monospace buffer font size (" + root.font-size-pt + "px).";
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+
+                        AppButton {
+                            label: "-";
+                            variant: "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                if root.font-size-pt > 8 {
+                                    root.terminal-font-size-changed(root.font-size-pt - 1);
+                                }
+                            }
+                        }
+
+                        AppButton {
+                            label: "+";
+                            variant: "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                if root.font-size-pt < 32 {
+                                    root.terminal-font-size-changed(root.font-size-pt + 1);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                SettingRow {
+                    title: "Terminal Scrollback Buffer";
+                    description: "Bounded per-session scrollback history limit (" + root.scrollback-limit + " lines; default 5000).";
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+
+                        AppButton {
+                            label: "1000";
+                            variant: root.scrollback-limit == 1000 ? "primary" : "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.scrollback-limit-changed(1000); }
+                        }
+
+                        AppButton {
+                            label: "5000";
+                            variant: root.scrollback-limit == 5000 ? "primary" : "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.scrollback-limit-changed(5000); }
+                        }
+
+                        AppButton {
+                            label: "10000";
+                            variant: root.scrollback-limit == 10000 ? "primary" : "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.scrollback-limit-changed(10000); }
+                        }
+
+                        AppButton {
+                            label: "50000";
+                            variant: root.scrollback-limit == 50000 ? "primary" : "secondary";
+                            size: "sm";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.scrollback-limit-changed(50000); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                SettingRow {
+                    title: "Strict Host Key Verification";
+                    description: "Require explicit confirmation when a server fingerprint changes.";
+
+                    TogglePill {
+                        checked <=> root.strict-host-key;
+                        toggled(val) => {
+                            root.setting-notified(val ? "Strict host key check enabled" : "Strict host key check relaxed");
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                SettingRow {
+                    title: "SSH Keepalive (30s)";
+                    description: "Send periodic keepalive packets to prevent idle NAT disconnects.";
+
+                    TogglePill {
+                        checked <=> root.keepalive-enabled;
+                        toggled(val) => {
+                            root.setting-notified(val ? "Keepalive enabled (30s)" : "Keepalive disabled");
+                        }
+                    }
+                }
+            }
+        }
+
+        // Data Portability & Diagnostics
+        Rectangle {
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            border-radius: Theme.radius-md;
+
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-sm;
+
+                Text {
+                    text: "WORKSPACE DIAGNOSTICS";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-2xs;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "Platform: " + root.platform-label + " · Terbax v" + root.app-version;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                }
+
+                Text {
+                    text: "Config Directory: " + root.config-dir;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    font-family: "Consolas";
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

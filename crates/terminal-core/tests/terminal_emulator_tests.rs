@@ -1,0 +1,457 @@
+//! Comprehensive test suite for `terminal-core`:
+//! - ANSI / VT100 escape sequence parsing (including split UTF-8 & split CSI chunks)
+//! - 16-color, 256-color, and 24-bit Truecolor + text attributes (bold, italic, underline, inverse)
+//! - Cursor positioning, saved cursor, scroll margins, and cursor visibility (DECTCEM)
+//! - Terminal resizing (shrinking/expanding height & width, alternate screen reconciliation)
+//! - Bounded scrollback buffer (default 5,000 lines, eviction, runtime reconfiguration, history viewing)
+//! - Keyboard input encoding (Ctrl+C, Ctrl+D, Tab, Arrows, Home/End, Backspace, Enter, Escape, paste)
+//! - Large output throughput, bounded memory, and incremental dirty-row rendering
+
+use std::time::Instant;
+use terminal_core::{
+    CellFlags, ColorPalette, CursorPosition, CursorStyle, DEFAULT_SCROLLBACK_LIMIT,
+    KeyInputEncoder, KeyModifiers, NamedColor, RgbColor, TerminalColor, TerminalEmulator,
+    TerminalError, TerminalEvent, TerminalKey, TerminalKeyAction, TerminalModes, TerminalSize,
+    VtTerminal,
+};
+
+#[test]
+fn ansi_parsing_plain_utf8_controls_title_and_split_sequences() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(40, 10).unwrap());
+
+    // Feed an OSC 2 title + styled UTF-8 text + C0 controls split 1 byte at a time to verify
+    // zero corruption across arbitrary SSH packet boundaries.
+    let stream = b"\x1b]2;prod-web-01: /var/log\x07Hello \xF0\x9F\x9A\x80\r\nLine\tTwo\x08!\x07";
+    let mut saw_title = None;
+    let mut bell_count = 0usize;
+
+    for chunk in stream.chunks(1) {
+        let events = term.process_bytes(chunk).unwrap();
+        for ev in events {
+            match ev {
+                TerminalEvent::TitleChanged(t) => saw_title = Some(t),
+                TerminalEvent::Bell => bell_count += 1,
+                _ => {}
+            }
+        }
+    }
+
+    assert_eq!(saw_title.as_deref(), Some("prod-web-01: /var/log"));
+    assert_eq!(term.title(), Some("prod-web-01: /var/log"));
+    assert_eq!(bell_count, 1);
+
+    let row0 = term.buffer().grid_row(0).unwrap().plain_text_trimmed();
+    assert_eq!(row0, "Hello 🚀");
+
+    // "Line" -> col 4, HT advances to tab stop col 8, "Two" -> col 11, BS -> col 10, '!' overwrites 'o' -> "Tw!"
+    let row1 = term.buffer().grid_row(1).unwrap().plain_text_trimmed();
+    assert_eq!(row1, "Line    Tw!");
+}
+
+#[test]
+fn ansi_clear_screen_clear_line_insert_delete_and_alternate_screen() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(20, 5).unwrap());
+
+    term.process_bytes(b"Row0: primary\r\nRow1: keep\r\nRow2: wipe me")
+        .unwrap();
+
+    // Clear line from cursor to start (move to col 6 on row 2, CSI 1 K)
+    term.process_bytes(b"\x1b[3;6H\x1b[1K").unwrap();
+    let row2 = term.buffer().grid_row(2).unwrap().plain_text_trimmed();
+    assert_eq!(row2, "      wipe me");
+
+    // Clear line from cursor to end (CSI 0 K at col 6)
+    term.process_bytes(b"\x1b[3;7H\x1b[0K").unwrap();
+    assert_eq!(term.buffer().grid_row(2).unwrap().plain_text_trimmed(), "");
+
+    // Clear entire row 1 (CSI 2 K)
+    term.process_bytes(b"\x1b[2;1H\x1b[2K").unwrap();
+    assert_eq!(term.buffer().grid_row(1).unwrap().plain_text_trimmed(), "");
+
+    // Enter alternate screen (?1049h), draw fullscreen app content, then leave (?1049l)
+    term.process_bytes(b"\x1b[?1049hALT SCREEN APP").unwrap();
+    assert!(term.modes().alternate_screen);
+    assert_eq!(
+        term.buffer().grid_row(0).unwrap().plain_text_trimmed(),
+        "ALT SCREEN APP"
+    );
+
+    term.process_bytes(b"\x1b[?1049l").unwrap();
+    assert!(!term.modes().alternate_screen);
+    assert_eq!(
+        term.buffer().grid_row(0).unwrap().plain_text_trimmed(),
+        "Row0: primary"
+    );
+
+    // Clear entire display (CSI 2 J)
+    term.process_bytes(b"\x1b[2J").unwrap();
+    assert_eq!(term.buffer().grid_row(0).unwrap().plain_text_trimmed(), "");
+
+    // DSR cursor position query (CSI 6 n) generates VT reply
+    term.process_bytes(b"\x1b[4;7H").unwrap();
+    let events = term.process_bytes(b"\x1b[6n").unwrap();
+    assert!(events.contains(&TerminalEvent::Reply(b"\x1b[4;7R".to_vec())));
+}
+
+#[test]
+fn colors_16_256_truecolor_and_text_attributes() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(80, 6).unwrap());
+
+    // Row 0: 16-color standard & bright + bold/italic/underline/strikethrough
+    term.process_bytes(b"\x1b[1;3;4;31;44mRedBoldItalicUL\x1b[0m \x1b[92;100mBrightGreen\x1b[0m\r\n")
+        .unwrap();
+    // Row 1: 256-color indexed (cube index 196 = bright red 0xff0000, grayscale index 244 = 128)
+    term.process_bytes(b"\x1b[38;5;196;48;5;244mIdx256\x1b[0m\r\n")
+        .unwrap();
+    // Row 2: 24-bit Truecolor semicolon form AND colon ITU form
+    term.process_bytes(b"\x1b[38;2;12;34;56;48;2;200;150;100mTrueSemi\x1b[0m\x1b[38:2::10:20:30mTrueColon\x1b[0m\r\n")
+        .unwrap();
+    // Row 3: Inverse & partial attribute clearing
+    term.process_bytes(b"\x1b[1;3;4;7mALL\x1b[22;23;24;27mPLAIN")
+        .unwrap();
+
+    // Verify Row 0 cell metadata
+    let c0 = term.buffer().cell(0, 0).unwrap();
+    assert_eq!(c0.ch, 'R');
+    assert_eq!(c0.fg, TerminalColor::Named(NamedColor::Red));
+    assert_eq!(c0.bg, TerminalColor::Named(NamedColor::Blue));
+    assert!(c0.flags.contains(CellFlags::BOLD));
+    assert!(c0.flags.contains(CellFlags::ITALIC));
+    assert!(c0.flags.contains(CellFlags::UNDERLINE));
+
+    let bright = term.buffer().cell(16, 0).unwrap();
+    assert_eq!(bright.ch, 'B');
+    assert_eq!(bright.fg, TerminalColor::Named(NamedColor::BrightGreen));
+    assert_eq!(bright.bg, TerminalColor::Named(NamedColor::BrightBlack));
+
+    // Verify Row 1 256-color palette resolution
+    let c256 = term.buffer().cell(0, 1).unwrap();
+    assert_eq!(c256.fg, TerminalColor::Indexed(196));
+    assert_eq!(c256.bg, TerminalColor::Indexed(244));
+    let palette = ColorPalette::default();
+    assert_eq!(palette.resolve(c256.fg), RgbColor::new(0xff, 0x00, 0x00));
+    assert_eq!(palette.resolve(c256.bg), RgbColor::new(128, 128, 128));
+
+    // Verify Row 2 Truecolor (both semicolon and colon forms)
+    let tc_semi = term.buffer().cell(0, 2).unwrap();
+    assert_eq!(tc_semi.fg, TerminalColor::Rgb(RgbColor::new(12, 34, 56)));
+    assert_eq!(tc_semi.bg, TerminalColor::Rgb(RgbColor::new(200, 150, 100)));
+
+    let tc_colon = term.buffer().cell(8, 2).unwrap();
+    assert_eq!(tc_colon.ch, 'T');
+    assert_eq!(tc_colon.fg, TerminalColor::Rgb(RgbColor::new(10, 20, 30)));
+
+    // Verify Row 3 inverse + reset
+    let inv = term.buffer().cell(0, 3).unwrap();
+    assert!(inv.flags.contains(CellFlags::INVERSE));
+    let plain = term.buffer().cell(3, 3).unwrap();
+    assert_eq!(plain.ch, 'P');
+    assert_eq!(plain.flags, CellFlags::EMPTY);
+
+    // Verify renderer coalesces cells into styled spans and resolves inverse colors
+    let frame = term.render_update(true);
+    let row2_rendered = frame.dirty_rows.iter().find(|r| r.row_index == 2).unwrap();
+    assert_eq!(row2_rendered.spans.len(), 2);
+    assert_eq!(row2_rendered.spans[0].text, "TrueSemi");
+    assert_eq!(row2_rendered.spans[0].fg, RgbColor::new(12, 34, 56));
+    assert_eq!(row2_rendered.spans[0].bg, RgbColor::new(200, 150, 100));
+    assert!(row2_rendered.spans[0].has_bg);
+    assert_eq!(row2_rendered.spans[1].text, "TrueColon");
+
+    // Incremental update: editing ONLY row 4 should emit ONLY row 4 in dirty_rows
+    term.process_bytes(b"\x1b[5;1HOnlyRow4Changed").unwrap();
+    let inc = term.render_update(false);
+    assert!(!inc.full_redraw);
+    assert_eq!(inc.dirty_rows.len(), 1);
+    assert_eq!(inc.dirty_rows[0].row_index, 4);
+    assert_eq!(inc.dirty_rows[0].spans[0].text, "OnlyRow4Changed");
+}
+
+#[test]
+fn cursor_movement_save_restore_visibility_and_style() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(40, 12).unwrap());
+    assert!(term.cursor_visible());
+    assert_eq!(term.cursor(), CursorPosition { col: 0, row: 0 });
+
+    // Absolute positioning CUP (1-indexed -> 0-indexed)
+    term.process_bytes(b"\x1b[5;10H").unwrap();
+    assert_eq!(term.cursor(), CursorPosition { col: 9, row: 4 });
+
+    // Relative movements: CUU 2, CUF 5, CUD 3, CUB 4
+    term.process_bytes(b"\x1b[2A\x1b[5C\x1b[3B\x1b[4D").unwrap();
+    assert_eq!(term.cursor(), CursorPosition { col: 10, row: 5 });
+
+    // Save cursor (DECSC), move elsewhere, restore cursor (DECRC)
+    term.process_bytes(b"\x1b7\x1b[1;1H\x1b8").unwrap();
+    assert_eq!(term.cursor(), CursorPosition { col: 10, row: 5 });
+
+    // Hide cursor (?25l) & change cursor style to bar (CSI 6 SP q)
+    term.process_bytes(b"\x1b[?25l\x1b[6 q").unwrap();
+    assert!(!term.cursor_visible());
+    let update = term.render_update(false);
+    assert!(!update.cursor.visible);
+    assert_eq!(update.cursor.style, CursorStyle::Bar);
+
+    // Show cursor (?25h) & underline style (CSI 4 SP q)
+    term.process_bytes(b"\x1b[?25h\x1b[4 q").unwrap();
+    assert!(term.cursor_visible());
+    let update = term.render_update(false);
+    assert!(update.cursor.visible);
+    assert_eq!(update.cursor.style, CursorStyle::Underline);
+}
+
+#[test]
+fn terminal_resizing_preserves_content_adjusts_scrollback_and_rejects_zero() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(20, 6).unwrap());
+    assert_eq!(
+        term.resize(TerminalSize { cols: 0, rows: 10 }),
+        Err(TerminalError::InvalidSize { cols: 0, rows: 10 })
+    );
+
+    term.process_bytes(b"Line 0\r\nLine 1\r\nLine 2\r\nLine 3\r\nLine 4\r\nLine 5")
+        .unwrap();
+    assert_eq!(term.cursor().row, 5);
+    assert_eq!(term.scrollback_len(), 0);
+
+    // Shrink height from 6 -> 3 rows: top 3 lines move into scrollback, cursor stays on Line 5
+    term.resize(TerminalSize::new(20, 3).unwrap()).unwrap();
+    assert_eq!(term.size(), TerminalSize { cols: 20, rows: 3 });
+    assert_eq!(term.scrollback_len(), 3);
+    assert_eq!(term.buffer().grid_row(0).unwrap().plain_text_trimmed(), "Line 3");
+    assert_eq!(term.buffer().grid_row(2).unwrap().plain_text_trimmed(), "Line 5");
+    assert_eq!(term.cursor().row, 2);
+
+    // Expand height back from 3 -> 5 rows: pulls 2 lines back from scrollback
+    term.resize(TerminalSize::new(30, 5).unwrap()).unwrap();
+    assert_eq!(term.size(), TerminalSize { cols: 30, rows: 5 });
+    assert_eq!(term.scrollback_len(), 1);
+    assert_eq!(term.buffer().grid_row(0).unwrap().plain_text_trimmed(), "Line 1");
+    assert_eq!(term.buffer().grid_row(4).unwrap().plain_text_trimmed(), "Line 5");
+}
+
+#[test]
+fn scrollback_defaults_to_5000_enforces_bounds_and_supports_reconfiguration() {
+    assert_eq!(DEFAULT_SCROLLBACK_LIMIT, 5_000);
+
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(40, 10).unwrap());
+    assert_eq!(term.scrollback_limit(), 5_000);
+
+    // Push 6,200 lines -> 6,190 lines evicted into scrollback, strictly capped at 5,000
+    let mut payload = String::with_capacity(6_200 * 16);
+    for i in 0..6_200u32 {
+        use std::fmt::Write as _;
+        let _ = write!(&mut payload, "log-entry-{i:05}\r\n");
+    }
+    term.process_bytes(payload.as_bytes()).unwrap();
+
+    assert_eq!(term.scrollback_len(), 5_000);
+
+    // Scroll all the way to the top of scrollback history
+    term.scroll_up(10_000);
+    assert_eq!(term.scroll_offset(), 5_000);
+    // While viewing scrollback, cursor must be hidden
+    let scrolled_frame = term.render_update(false);
+    assert!(!scrolled_frame.cursor.visible);
+    assert_eq!(scrolled_frame.scroll_offset, 5_000);
+
+    // Oldest retained line should be 6200 - 9 (live rows above blank bottom cursor row) - 5000 = 1191
+    let top_visible = term.buffer().visible_row(0).unwrap().plain_text_trimmed();
+    assert_eq!(top_visible, "log-entry-01191");
+
+    // Reconfigure scrollback limit downwards at runtime to 250 lines
+    term.set_scrollback_limit(250);
+    assert_eq!(term.scrollback_limit(), 250);
+    assert_eq!(term.scrollback_len(), 250);
+    assert_eq!(term.scroll_offset(), 250);
+
+    // Select text on row 0 and verify extraction for clipboard copy
+    term.set_viewport_selection(0, 0, 14, 0);
+    let copied = term.selected_text().unwrap();
+    assert!(copied.starts_with("log-entry-"));
+
+    // Jump back to live bottom
+    term.scroll_to_bottom();
+    assert_eq!(term.scroll_offset(), 0);
+    assert!(term.render_update(false).cursor.visible);
+
+    // Clear terminal wipes viewport and scrollback cleanly
+    term.clear_terminal();
+    assert_eq!(term.scrollback_len(), 0);
+    assert_eq!(term.cursor(), CursorPosition { col: 0, row: 0 });
+}
+
+#[test]
+fn keyboard_input_encoding_covers_shortcuts_arrows_and_bracketed_paste() {
+    let normal = TerminalModes::default();
+    let app_modes = TerminalModes {
+        application_cursor_keys: true,
+        bracketed_paste: true,
+        ..TerminalModes::default()
+    };
+
+    let ctrl = KeyModifiers {
+        ctrl: true,
+        ..KeyModifiers::NONE
+    };
+    let ctrl_shift = KeyModifiers {
+        ctrl: true,
+        shift: true,
+        ..KeyModifiers::NONE
+    };
+
+    // Ctrl+C & Ctrl+D
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Char('c'), ctrl, &normal),
+        TerminalKeyAction::SendBytes(vec![0x03])
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Char('d'), ctrl, &normal),
+        TerminalKeyAction::SendBytes(vec![0x04])
+    );
+
+    // Copy & Paste shortcuts
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Char('C'), ctrl_shift, &normal),
+        TerminalKeyAction::Copy
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Char('V'), ctrl_shift, &normal),
+        TerminalKeyAction::Paste
+    );
+
+    // Tab, Shift+Tab, Backspace, Enter, Escape
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Tab, KeyModifiers::NONE, &normal),
+        TerminalKeyAction::SendBytes(vec![0x09])
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::BackTab, KeyModifiers::NONE, &normal),
+        TerminalKeyAction::SendBytes(b"\x1b[Z".to_vec())
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Backspace, KeyModifiers::NONE, &normal),
+        TerminalKeyAction::SendBytes(vec![0x7F])
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Enter, KeyModifiers::NONE, &normal),
+        TerminalKeyAction::SendBytes(b"\r".to_vec())
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Escape, KeyModifiers::NONE, &normal),
+        TerminalKeyAction::SendBytes(vec![0x1B])
+    );
+
+    // Arrows & Home/End in normal mode vs DECCKM application cursor mode
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Up, KeyModifiers::NONE, &normal),
+        TerminalKeyAction::SendBytes(b"\x1b[A".to_vec())
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Down, KeyModifiers::NONE, &normal),
+        TerminalKeyAction::SendBytes(b"\x1b[B".to_vec())
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Right, KeyModifiers::NONE, &normal),
+        TerminalKeyAction::SendBytes(b"\x1b[C".to_vec())
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Left, KeyModifiers::NONE, &normal),
+        TerminalKeyAction::SendBytes(b"\x1b[D".to_vec())
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Home, KeyModifiers::NONE, &normal),
+        TerminalKeyAction::SendBytes(b"\x1b[H".to_vec())
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::End, KeyModifiers::NONE, &normal),
+        TerminalKeyAction::SendBytes(b"\x1b[F".to_vec())
+    );
+
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Up, KeyModifiers::NONE, &app_modes),
+        TerminalKeyAction::SendBytes(b"\x1bOA".to_vec())
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Home, KeyModifiers::NONE, &app_modes),
+        TerminalKeyAction::SendBytes(b"\x1bOH".to_vec())
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::End, KeyModifiers::NONE, &app_modes),
+        TerminalKeyAction::SendBytes(b"\x1bOF".to_vec())
+    );
+    assert_eq!(
+        KeyInputEncoder::encode(TerminalKey::Right, ctrl, &normal),
+        TerminalKeyAction::SendBytes(b"\x1b[1;5C".to_vec())
+    );
+
+    // Slint key code mapping (including ignoring standalone Shift/Ctrl/Alt keys)
+    assert_eq!(KeyInputEncoder::from_slint_text("\u{0011}"), None);
+    assert_eq!(
+        KeyInputEncoder::from_slint_text("\u{F700}"),
+        Some(TerminalKey::Up)
+    );
+    assert_eq!(
+        KeyInputEncoder::from_slint_text("\u{F729}"),
+        Some(TerminalKey::Home)
+    );
+    assert_eq!(
+        KeyInputEncoder::from_slint_text("\u{F72B}"),
+        Some(TerminalKey::End)
+    );
+
+    // Paste encoding (normal vs bracketed paste with breakout sanitization)
+    assert_eq!(
+        KeyInputEncoder::encode_paste("echo 1\r\necho 2\n", false),
+        b"echo 1\recho 2\r"
+    );
+    assert_eq!(
+        KeyInputEncoder::encode_paste("hello\x1b[201~world\n", true),
+        b"\x1b[200~helloworld\r\x1b[201~"
+    );
+}
+
+#[test]
+fn large_output_remains_fast_bounded_and_renders_only_viewport_rows() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(120, 36).unwrap());
+
+    // Construct a 50,000-line ANSI-colored output stream (~3.5 MB)
+    let mut chunk = Vec::with_capacity(64 * 1024);
+    let started = Instant::now();
+    for i in 0..50_000u32 {
+        use std::io::Write as _;
+        let _ = write!(
+            &mut chunk,
+            "\x1b[32m[INFO]\x1b[0m \x1b[38;5;39mworker-{:02}\x1b[0m processed batch #{:05} ok\r\n",
+            i % 16,
+            i
+        );
+        if chunk.len() >= 32 * 1024 {
+            term.process_bytes(&chunk).unwrap();
+            chunk.clear();
+        }
+    }
+    if !chunk.is_empty() {
+        term.process_bytes(&chunk).unwrap();
+    }
+    let elapsed = started.elapsed();
+
+    // Bounded scrollback invariant strictly maintained
+    assert_eq!(term.scrollback_len(), DEFAULT_SCROLLBACK_LIMIT);
+
+    // Final render only produces 36 viewport rows, never 50,000
+    let frame = term.render_update(false);
+    assert_eq!(frame.rows, 36);
+    assert_eq!(frame.dirty_rows.len(), 36);
+
+    // Final line before cursor is line #49999
+    let visible = term.visible_text();
+    assert!(
+        visible.contains("processed batch #49999 ok"),
+        "expected final line in viewport, got:\n{visible}"
+    );
+    // Sanity bound: 50,000 colored lines must process well under 5 seconds even in debug builds
+    assert!(
+        elapsed.as_secs() < 5,
+        "large output processing took too long: {elapsed:?}"
+    );
+}

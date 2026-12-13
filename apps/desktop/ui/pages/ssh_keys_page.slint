@@ -1,0 +1,338 @@
+import { Theme } from "../theme.slint";
+import { SshKeyItem } from "../models.slint";
+import { AppButton } from "../components/button.slint";
+import { IconButton } from "../components/icon_button.slint";
+import { EmptyState } from "../components/empty_state.slint";
+
+export component SshKeysPage inherits Flickable {
+    in property <[SshKeyItem]> keys: [];
+    in property <string> secret-store-label: "OS Secure Storage";
+    in property <bool> secret-store-available: true;
+    in property <bool> uses-encrypted-vault: false;
+    in property <bool> compact: false;
+
+    callback generate-key-clicked();
+    callback import-key-clicked();
+    callback inspect-key(string);
+    callback copy-public-key(string);
+    callback copy-fingerprint(string);
+    callback export-key-clicked(string);
+    callback delete-key-requested(string);
+    callback unlock-vault-clicked();
+    callback lock-vault-clicked();
+
+    content-height: body.preferred-height;
+
+    body := VerticalLayout {
+        width: parent.width;
+        padding: root.compact ? Theme.space-md : Theme.space-lg;
+        spacing: Theme.space-lg;
+
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            alignment: space-between;
+
+            VerticalLayout {
+                spacing: 2px;
+
+                Text {
+                    text: "SSH Keys";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-lg;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "Private keys are stored exclusively in secure storage and never displayed by default.";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    overflow: elide;
+                }
+            }
+
+            if !root.compact : HorizontalLayout {
+                spacing: Theme.space-xs;
+
+                AppButton {
+                    label: "Import Key";
+                    variant: "secondary";
+                    size: "sm";
+                    clicked => { root.import-key-clicked(); }
+                }
+
+                AppButton {
+                    label: "Generate Ed25519";
+                    glyph: "+";
+                    variant: "primary";
+                    size: "sm";
+                    clicked => { root.generate-key-clicked(); }
+                }
+            }
+        }
+
+        // Active SecureSecretStore status banner
+        Rectangle {
+            background: root.secret-store-available ? Theme.bg-surface : Theme.status-connecting-soft;
+            border-width: 1px;
+            border-color: root.secret-store-available ? Theme.border-subtle : Theme.status-connecting;
+            border-radius: Theme.radius-md;
+
+            HorizontalLayout {
+                padding: Theme.space-md;
+                spacing: Theme.space-sm;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        background: root.secret-store-available ? Theme.status-online : Theme.status-connecting;
+                    }
+
+                    VerticalLayout {
+                        spacing: 2px;
+
+                        Text {
+                            text: "Secret Store: " + root.secret-store-label;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-sm;
+                            font-weight: 600;
+                        }
+
+                        Text {
+                            text: root.secret-store-available
+                                ? "Private keys are isolated outside SQLite. Public metadata & SHA-256 fingerprints are persisted locally."
+                                : "Secure store is locked. Unlock with your vault passphrase to manage private keys (no plaintext fallback).";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if root.uses-encrypted-vault && !root.secret-store-available : AppButton {
+                    label: "Unlock Vault";
+                    variant: "primary";
+                    size: "sm";
+                    clicked => { root.unlock-vault-clicked(); }
+                }
+
+                if root.uses-encrypted-vault && root.secret-store-available : AppButton {
+                    label: "Lock Vault";
+                    variant: "secondary";
+                    size: "sm";
+                    clicked => { root.lock-vault-clicked(); }
+                }
+            }
+        }
+
+        if root.compact : HorizontalLayout {
+            spacing: Theme.space-xs;
+
+            AppButton {
+                horizontal-stretch: 1;
+                label: "Generate Ed25519";
+                glyph: "+";
+                variant: "primary";
+                touch-friendly: true;
+                clicked => { root.generate-key-clicked(); }
+            }
+
+            AppButton {
+                horizontal-stretch: 1;
+                label: "Import";
+                variant: "secondary";
+                touch-friendly: true;
+                clicked => { root.import-key-clicked(); }
+            }
+        }
+
+        if root.keys.length == 0 : EmptyState {
+            glyph: "KY";
+            title: "No SSH keys configured";
+            description: "Generate a new Ed25519 keypair or import an existing OpenSSH private key, public key, or encrypted backup.";
+            action-label: "Generate Ed25519 Key";
+            touch-friendly: root.compact;
+            action-clicked => { root.generate-key-clicked(); }
+        }
+
+        if root.keys.length > 0 : VerticalLayout {
+            spacing: Theme.space-sm;
+
+            for key in root.keys : Rectangle {
+                background: card-touch.has-hover ? Theme.bg-surface-elevated : Theme.bg-surface;
+                border-width: 1px;
+                border-color: card-touch.has-hover ? Theme.border-strong : Theme.border-subtle;
+                border-radius: Theme.radius-md;
+
+                card-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.inspect-key(key.id); }
+                }
+
+                VerticalLayout {
+                    padding: Theme.space-md;
+                    spacing: Theme.space-sm;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 8px;
+                            alignment: start;
+
+                            Rectangle {
+                                height: 22px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: Theme.radius-xs;
+                                background: Theme.accent-soft;
+
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: key.algorithm;
+                                        color: Theme.accent-text;
+                                        font-size: Theme.font-2xs;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: key.name;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-md;
+                                font-weight: 600;
+                                font-family: "Consolas";
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            if key.passphrase-protected : Rectangle {
+                                height: 20px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: Theme.radius-xs;
+                                background: Theme.status-online-soft;
+
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    Text {
+                                        text: "Passphrase";
+                                        color: Theme.status-online;
+                                        font-size: Theme.font-2xs;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            if !key.has-private-key : Rectangle {
+                                height: 20px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: Theme.radius-xs;
+                                background: Theme.status-offline-soft;
+
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    Text {
+                                        text: "Public Only";
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-2xs;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            AppButton {
+                                label: "Details";
+                                variant: "ghost";
+                                size: "sm";
+                                touch-friendly: root.compact;
+                                clicked => { root.inspect-key(key.id); }
+                            }
+
+                            if !root.compact : AppButton {
+                                label: "Copy Pub";
+                                variant: "secondary";
+                                size: "sm";
+                                clicked => { root.copy-public-key(key.id); }
+                            }
+
+                            if !root.compact : AppButton {
+                                label: "Export";
+                                variant: "secondary";
+                                size: "sm";
+                                clicked => { root.export-key-clicked(key.id); }
+                            }
+
+                            IconButton {
+                                glyph: "×";
+                                danger: true;
+                                subtle: true;
+                                touch-friendly: root.compact;
+                                clicked => { root.delete-key-requested(key.id); }
+                            }
+                        }
+                    }
+
+                    // SHA256 Fingerprint display strip
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        alignment: space-between;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: key.fingerprint;
+                            color: Theme.accent-text;
+                            font-size: Theme.font-xs;
+                            font-family: "Consolas";
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        if !root.compact : AppButton {
+                            label: "Copy SHA256";
+                            variant: "ghost";
+                            size: "sm";
+                            clicked => { root.copy-fingerprint(key.id); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-md;
+                        alignment: space-between;
+
+                        Text {
+                            text: (key.comment == "" ? "No comment" : key.comment) + " · " + key.bits;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: key.host-count + (key.host-count == 1 ? " host · " : " hosts · ") + key.created-at;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

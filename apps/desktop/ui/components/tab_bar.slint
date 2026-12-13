@@ -1,0 +1,117 @@
+import { Theme } from "../theme.slint";
+import { TabItem } from "../models.slint";
+import { StatusIndicator } from "status_indicator.slint";
+import { IconButton } from "icon_button.slint";
+
+// Reusable horizontal tab bar for Terminal sessions, Hosts sub-views, and Settings sections.
+export component TabBar inherits Rectangle {
+    in property <[TabItem]> tabs: [];
+    in property <int> active-index: 0;
+    in property <bool> show-add-button: false;
+    in property <bool> touch-friendly: false;
+    callback tab-selected(int);
+    callback tab-closed(int);
+    callback add-tab-clicked();
+
+    height: root.touch-friendly ? 44px : 36px;
+    background: Theme.bg-sidebar;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding-left: Theme.space-sm;
+            padding-right: Theme.space-sm;
+            spacing: 4px;
+            alignment: start;
+
+            for tab[idx] in root.tabs : Rectangle {
+                border-radius: Theme.radius-sm;
+                background: idx == root.active-index ? Theme.bg-surface : (tab-touch.has-hover ? Theme.bg-hover : transparent);
+                border-width: idx == root.active-index ? 1px : 0px;
+                border-color: idx == root.active-index ? Theme.border-strong : transparent;
+                height: root.touch-friendly ? 34px : 28px;
+                y: (parent.height - self.height) / 2;
+
+                // Crisp active terminal/tab accent indicator bar
+                if idx == root.active-index : Rectangle {
+                    x: 6px;
+                    y: parent.height - 2px;
+                    width: parent.width - 12px;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Theme.accent;
+                }
+
+                tab-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.tab-selected(idx);
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: tab.closable ? 6px : 10px;
+                    spacing: 6px;
+                    alignment: center;
+
+                    if tab.status >= 0 : StatusIndicator {
+                        status: tab.status;
+                        show-label: false;
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    Text {
+                        text: tab.label;
+                        color: idx == root.active-index ? Theme.text-primary : Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        font-weight: idx == root.active-index ? 600 : 400;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    if tab.closable : Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: Theme.radius-xs;
+                        background: close-touch.has-hover ? Theme.bg-hover : transparent;
+
+                        close-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.tab-closed(idx);
+                            }
+                        }
+
+                        Text {
+                            text: "×";
+                            color: Theme.text-muted;
+                            font-size: Theme.font-sm;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            if root.show-add-button : IconButton {
+                glyph: "+";
+                subtle: true;
+                touch-friendly: root.touch-friendly;
+                y: (parent.height - self.height) / 2;
+                clicked => {
+                    root.add-tab-clicked();
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border-subtle;
+        }
+    }
+}

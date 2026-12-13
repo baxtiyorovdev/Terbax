@@ -1,0 +1,197 @@
+import { Theme } from "../theme.slint";
+import { HostItem } from "../models.slint";
+import { StatusIndicator } from "status_indicator.slint";
+import { AppButton } from "button.slint";
+import { IconButton } from "icon_button.slint";
+
+// Compact horizontal server row for Server List, Groups, and Recent Connections.
+export component ServerListItem inherits Rectangle {
+    in property <HostItem> host;
+    in property <bool> selected: false;
+    in property <bool> compact: false;
+
+    callback connect-clicked(string);
+    callback details-clicked(string);
+    callback favorite-toggled(string);
+    callback edit-clicked(string);
+    callback duplicate-clicked(string);
+    callback delete-clicked(string);
+
+    background: root.selected ? Theme.bg-active : (row-touch.has-hover ? Theme.bg-hover : Theme.bg-surface);
+    border-width: 1px;
+    border-color: root.selected ? Theme.border-focus : Theme.border-subtle;
+    border-radius: Theme.radius-sm;
+    min-height: root.compact ? 60px : 48px;
+
+    row-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.details-clicked(root.host.id);
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-md;
+        padding-right: Theme.space-sm;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: Theme.space-sm;
+        alignment: space-between;
+
+        // Left: active session status dot + name + endpoint
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.space-sm;
+
+            StatusIndicator {
+                status: root.host.status;
+                show-label: false;
+                y: (parent.height - self.height) / 2;
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+
+                    Text {
+                        text: root.host.name;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-md;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+
+                    if root.host.favorite : Text {
+                        text: "★";
+                        color: Theme.status-connecting;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+
+                    if root.host.status == 1 : Text {
+                        text: "(" + root.host.active-sessions + " active)";
+                        color: Theme.status-online;
+                        font-size: Theme.font-2xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: root.host.username + "@" + root.host.hostname + ":" + root.host.port
+                        + (root.host.tags != "" ? "  " + root.host.tags : "");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    font-family: "Consolas";
+                    overflow: elide;
+                }
+            }
+        }
+
+        // Middle metadata columns (desktop/tablet)
+        if !root.compact : HorizontalLayout {
+            spacing: Theme.space-sm;
+            alignment: end;
+
+            Rectangle {
+                height: 20px;
+                y: (parent.height - self.height) / 2;
+                border-radius: Theme.radius-xs;
+                background: Theme.bg-surface-elevated;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    Text {
+                        text: root.host.group;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-2xs;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Text {
+                text: root.host.auth-type;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                width: 72px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.host.last-connected;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                width: 76px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        // Right actions: Favorite, Edit, Duplicate, Delete, Connect, Details
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: end;
+
+            if !root.compact : IconButton {
+                glyph: root.host.favorite ? "★" : "☆";
+                subtle: true;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.favorite-toggled(root.host.id); }
+            }
+
+            if !root.compact : IconButton {
+                glyph: "✎";
+                subtle: true;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.edit-clicked(root.host.id); }
+            }
+
+            if !root.compact : IconButton {
+                glyph: "⧉";
+                subtle: true;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.duplicate-clicked(root.host.id); }
+            }
+
+            if !root.compact : IconButton {
+                glyph: "✕";
+                subtle: true;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.delete-clicked(root.host.id); }
+            }
+
+            AppButton {
+                label: root.host.status == 2 ? "Connecting..."
+                    : root.host.status == 1 ? "Open" : "Connect";
+                variant: root.host.status == 1 ? "secondary" : "primary";
+                size: "sm";
+                disabled: root.host.status == 2;
+                touch-friendly: root.compact;
+                clicked => {
+                    root.connect-clicked(root.host.id);
+                }
+            }
+
+            if !root.compact : IconButton {
+                glyph: "›";
+                subtle: true;
+                y: (parent.height - self.height) / 2;
+                clicked => {
+                    root.details-clicked(root.host.id);
+                }
+            }
+        }
+    }
+}
