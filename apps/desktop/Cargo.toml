@@ -17,6 +17,7 @@ workspace = true
 app-core.workspace = true
 crypto.workspace = true
 platform.workspace = true
+sftp-core.workspace = true
 slint.workspace = true
 ssh-core.workspace = true
 ssh-keys.workspace = true

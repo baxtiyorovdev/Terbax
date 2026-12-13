@@ -1,7 +1,7 @@
 //! Integration tests verifying `app-core` orchestration of the `ssh-core` engine,
 //! `SqliteStorage` (hosts + known_hosts), and `SshKeyManager`.
 
-use app_core::{AppController, AppServices};
+use app_core::{AppController, AppServices, SftpHostTarget};
 use crypto::SecretBytes;
 use platform::{AppDirectories, InMemorySecretStore, PlatformContext, PlatformKind};
 use russh::keys::ssh_key::{HashAlg, PublicKey};
@@ -109,9 +109,8 @@ fn test_platform() -> PlatformContext {
 async fn app_controller_connects_saved_host_with_managed_key_and_manages_known_hosts() {
     let sqlite = Arc::new(SqliteStorage::open_in_memory().expect("open sqlite"));
     let secret_store = Arc::new(InMemorySecretStore::new());
-    let services =
-        AppServices::with_sqlite_and_keys(test_platform(), sqlite, secret_store, None)
-            .with_host_key_prompt_handler(Arc::new(ConfirmNewHostHandler));
+    let services = AppServices::with_sqlite_and_keys(test_platform(), sqlite, secret_store, None)
+        .with_host_key_prompt_handler(Arc::new(ConfirmNewHostHandler));
     let controller = AppController::new(services);
 
     // 1. Generate a passphrase-protected Ed25519 key through AppController.
@@ -185,7 +184,13 @@ async fn app_controller_connects_saved_host_with_managed_key_and_manages_known_h
 
     assert_eq!(session.state(), ConnectionState::Connected);
     assert_eq!(session.host_id(), Some(&host_id));
-    assert_eq!(controller.snapshot().expect("snapshot").active_session_count, 1);
+    assert_eq!(
+        controller
+            .snapshot()
+            .expect("snapshot")
+            .active_session_count,
+        1
+    );
 
     // 5. Execute remote command via AppController.
     let out = controller
@@ -194,6 +199,32 @@ async fn app_controller_connects_saved_host_with_managed_key_and_manages_known_h
         .expect("exec succeeds");
     assert_eq!(out.stdout_lossy(), "app-core-exec:status\n");
     assert_eq!(out.exit_status, Some(0));
+
+    // 5b. The SFTP browser reuses the live SSH session instead of opening a new connection.
+    assert!(controller.sftp_manager().is_ok());
+    let choices = controller.list_sftp_session_choices();
+    assert_eq!(choices.len(), 1);
+    assert_eq!(&choices[0].session_id, session.id());
+    assert_eq!(choices[0].host_id.as_ref(), Some(&host_id));
+    match controller
+        .sftp_target_for_host(&host_id, None)
+        .expect("resolve SFTP target")
+    {
+        SftpHostTarget::Reuse(ctx) => {
+            assert_eq!(ctx.session().id(), session.id());
+            assert!(ctx.label().starts_with("Local Test Server ("));
+        }
+        other => panic!("expected session reuse, got {other:?}"),
+    }
+    let ctx = controller
+        .sftp_context_for_session(session.id())
+        .expect("context for live session");
+    assert!(ctx.is_connected());
+    assert_eq!(
+        controller.list_ssh_sessions().len(),
+        1,
+        "no extra SSH session created"
+    );
 
     // 6. Verify known_hosts persisted in SQLite and can be listed & removed via AppController.
     let known = controller.list_known_hosts().expect("list known hosts");
@@ -208,7 +239,21 @@ async fn app_controller_connects_saved_host_with_managed_key_and_manages_known_h
         .disconnect_ssh_session_async(session.id())
         .await
         .expect("disconnect succeeds");
-    assert_eq!(controller.snapshot().expect("snapshot").active_session_count, 0);
+    assert_eq!(
+        controller
+            .snapshot()
+            .expect("snapshot")
+            .active_session_count,
+        0
+    );
+
+    // A disconnected session is never reused for SFTP.
+    assert!(controller.list_sftp_session_choices().is_empty());
+    assert!(controller.sftp_context_for_session(session.id()).is_err());
+    assert!(!matches!(
+        controller.sftp_target_for_host(&host_id, None),
+        Ok(SftpHostTarget::Reuse(_))
+    ));
 
     shutdown.shutdown("done".to_owned());
     let _ = tokio::time::timeout(Duration::from_secs(3), server_task).await;

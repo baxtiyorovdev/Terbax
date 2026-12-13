@@ -2,23 +2,24 @@
 //! command execution, PTY allocation, interactive shell, graceful disconnect,
 //! and reconnection.
 
+use crate::SessionId;
 use crate::auth::{AuthTarget, AuthenticationProvider, ResolvedAuth};
 use crate::cancel::CancellationToken;
 use crate::error::{IoPhase, SshError};
 use crate::known_hosts::{HostKeyInfo, HostKeySecurityWarning, HostKeyVerifier};
-use crate::SessionId;
 use russh::client::{self, AuthResult, DisconnectReason, Handle, Msg};
-use russh::keys::ssh_key::{Algorithm, PublicKey};
 use russh::keys::PrivateKeyWithHashAlg;
+use russh::keys::ssh_key::{Algorithm, PublicKey};
 use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind, Pty, Sig};
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
 use storage::HostId;
 use terminal_core::TerminalSize;
 use tokio::net::TcpStream;
-use tokio::sync::{broadcast, watch, Mutex as AsyncMutex, RwLock as AsyncRwLock};
+use tokio::sync::{Mutex as AsyncMutex, RwLock as AsyncRwLock, broadcast, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 /// Default bounded channel buffer size for SSH channel traffic and session events.
@@ -135,11 +136,7 @@ pub struct ConnectionConfig {
 impl ConnectionConfig {
     /// Builds a [`ConnectionConfig`] with sensible defaults for `(hostname, port, username)`.
     #[must_use]
-    pub fn new(
-        hostname: impl Into<String>,
-        port: u16,
-        username: impl Into<String>,
-    ) -> Self {
+    pub fn new(hostname: impl Into<String>, port: u16, username: impl Into<String>) -> Self {
         Self {
             host_id: None,
             hostname: hostname.into(),
@@ -716,7 +713,14 @@ pub struct SshSession {
     transport_alive: Arc<StdRwLock<bool>>,
     lifecycle_lock: AsyncMutex<()>,
     events_tx: broadcast::Sender<SessionEvent>,
+    connection_generation: AtomicU64,
 }
+
+/// Bidirectional byte stream over an SSH subsystem channel (for example `sftp`).
+///
+/// Implements [`tokio::io::AsyncRead`] and [`tokio::io::AsyncWrite`], so protocol crates
+/// (such as an SFTP client) can drive it without depending on `russh` channel internals.
+pub type SubsystemStream = russh::ChannelStream<Msg>;
 
 impl SshSession {
     pub(crate) fn new(
@@ -740,6 +744,7 @@ impl SshSession {
             transport_alive: Arc::new(StdRwLock::new(false)),
             lifecycle_lock: AsyncMutex::new(()),
             events_tx,
+            connection_generation: AtomicU64::new(0),
         }
     }
 
@@ -792,6 +797,16 @@ impl SshSession {
         alive && self.state().is_connected()
     }
 
+    /// Returns a counter incremented every time this session establishes a fresh
+    /// authenticated transport (initial connect or reconnect).
+    ///
+    /// Channel-based subsystems (such as SFTP) cache channels per generation so a
+    /// reconnect transparently invalidates channels bound to the previous transport.
+    #[must_use]
+    pub fn connection_generation(&self) -> u64 {
+        self.connection_generation.load(Ordering::Acquire)
+    }
+
     /// Produces an immutable [`SessionInfo`] snapshot for UI and manager queries.
     #[must_use]
     pub fn info(&self) -> SessionInfo {
@@ -818,10 +833,7 @@ impl SshSession {
     /// Returns a clone of the session's current [`CancellationToken`].
     #[must_use]
     pub fn cancellation_token(&self) -> CancellationToken {
-        self.cancel
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        self.cancel.read().map(|g| g.clone()).unwrap_or_default()
     }
 
     fn set_state(&self, state: ConnectionState) {
@@ -869,6 +881,7 @@ impl SshSession {
         match self.establish_once(&token).await {
             Ok(handle) => {
                 *self.transport.write().await = Some(Arc::new(handle));
+                self.connection_generation.fetch_add(1, Ordering::AcqRel);
                 if let Ok(mut alive) = self.transport_alive.write() {
                     *alive = true;
                 }
@@ -917,6 +930,7 @@ impl SshSession {
             match self.establish_once(&token).await {
                 Ok(handle) => {
                     *self.transport.write().await = Some(Arc::new(handle));
+                    self.connection_generation.fetch_add(1, Ordering::AcqRel);
                     if let Ok(mut alive) = self.transport_alive.write() {
                         *alive = true;
                     }
@@ -990,9 +1004,7 @@ impl SshSession {
             return Err(SshError::NotConnected);
         };
         if !alive || handle.is_closed() {
-            return Err(self
-                .last_error()
-                .unwrap_or(SshError::NotConnected));
+            return Err(self.last_error().unwrap_or(SshError::NotConnected));
         }
         Ok(Arc::clone(handle))
     }
@@ -1011,10 +1023,9 @@ impl SshSession {
         }
 
         let exec_future = async {
-            let mut channel = handle
-                .channel_open_session()
-                .await
-                .map_err(|err| SshError::from_russh_error(err, &self.config.hostname, self.config.port, 0))?;
+            let mut channel = handle.channel_open_session().await.map_err(|err| {
+                SshError::from_russh_error(err, &self.config.hostname, self.config.port, 0)
+            })?;
 
             channel
                 .exec(true, command)
@@ -1075,6 +1086,85 @@ impl SshSession {
         }
     }
 
+    /// Opens a new session channel on the existing authenticated transport and requests
+    /// the named SSH subsystem (for example `"sftp"`), returning a byte stream.
+    ///
+    /// No additional TCP connection or authentication is performed: the subsystem is
+    /// multiplexed over this session's live transport. Honors session cancellation and an
+    /// optional `open_timeout`.
+    pub async fn open_subsystem_stream(
+        &self,
+        subsystem: &str,
+        open_timeout: Option<Duration>,
+    ) -> Result<SubsystemStream, SshError> {
+        if subsystem.is_empty()
+            || subsystem.len() > 64
+            || !subsystem
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'@'))
+        {
+            return Err(SshError::InvalidTarget(format!(
+                "invalid SSH subsystem name {subsystem:?}"
+            )));
+        }
+        let handle = self.active_handle().await?;
+        let cancel = self.cancellation_token();
+        if cancel.is_cancelled() {
+            return Err(SshError::Cancelled);
+        }
+
+        let open_future = async {
+            let mut channel = handle.channel_open_session().await.map_err(|err| {
+                SshError::from_russh_error(err, &self.config.hostname, self.config.port, 0)
+            })?;
+            if let Err(err) = channel.request_subsystem(true, subsystem).await {
+                let _ = channel.close().await;
+                return Err(SshError::ChannelFailed(format!(
+                    "subsystem {subsystem:?} request failed: {err}"
+                )));
+            }
+            // Wait for the explicit server reply so a refused subsystem surfaces as a clean
+            // error instead of a protocol timeout later on.
+            loop {
+                match channel.wait().await {
+                    Some(ChannelMsg::Success) => break,
+                    Some(ChannelMsg::Failure) => {
+                        let _ = channel.close().await;
+                        return Err(SshError::ChannelFailed(format!(
+                            "server refused the {subsystem:?} subsystem"
+                        )));
+                    }
+                    Some(ChannelMsg::Close | ChannelMsg::Eof) | None => {
+                        return Err(SshError::ChannelFailed(format!(
+                            "channel closed while requesting the {subsystem:?} subsystem"
+                        )));
+                    }
+                    Some(_) => {}
+                }
+            }
+            Ok(channel.into_stream())
+        };
+
+        let guarded = async {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err(SshError::Cancelled),
+                res = open_future => res,
+            }
+        };
+
+        if let Some(limit) = open_timeout {
+            timeout(limit, guarded)
+                .await
+                .map_err(|_| SshError::Timeout {
+                    operation: "SSH subsystem channel open",
+                    timeout_secs: limit.as_secs().max(1),
+                })?
+        } else {
+            guarded.await
+        }
+    }
+
     /// Allocates a remote PTY with `pty_config` and opens an interactive shell session.
     pub async fn open_interactive_shell(
         &self,
@@ -1116,12 +1206,13 @@ impl SshSession {
                 &pty_config.modes,
             )
             .await
-            .map_err(|err| SshError::ChannelFailed(format!("remote PTY allocation failed: {err}")))?;
+            .map_err(|err| {
+                SshError::ChannelFailed(format!("remote PTY allocation failed: {err}"))
+            })?;
 
-        channel
-            .request_shell(true)
-            .await
-            .map_err(|err| SshError::ChannelFailed(format!("interactive shell request failed: {err}")))?;
+        channel.request_shell(true).await.map_err(|err| {
+            SshError::ChannelFailed(format!("interactive shell request failed: {err}"))
+        })?;
 
         let (read_half, write_half) = channel.split();
         Ok(InteractiveShell {
@@ -1358,12 +1449,7 @@ impl SshSession {
             }
             ResolvedAuth::PublicKey { key, .. } => {
                 let hash_alg = if matches!(key.algorithm(), Algorithm::Rsa { .. }) {
-                    match timeout(
-                        Duration::from_secs(2),
-                        handle.best_supported_rsa_hash(),
-                    )
-                    .await
-                    {
+                    match timeout(Duration::from_secs(2), handle.best_supported_rsa_hash()).await {
                         Ok(Ok(Some(alg))) => alg,
                         _ => None,
                     }

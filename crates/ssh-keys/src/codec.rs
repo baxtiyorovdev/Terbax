@@ -108,8 +108,9 @@ pub fn parse_public_key(input: &str) -> Result<ParsedPublicKey, SshKeyError> {
         ));
     }
 
-    let public = PublicKey::from_openssh(trimmed)
-        .map_err(|err| SshKeyError::InvalidFormat(format!("failed to parse OpenSSH public key: {err}")))?;
+    let public = PublicKey::from_openssh(trimmed).map_err(|err| {
+        SshKeyError::InvalidFormat(format!("failed to parse OpenSSH public key: {err}"))
+    })?;
     extract_public_metadata(&public)
 }
 
@@ -127,8 +128,9 @@ pub fn generate_ed25519_keypair(
     passphrase: Option<&SecretBytes>,
 ) -> Result<ValidatedPrivateKey, SshKeyError> {
     let mut rng = UnwrapErr(SysRng);
-    let mut private_key = PrivateKey::random(&mut rng, Algorithm::Ed25519)
-        .map_err(|err| SshKeyError::InvalidFormat(format!("Ed25519 key generation failed: {err}")))?;
+    let mut private_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).map_err(|err| {
+        SshKeyError::InvalidFormat(format!("Ed25519 key generation failed: {err}"))
+    })?;
 
     let clean_comment = comment.trim();
     if !clean_comment.is_empty() {
@@ -140,7 +142,9 @@ pub fn generate_ed25519_keypair(
             let encrypted = private_key
                 .encrypt(&mut rng, pass.as_slice())
                 .map_err(|err| {
-                    SshKeyError::InvalidFormat(format!("failed to encrypt generated private key: {err}"))
+                    SshKeyError::InvalidFormat(format!(
+                        "failed to encrypt generated private key: {err}"
+                    ))
                 })?;
             (encrypted, true)
         }
@@ -148,9 +152,9 @@ pub fn generate_ed25519_keypair(
     };
 
     let public = extract_public_metadata(stored_key.public_key())?;
-    let pem_zeroizing = stored_key
-        .to_openssh(LineEnding::LF)
-        .map_err(|err| SshKeyError::InvalidFormat(format!("failed to encode OpenSSH private key: {err}")))?;
+    let pem_zeroizing = stored_key.to_openssh(LineEnding::LF).map_err(|err| {
+        SshKeyError::InvalidFormat(format!("failed to encode OpenSSH private key: {err}"))
+    })?;
     let stored_pem = SecretBytes::new(pem_zeroizing.as_bytes().to_vec());
 
     Ok(ValidatedPrivateKey {
@@ -184,8 +188,9 @@ pub fn parse_and_validate_private_key(
         ));
     }
 
-    let parsed = PrivateKey::from_openssh(pem.as_slice())
-        .map_err(|err| SshKeyError::InvalidFormat(format!("invalid or corrupted OpenSSH private key: {err}")))?;
+    let parsed = PrivateKey::from_openssh(pem.as_slice()).map_err(|err| {
+        SshKeyError::InvalidFormat(format!("invalid or corrupted OpenSSH private key: {err}"))
+    })?;
 
     if parsed.is_encrypted() {
         let pass = match passphrase {
@@ -203,9 +208,9 @@ pub fn parse_and_validate_private_key(
         })?;
 
         let public = extract_public_metadata(decrypted.public_key())?;
-        let canonical_encrypted = parsed
-            .to_openssh(LineEnding::LF)
-            .map_err(|err| SshKeyError::InvalidFormat(format!("failed to re-encode private key: {err}")))?;
+        let canonical_encrypted = parsed.to_openssh(LineEnding::LF).map_err(|err| {
+            SshKeyError::InvalidFormat(format!("failed to re-encode private key: {err}"))
+        })?;
         let stored_pem = SecretBytes::new(canonical_encrypted.as_bytes().to_vec());
 
         Ok(ValidatedPrivateKey {
@@ -218,19 +223,17 @@ pub fn parse_and_validate_private_key(
         let (final_key, passphrase_protected) = match passphrase {
             Some(pass) if !pass.is_empty() => {
                 let mut rng = UnwrapErr(SysRng);
-                let encrypted = parsed
-                    .encrypt(&mut rng, pass.as_slice())
-                    .map_err(|err| {
-                        SshKeyError::InvalidFormat(format!("failed to encrypt imported key: {err}"))
-                    })?;
+                let encrypted = parsed.encrypt(&mut rng, pass.as_slice()).map_err(|err| {
+                    SshKeyError::InvalidFormat(format!("failed to encrypt imported key: {err}"))
+                })?;
                 (encrypted, true)
             }
             _ => (parsed, false),
         };
 
-        let pem_zeroizing = final_key
-            .to_openssh(LineEnding::LF)
-            .map_err(|err| SshKeyError::InvalidFormat(format!("failed to encode OpenSSH private key: {err}")))?;
+        let pem_zeroizing = final_key.to_openssh(LineEnding::LF).map_err(|err| {
+            SshKeyError::InvalidFormat(format!("failed to encode OpenSSH private key: {err}"))
+        })?;
         let stored_pem = SecretBytes::new(pem_zeroizing.as_bytes().to_vec());
 
         Ok(ValidatedPrivateKey {
@@ -312,5 +315,8 @@ pub fn reencrypt_private_key_pem(
     let pem_zeroizing = reencoded_key.to_openssh(LineEnding::LF).map_err(|err| {
         SshKeyError::InvalidFormat(format!("failed to encode re-encrypted private key: {err}"))
     })?;
-    Ok((SecretBytes::new(pem_zeroizing.as_bytes().to_vec()), protected))
+    Ok((
+        SecretBytes::new(pem_zeroizing.as_bytes().to_vec()),
+        protected,
+    ))
 }

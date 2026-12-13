@@ -88,20 +88,14 @@ pub(crate) fn open_key_backup(
     }
 
     let trimmed = armored.trim();
-    let without_begin = trimmed
-        .strip_prefix(BACKUP_ARMOR_BEGIN)
-        .ok_or_else(|| {
-            SshKeyError::InvalidFormat(
-                "missing Terbax encrypted SSH key backup header".to_owned(),
-            )
-        })?;
+    let without_begin = trimmed.strip_prefix(BACKUP_ARMOR_BEGIN).ok_or_else(|| {
+        SshKeyError::InvalidFormat("missing Terbax encrypted SSH key backup header".to_owned())
+    })?;
     let body = without_begin
         .trim_end()
         .strip_suffix(BACKUP_ARMOR_END)
         .ok_or_else(|| {
-            SshKeyError::InvalidFormat(
-                "missing Terbax encrypted SSH key backup footer".to_owned(),
-            )
+            SshKeyError::InvalidFormat("missing Terbax encrypted SSH key backup footer".to_owned())
         })?;
 
     let compact_b64: String = body.chars().filter(|c| !c.is_whitespace()).collect();
@@ -122,9 +116,12 @@ pub(crate) fn open_key_backup(
             other => SshKeyError::Crypto(other),
         })?;
 
-    let payload: KeyBackupPayload = serde_json::from_slice(plaintext.as_slice()).map_err(|err| {
-        SshKeyError::InvalidFormat(format!("corrupted encrypted key backup JSON payload: {err}"))
-    })?;
+    let payload: KeyBackupPayload =
+        serde_json::from_slice(plaintext.as_slice()).map_err(|err| {
+            SshKeyError::InvalidFormat(format!(
+                "corrupted encrypted key backup JSON payload: {err}"
+            ))
+        })?;
 
     if payload.version != BACKUP_PAYLOAD_VERSION {
         return Err(SshKeyError::InvalidFormat(format!(

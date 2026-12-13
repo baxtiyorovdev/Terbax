@@ -225,7 +225,10 @@ fn generate_ed25519_keys_with_and_without_passphrase_and_never_store_private_key
         comment: String::new(),
         passphrase: None,
     });
-    assert!(matches!(unsupported, Err(SshKeyError::UnsupportedKeyType(_))));
+    assert!(matches!(
+        unsupported,
+        Err(SshKeyError::UnsupportedKeyType(_))
+    ));
 
     // Verify raw SQLite file on disk NEVER contains private key PEM material!
     drop(manager);

@@ -6,7 +6,7 @@ use crate::known_hosts::{HostKeyPromptHandler, HostKeyVerifier};
 use crate::runtime::SharedRuntime;
 use crate::session::{
     CommandOutput, ConnectionConfig, ConnectionState, DEFAULT_CHANNEL_BUFFER_SIZE,
-    InteractiveShell, PtyConfig, SessionEvent, SessionInfo, SshSession,
+    InteractiveShell, PtyConfig, SessionEvent, SessionInfo, SshSession, SubsystemStream,
 };
 use crate::{AuthMethod, ConnectionRequest, SessionId, SshEngine};
 use ssh_keys::KeyStore;
@@ -323,6 +323,20 @@ impl SshConnectionManager {
             .get_session(session_id)
             .ok_or_else(|| SshError::SessionNotFound(session_id.0.clone()))?;
         session.open_interactive_shell(pty_config).await
+    }
+
+    /// Opens an SSH subsystem channel (for example `"sftp"`) multiplexed over the existing
+    /// connected transport of `session_id` without creating a new connection.
+    pub async fn open_subsystem_stream(
+        &self,
+        session_id: &SessionId,
+        subsystem: &str,
+        open_timeout: Option<Duration>,
+    ) -> Result<SubsystemStream, SshError> {
+        let session = self
+            .get_session(session_id)
+            .ok_or_else(|| SshError::SessionNotFound(session_id.0.clone()))?;
+        session.open_subsystem_stream(subsystem, open_timeout).await
     }
 
     // ---- Known-hosts management ----

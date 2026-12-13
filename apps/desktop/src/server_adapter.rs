@@ -163,13 +163,12 @@ pub fn sync_server_ui(
     window.set_active_session_items(ModelRc::new(VecModel::from(active_sessions_ui)));
 
     // 2. Filtered & sorted Server List from SQLite
-    let query_group = if state.group_filter_id.is_empty()
-        || state.group_filter_id == UNASSIGNED_GROUP_SENTINEL
-    {
-        None
-    } else {
-        Some(GroupId(state.group_filter_id.clone()))
-    };
+    let query_group =
+        if state.group_filter_id.is_empty() || state.group_filter_id == UNASSIGNED_GROUP_SENTINEL {
+            None
+        } else {
+            Some(GroupId(state.group_filter_id.clone()))
+        };
     let query = HostQuery {
         search: if state.search_query.trim().is_empty() {
             None
@@ -295,7 +294,11 @@ pub fn sync_server_ui(
 }
 
 /// Resets the Add/Edit Server form in Slint for creating a new server (default SSH port: 22).
-pub fn prepare_add_server_form(window: &MainWindow, controller: &AppController, default_group_id: &str) {
+pub fn prepare_add_server_form(
+    window: &MainWindow,
+    controller: &AppController,
+    default_group_id: &str,
+) {
     let default_port = controller
         .load_settings()
         .map(|s| s.default_port)
@@ -464,7 +467,11 @@ pub fn start_one_click_connect(
         .iter()
         .any(|c| c.host_id == host_id)
     {
-        crate::show_toast(window, "Connection to this server is already in progress", 0);
+        crate::show_toast(
+            window,
+            "Connection to this server is already in progress",
+            0,
+        );
         return;
     }
 
@@ -519,13 +526,16 @@ pub fn start_one_click_connect(
             let runtime = ssh_manager.runtime().clone();
             let notifier = Arc::clone(terminal_notifier);
 
-            server_state.borrow_mut().in_flight.push(InFlightConnection {
-                host_id: host.id.clone(),
-                host_name: host.name.clone(),
-                endpoint,
-                stage: "Connecting...".to_owned(),
-                session: Arc::clone(&session),
-            });
+            server_state
+                .borrow_mut()
+                .in_flight
+                .push(InFlightConnection {
+                    host_id: host.id.clone(),
+                    host_name: host.name.clone(),
+                    endpoint,
+                    stage: "Connecting...".to_owned(),
+                    session: Arc::clone(&session),
+                });
 
             sync_server_ui(
                 window,

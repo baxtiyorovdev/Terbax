@@ -38,7 +38,9 @@ impl SharedRuntime {
             .thread_name("terbax-ssh-io")
             .enable_all()
             .build()
-            .map_err(|err| SshError::RuntimeError(format!("failed to start shared Tokio runtime: {err}")))?;
+            .map_err(|err| {
+                SshError::RuntimeError(format!("failed to start shared Tokio runtime: {err}"))
+            })?;
         Ok(Self {
             inner: RuntimeInner::Owned(Arc::new(runtime)),
         })

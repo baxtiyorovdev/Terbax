@@ -26,9 +26,10 @@ This roadmap outlines the phased evolution of Terbax from its Rust + Slint works
 
 ## Phase 4 — SFTP Subsystem & Offline Encrypted Backups
 
-- [ ] Implement SFTP directory browsing, upload/download queue, progress reporting, and remote file operations in `crates/sftp-core`.
+- [x] Implement SFTP directory browsing, upload/download queue, progress reporting, and remote file operations in `crates/sftp-core`.
 - [ ] Implement portable offline encrypted archive export/import in `crates/backup`.
-- [ ] Add SFTP dual-pane / remote browser and Backup management views to the UI.
+- [x] Add SFTP dual-pane / remote browser view to the UI.
+- [ ] Add Backup management views to the UI.
 
 ## Phase 5 — Mobile Targets (Android & iOS)
 

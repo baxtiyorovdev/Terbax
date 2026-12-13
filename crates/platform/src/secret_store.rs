@@ -207,7 +207,11 @@ mod windows_store {
             Some(count)
         }
 
-        fn delete_entry_if_present(&self, service: &str, account: &str) -> Result<(), PlatformError> {
+        fn delete_entry_if_present(
+            &self,
+            service: &str,
+            account: &str,
+        ) -> Result<(), PlatformError> {
             let entry = self
                 .store
                 .build(service, account, None)
@@ -218,7 +222,11 @@ mod windows_store {
             }
         }
 
-        fn cleanup_existing_chunks(&self, service: &str, account: &str) -> Result<(), PlatformError> {
+        fn cleanup_existing_chunks(
+            &self,
+            service: &str,
+            account: &str,
+        ) -> Result<(), PlatformError> {
             let primary = self
                 .store
                 .build(service, account, None)
@@ -424,7 +432,9 @@ mod macos_store {
                 .store
                 .build(service, account, None)
                 .map_err(map_keyring_error)?;
-            entry.set_secret(secret.as_slice()).map_err(map_keyring_error)
+            entry
+                .set_secret(secret.as_slice())
+                .map_err(map_keyring_error)
         }
 
         fn get_secret(
@@ -523,7 +533,9 @@ mod linux_store {
                 .store
                 .build(service, account, None)
                 .map_err(map_keyring_error)?;
-            entry.set_secret(secret.as_slice()).map_err(map_keyring_error)
+            entry
+                .set_secret(secret.as_slice())
+                .map_err(map_keyring_error)
         }
 
         fn get_secret(
@@ -621,7 +633,9 @@ mod android_store {
                 .store
                 .build(service, account, None)
                 .map_err(map_keyring_error)?;
-            entry.set_secret(secret.as_slice()).map_err(map_keyring_error)
+            entry
+                .set_secret(secret.as_slice())
+                .map_err(map_keyring_error)
         }
 
         fn get_secret(
@@ -717,7 +731,9 @@ mod ios_store {
                 .store
                 .build(service, account, None)
                 .map_err(map_keyring_error)?;
-            entry.set_secret(secret.as_slice()).map_err(map_keyring_error)
+            entry
+                .set_secret(secret.as_slice())
+                .map_err(map_keyring_error)
         }
 
         fn get_secret(

@@ -63,11 +63,7 @@ pub trait HostRepository: Send + Sync {
     ) -> Result<Vec<SshHost>, StorageError>;
 
     /// Marks or unmarks a saved host as a favorite.
-    fn set_host_favorite(
-        &self,
-        host_id: &HostId,
-        favorite: bool,
-    ) -> Result<SshHost, StorageError>;
+    fn set_host_favorite(&self, host_id: &HostId, favorite: bool) -> Result<SshHost, StorageError>;
 
     /// Records the most recent successful connection timestamp for a saved host.
     fn record_host_connected(
@@ -106,7 +102,10 @@ pub trait KeyMetadataRepository: Send + Sync {
     fn get_key(&self, id: &KeyId) -> Result<Option<SshKeyMetadata>, StorageError>;
 
     /// Looks up key metadata by canonical SHA-256 fingerprint.
-    fn get_key_by_fingerprint(&self, fingerprint: &str) -> Result<Option<SshKeyMetadata>, StorageError>;
+    fn get_key_by_fingerprint(
+        &self,
+        fingerprint: &str,
+    ) -> Result<Option<SshKeyMetadata>, StorageError>;
 
     /// Lists all stored SSH key metadata records ordered by name.
     fn list_keys(&self) -> Result<Vec<SshKeyMetadata>, StorageError>;

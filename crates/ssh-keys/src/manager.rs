@@ -15,7 +15,10 @@ use crypto::{KdfParams, SecretBytes};
 use platform::{SecretStoreBackend, SecureSecretStore};
 use std::fmt;
 use std::sync::Arc;
-use storage::{KeyId as StorageKeyId, KeyMetadataRepository, SshKeyMetadata, SshKeyType, StorageError, now_unix_timestamp};
+use storage::{
+    KeyId as StorageKeyId, KeyMetadataRepository, SshKeyMetadata, SshKeyType, StorageError,
+    now_unix_timestamp,
+};
 
 /// Service namespace under which Terbax stores SSH private keys in [`SecureSecretStore`].
 pub const SSH_KEY_SECRET_SERVICE: &str = "terbax.ssh-keys";
@@ -103,7 +106,11 @@ impl SshKeyManager {
     }
 
     fn ensure_not_duplicate(&self, fingerprint: &str) -> Result<(), SshKeyError> {
-        if self.metadata_repo.get_key_by_fingerprint(fingerprint)?.is_some() {
+        if self
+            .metadata_repo
+            .get_key_by_fingerprint(fingerprint)?
+            .is_some()
+        {
             return Err(SshKeyError::DuplicateKey {
                 fingerprint: fingerprint.to_owned(),
             });
@@ -255,8 +262,7 @@ impl KeyStore for SshKeyManager {
             )));
         }
 
-        let generated =
-            generate_ed25519_keypair(&request.comment, request.passphrase.as_ref())?;
+        let generated = generate_ed25519_keypair(&request.comment, request.passphrase.as_ref())?;
         self.persist_keypair_atomically(label, generated)
     }
 
@@ -372,11 +378,7 @@ impl KeyStore for SshKeyManager {
         Ok(())
     }
 
-    fn verify_passphrase(
-        &self,
-        id: &KeyId,
-        passphrase: &SecretBytes,
-    ) -> Result<(), SshKeyError> {
+    fn verify_passphrase(&self, id: &KeyId, passphrase: &SecretBytes) -> Result<(), SshKeyError> {
         let (_meta, stored_pem) = self.load_stored_private_pem(id)?;
         verify_private_key_passphrase(&stored_pem, Some(passphrase))
     }
@@ -437,7 +439,9 @@ impl KeyStore for SshKeyManager {
             let pem_text = stored_pem
                 .as_str()
                 .map_err(|err| {
-                    SshKeyError::InvalidFormat(format!("stored private key is not UTF-8 PEM: {err}"))
+                    SshKeyError::InvalidFormat(format!(
+                        "stored private key is not UTF-8 PEM: {err}"
+                    ))
                 })?
                 .to_owned();
             Some(pem_text)

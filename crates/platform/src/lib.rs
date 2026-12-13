@@ -293,7 +293,9 @@ mod tests {
         let vault_path = dir.path().join("secrets.tbxvault");
         let pass = SecretBytes::from_string("strong-vault-passphrase".to_owned());
         let wrong_pass = SecretBytes::from_string("wrong-passphrase".to_owned());
-        let secret = SecretBytes::from_string("-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET_MATERIAL".to_owned());
+        let secret = SecretBytes::from_string(
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET_MATERIAL".to_owned(),
+        );
 
         let store = EncryptedFileSecretStore::with_kdf_params(
             vault_path.clone(),
@@ -338,10 +340,15 @@ mod tests {
             vault_path.clone(),
             KdfParams::fast_for_tests(),
         );
-        assert_eq!(reopened.unlock(&wrong_pass), Err(PlatformError::InvalidPassphrase));
+        assert_eq!(
+            reopened.unlock(&wrong_pass),
+            Err(PlatformError::InvalidPassphrase)
+        );
 
         // Reopen with right passphrase -> exact secret restored
-        reopened.unlock(&pass).expect("unlock with correct passphrase");
+        reopened
+            .unlock(&pass)
+            .expect("unlock with correct passphrase");
         assert_eq!(
             reopened
                 .get_secret("terbax.ssh-keys", "key-1")
@@ -360,9 +367,13 @@ mod tests {
             None
         );
 
-        let reopened_after_delete =
-            EncryptedFileSecretStore::with_kdf_params(vault_path.clone(), KdfParams::fast_for_tests());
-        reopened_after_delete.unlock(&pass).expect("unlock after delete");
+        let reopened_after_delete = EncryptedFileSecretStore::with_kdf_params(
+            vault_path.clone(),
+            KdfParams::fast_for_tests(),
+        );
+        reopened_after_delete
+            .unlock(&pass)
+            .expect("unlock after delete");
         assert_eq!(
             reopened_after_delete
                 .get_secret("terbax.ssh-keys", "key-1")
@@ -390,7 +401,10 @@ mod tests {
 
         let store = WindowsCredentialManagerStore::new()
             .expect("Windows Credential Manager should be accessible in current user session");
-        assert_eq!(store.backend(), SecretStoreBackend::WindowsCredentialManager);
+        assert_eq!(
+            store.backend(),
+            SecretStoreBackend::WindowsCredentialManager
+        );
 
         let rand = crypto::random_bytes(8).expect("random bytes");
         let mut suffix = String::new();
@@ -428,14 +442,18 @@ mod tests {
             .set_secret(service, &acct_small, &small_secret)
             .expect("set small secret");
         assert_eq!(
-            store.get_secret(service, &acct_small).expect("get small secret"),
+            store
+                .get_secret(service, &acct_small)
+                .expect("get small secret"),
             Some(small_secret)
         );
         store
             .delete_secret(service, &acct_small)
             .expect("delete small secret");
         assert_eq!(
-            store.get_secret(service, &acct_small).expect("get deleted small"),
+            store
+                .get_secret(service, &acct_small)
+                .expect("get deleted small"),
             None
         );
 
@@ -445,14 +463,18 @@ mod tests {
             .set_secret(service, &acct_large, &large_secret)
             .expect("set large chunked secret");
         assert_eq!(
-            store.get_secret(service, &acct_large).expect("get large chunked secret"),
+            store
+                .get_secret(service, &acct_large)
+                .expect("get large chunked secret"),
             Some(large_secret)
         );
         store
             .delete_secret(service, &acct_large)
             .expect("delete large chunked secret");
         assert_eq!(
-            store.get_secret(service, &acct_large).expect("get deleted large"),
+            store
+                .get_secret(service, &acct_large)
+                .expect("get deleted large"),
             None
         );
     }

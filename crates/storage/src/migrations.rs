@@ -140,9 +140,9 @@ pub fn current_schema_version(conn: &Connection) -> Result<u32, StorageError> {
 
     match version {
         None => Ok(0),
-        Some(v) => u32::try_from(v).map_err(|_| StorageError::CorruptedDatabase(
-            format!("negative or out-of-range schema version: {v}"),
-        )),
+        Some(v) => u32::try_from(v).map_err(|_| {
+            StorageError::CorruptedDatabase(format!("negative or out-of-range schema version: {v}"))
+        }),
     }
 }
 
@@ -214,7 +214,10 @@ fn seed_default_settings_in_tx(tx: &rusqlite::Transaction<'_>) -> Result<(), Sto
     let entries: [(&str, String); 10] = [
         ("theme", defaults.theme.as_str().to_owned()),
         ("terminal_font", defaults.terminal_font),
-        ("terminal_font_size", defaults.terminal_font_size.to_string()),
+        (
+            "terminal_font_size",
+            defaults.terminal_font_size.to_string(),
+        ),
         ("scrollback_limit", defaults.scrollback_limit.to_string()),
         ("default_port", defaults.default_port.to_string()),
         (

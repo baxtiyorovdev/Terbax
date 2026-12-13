@@ -6,10 +6,10 @@
 
 use crate::migrations::{current_schema_version, run_migrations, run_migrations_to};
 use crate::{
-    AppSettings, AuthenticationMethod, GroupId, GroupRepository, HostId, HostQuery,
-    HostRepository, HostSort, HostSortField, IntegrityReport, KeyId, KeyMetadataRepository,
-    KnownHostRecord, KnownHostsRepository, SettingsRepository, SortDirection, SshGroup, SshHost,
-    SshKeyMetadata, SshKeyType, StorageError, ThemePreference, now_unix_timestamp,
+    AppSettings, AuthenticationMethod, GroupId, GroupRepository, HostId, HostQuery, HostRepository,
+    HostSort, HostSortField, IntegrityReport, KeyId, KeyMetadataRepository, KnownHostRecord,
+    KnownHostsRepository, SettingsRepository, SortDirection, SshGroup, SshHost, SshKeyMetadata,
+    SshKeyType, StorageError, ThemePreference, now_unix_timestamp,
 };
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Row, Transaction, params};
 use std::collections::{BTreeSet, HashMap};
@@ -89,7 +89,10 @@ impl SqliteStorage {
     /// Opens a SQLite database at `path` and migrates only up to `target_version`.
     ///
     /// Primarily useful for verifying incremental schema upgrades in tests.
-    pub fn open_at_version(path: impl AsRef<Path>, target_version: u32) -> Result<Self, StorageError> {
+    pub fn open_at_version(
+        path: impl AsRef<Path>,
+        target_version: u32,
+    ) -> Result<Self, StorageError> {
         let path = path.as_ref();
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -129,7 +132,8 @@ impl SqliteStorage {
                 .query_map([], |row| row.get::<_, String>(0))
                 .map_err(|err| map_sqlite_error(err, "database", "integrity_check"))?;
             for row in rows {
-                messages.push(row.map_err(|err| map_sqlite_error(err, "database", "integrity_check"))?);
+                messages
+                    .push(row.map_err(|err| map_sqlite_error(err, "database", "integrity_check"))?);
             }
         }
 
@@ -244,7 +248,10 @@ impl SqliteTransaction<'_> {
     }
 }
 
-fn configure_and_verify_connection(conn: &mut Connection, enable_wal: bool) -> Result<(), StorageError> {
+fn configure_and_verify_connection(
+    conn: &mut Connection,
+    enable_wal: bool,
+) -> Result<(), StorageError> {
     // Enable foreign keys and busy timeout first.
     conn.pragma_update(None, "foreign_keys", "ON")
         .map_err(map_open_error)?;
@@ -272,9 +279,7 @@ fn configure_and_verify_connection(conn: &mut Connection, enable_wal: bool) -> R
 
 fn map_open_error(err: rusqlite::Error) -> StorageError {
     if let rusqlite::Error::SqliteFailure(sqlite_err, ref msg) = err {
-        let detail = msg
-            .clone()
-            .unwrap_or_else(|| sqlite_err.to_string());
+        let detail = msg.clone().unwrap_or_else(|| sqlite_err.to_string());
         return match sqlite_err.code {
             ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt => {
                 StorageError::CorruptedDatabase(detail)
@@ -290,9 +295,7 @@ fn map_open_error(err: rusqlite::Error) -> StorageError {
 
 fn map_sqlite_error(err: rusqlite::Error, entity: &'static str, id: &str) -> StorageError {
     if let rusqlite::Error::SqliteFailure(sqlite_err, ref msg) = err {
-        let detail = msg
-            .clone()
-            .unwrap_or_else(|| sqlite_err.to_string());
+        let detail = msg.clone().unwrap_or_else(|| sqlite_err.to_string());
         return match sqlite_err.code {
             ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt => {
                 StorageError::CorruptedDatabase(detail)
@@ -384,9 +387,9 @@ fn row_to_host_without_tags(row: &Row<'_>) -> Result<SshHost, StorageError> {
     let port_i64: i64 = row
         .get("port")
         .map_err(|e| StorageError::Backend(e.to_string()))?;
-    let port = u16::try_from(port_i64).map_err(|_| StorageError::CorruptedDatabase(
-        format!("host `{id}` has out-of-range port `{port_i64}`"),
-    ))?;
+    let port = u16::try_from(port_i64).map_err(|_| {
+        StorageError::CorruptedDatabase(format!("host `{id}` has out-of-range port `{port_i64}`"))
+    })?;
     let username: String = row
         .get("username")
         .map_err(|e| StorageError::Backend(e.to_string()))?;
@@ -573,7 +576,10 @@ fn save_settings_in_tx(tx: &Transaction<'_>, settings: &AppSettings) -> Result<(
     let pairs: [(&str, String); 10] = [
         ("theme", settings.theme.as_str().to_owned()),
         ("terminal_font", settings.terminal_font.clone()),
-        ("terminal_font_size", settings.terminal_font_size.to_string()),
+        (
+            "terminal_font_size",
+            settings.terminal_font_size.to_string(),
+        ),
         ("scrollback_limit", settings.scrollback_limit.to_string()),
         ("default_port", settings.default_port.to_string()),
         (
@@ -692,10 +698,7 @@ impl HostRepository for SqliteStorage {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| format!("%{}%", s.to_lowercase()));
-        let group_filter = query
-            .group_id
-            .as_ref()
-            .map(|g| g.0.as_str());
+        let group_filter = query.group_id.as_ref().map(|g| g.0.as_str());
         let tag_filter = query
             .tag
             .as_deref()
@@ -871,10 +874,11 @@ impl HostRepository for SqliteStorage {
                 .map_err(|err| StorageError::TransactionFailed(err.to_string()))?;
         }
 
-        self.get_host(host_id)?.ok_or_else(|| StorageError::NotFound {
-            entity: "host",
-            id: host_id.0.clone(),
-        })
+        self.get_host(host_id)?
+            .ok_or_else(|| StorageError::NotFound {
+                entity: "host",
+                id: host_id.0.clone(),
+            })
     }
 
     fn move_hosts_between_groups(
@@ -925,11 +929,7 @@ impl HostRepository for SqliteStorage {
         let moved = tx
             .execute(
                 "UPDATE hosts SET group_id = ?2, updated_at = ?3 WHERE group_id = ?1",
-                params![
-                    from_group.0,
-                    to_group.map(|g| g.0.as_str()),
-                    updated_at
-                ],
+                params![from_group.0, to_group.map(|g| g.0.as_str()), updated_at],
             )
             .map_err(|err| map_sqlite_error(err, "group", &from_group.0))?;
 
@@ -984,10 +984,11 @@ impl HostRepository for SqliteStorage {
                 .map_err(|err| StorageError::TransactionFailed(err.to_string()))?;
         }
 
-        self.get_host(host_id)?.ok_or_else(|| StorageError::NotFound {
-            entity: "host",
-            id: host_id.0.clone(),
-        })
+        self.get_host(host_id)?
+            .ok_or_else(|| StorageError::NotFound {
+                entity: "host",
+                id: host_id.0.clone(),
+            })
     }
 
     fn list_hosts_using_key(
@@ -1027,11 +1028,7 @@ impl HostRepository for SqliteStorage {
         Ok(hosts)
     }
 
-    fn set_host_favorite(
-        &self,
-        host_id: &HostId,
-        favorite: bool,
-    ) -> Result<SshHost, StorageError> {
+    fn set_host_favorite(&self, host_id: &HostId, favorite: bool) -> Result<SshHost, StorageError> {
         let updated_at = now_unix_timestamp();
         {
             let mut conn = self.lock_conn()?;
@@ -1057,10 +1054,11 @@ impl HostRepository for SqliteStorage {
                 .map_err(|err| StorageError::TransactionFailed(err.to_string()))?;
         }
 
-        self.get_host(host_id)?.ok_or_else(|| StorageError::NotFound {
-            entity: "host",
-            id: host_id.0.clone(),
-        })
+        self.get_host(host_id)?
+            .ok_or_else(|| StorageError::NotFound {
+                entity: "host",
+                id: host_id.0.clone(),
+            })
     }
 
     fn record_host_connected(
@@ -1098,10 +1096,11 @@ impl HostRepository for SqliteStorage {
                 .map_err(|err| StorageError::TransactionFailed(err.to_string()))?;
         }
 
-        self.get_host(host_id)?.ok_or_else(|| StorageError::NotFound {
-            entity: "host",
-            id: host_id.0.clone(),
-        })
+        self.get_host(host_id)?
+            .ok_or_else(|| StorageError::NotFound {
+                entity: "host",
+                id: host_id.0.clone(),
+            })
     }
 }
 
@@ -1226,7 +1225,9 @@ fn row_to_ssh_key(row: &Row<'_>) -> Result<SshKeyMetadata, StorageError> {
         .get("key_bits")
         .map_err(|e| StorageError::Backend(e.to_string()))?;
     let key_bits = u32::try_from(key_bits_i64).map_err(|_| {
-        StorageError::CorruptedDatabase(format!("ssh_key `{id}` has invalid key_bits `{key_bits_i64}`"))
+        StorageError::CorruptedDatabase(format!(
+            "ssh_key `{id}` has invalid key_bits `{key_bits_i64}`"
+        ))
     })?;
     let has_private_raw: i64 = row
         .get("has_private_key")
@@ -1288,7 +1289,10 @@ impl KeyMetadataRepository for SqliteStorage {
         Ok(Some(row_to_ssh_key(row)?))
     }
 
-    fn get_key_by_fingerprint(&self, fingerprint: &str) -> Result<Option<SshKeyMetadata>, StorageError> {
+    fn get_key_by_fingerprint(
+        &self,
+        fingerprint: &str,
+    ) -> Result<Option<SshKeyMetadata>, StorageError> {
         let conn = self.lock_conn()?;
         let mut stmt = conn
             .prepare(
@@ -1421,20 +1425,18 @@ impl SettingsRepository for SqliteStorage {
                 "theme" => settings.theme = ThemePreference::parse(&value)?,
                 "terminal_font" => settings.terminal_font = value,
                 "terminal_font_size" => {
-                    settings.terminal_font_size = value.parse().map_err(|_| {
-                        StorageError::InvalidRecord {
+                    settings.terminal_font_size =
+                        value.parse().map_err(|_| StorageError::InvalidRecord {
                             field: "terminal_font_size",
                             reason: format!("invalid integer `{value}`"),
-                        }
-                    })?;
+                        })?;
                 }
                 "scrollback_limit" => {
-                    settings.scrollback_limit = value.parse().map_err(|_| {
-                        StorageError::InvalidRecord {
+                    settings.scrollback_limit =
+                        value.parse().map_err(|_| StorageError::InvalidRecord {
                             field: "scrollback_limit",
                             reason: format!("invalid integer `{value}`"),
-                        }
-                    })?;
+                        })?;
                 }
                 "default_port" => {
                     settings.default_port =
@@ -1444,28 +1446,25 @@ impl SettingsRepository for SqliteStorage {
                         })?;
                 }
                 "default_connection_timeout" => {
-                    settings.default_connection_timeout = value.parse().map_err(|_| {
-                        StorageError::InvalidRecord {
+                    settings.default_connection_timeout =
+                        value.parse().map_err(|_| StorageError::InvalidRecord {
                             field: "default_connection_timeout",
                             reason: format!("invalid timeout `{value}`"),
-                        }
-                    })?;
+                        })?;
                 }
                 "keepalive_interval_secs" => {
-                    settings.keepalive_interval_secs = value.parse().map_err(|_| {
-                        StorageError::InvalidRecord {
+                    settings.keepalive_interval_secs =
+                        value.parse().map_err(|_| StorageError::InvalidRecord {
                             field: "keepalive_interval_secs",
                             reason: format!("invalid integer `{value}`"),
-                        }
-                    })?;
+                        })?;
                 }
                 "confirm_before_close" => {
-                    settings.confirm_before_close = value.parse().map_err(|_| {
-                        StorageError::InvalidRecord {
+                    settings.confirm_before_close =
+                        value.parse().map_err(|_| StorageError::InvalidRecord {
                             field: "confirm_before_close",
                             reason: format!("invalid boolean `{value}`"),
-                        }
-                    })?;
+                        })?;
                 }
                 "copy_on_select" => {
                     settings.copy_on_select =

@@ -257,11 +257,7 @@ pub trait KeyStore: Send + Sync {
     fn delete_key(&self, id: &KeyId) -> Result<(), SshKeyError>;
 
     /// Verifies that `passphrase` can unlock a passphrase-protected private key.
-    fn verify_passphrase(
-        &self,
-        id: &KeyId,
-        passphrase: &SecretBytes,
-    ) -> Result<(), SshKeyError>;
+    fn verify_passphrase(&self, id: &KeyId, passphrase: &SecretBytes) -> Result<(), SshKeyError>;
 
     /// Changes or removes the passphrase protecting a stored private key.
     fn change_passphrase(

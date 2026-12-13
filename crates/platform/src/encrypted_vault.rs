@@ -157,9 +157,10 @@ impl EncryptedFileSecretStore {
                 )),
             })?;
 
-        let payload: VaultPayload = serde_json::from_slice(plaintext.as_slice()).map_err(|err| {
-            PlatformError::SecretStore(format!("corrupted encrypted vault payload: {err}"))
-        })?;
+        let payload: VaultPayload =
+            serde_json::from_slice(plaintext.as_slice()).map_err(|err| {
+                PlatformError::SecretStore(format!("corrupted encrypted vault payload: {err}"))
+            })?;
 
         if payload.version != VAULT_PAYLOAD_VERSION {
             return Err(PlatformError::SecretStore(format!(

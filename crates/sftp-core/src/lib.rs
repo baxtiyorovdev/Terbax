@@ -1,106 +1,43 @@
-//! SFTP subsystem interfaces and file transfer domain types.
+//! SFTP file manager engine for Terbax.
 //!
-//! Concrete SFTP channel execution will be implemented atop `ssh-core` in a
-//! later phase.
+//! - [`RemotePath`] / [`validate_file_name`]: validated, normalized remote paths that
+//!   can never traverse above `/` or smuggle separators through file names.
+//! - [`SftpClient`]: one `sftp` subsystem channel multiplexed over an existing,
+//!   authenticated `ssh-core` [`ssh_core::SshSession`] (no extra TCP connection or auth).
+//! - [`SftpManager`]: caches one channel per SSH session (reopened only after channel
+//!   loss or SSH reconnect) and runs a bounded, cancellable transfer queue.
+//! - [`upload_file`] / [`download_file`]: streaming transfers with bounded buffers,
+//!   exclusive temporary files, atomic commit, and explicit [`OverwritePolicy`].
+//! - [`list_local_dir`] / [`safe_local_child`]: local pane listing and traversal-safe
+//!   download destinations.
+//!
+//! The SFTP protocol itself is provided by `russh-sftp`, which operates on any
+//! `AsyncRead + AsyncWrite` stream and is therefore independent of the `russh` version
+//! used by `ssh-core`.
 
-use ssh_core::SessionId;
-use std::path::Path;
-use thiserror::Error;
+mod client;
+mod error;
+mod local;
+mod manager;
+mod model;
+mod path;
+mod transfer;
 
-/// Errors returned by SFTP operations.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum SftpError {
-    /// Target SSH session is missing or disconnected.
-    #[error("SFTP session unavailable: {0}")]
-    SessionUnavailable(String),
-
-    /// Remote file or directory could not be found.
-    #[error("remote path not found: {0}")]
-    NotFound(String),
-
-    /// Remote server denied permission for the requested action.
-    #[error("permission denied: {0}")]
-    PermissionDenied(String),
-
-    /// SFTP functionality is intentionally deferred beyond Phase 1.
-    #[error("SFTP operation not yet implemented: {0}")]
-    NotImplemented(&'static str),
-}
-
-/// Canonical UTF-8 POSIX path on a remote SFTP host.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RemotePath(pub String);
-
-/// Kind of remote filesystem entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RemoteEntryKind {
-    /// Regular file.
-    File,
-    /// Directory.
-    Directory,
-    /// Symbolic link.
-    Symlink,
-    /// Other special entry (FIFO, socket, device).
-    Other,
-}
-
-/// Metadata for a single remote directory entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteEntry {
-    /// Entry file name (basename).
-    pub name: String,
-    /// Full remote path.
-    pub path: RemotePath,
-    /// Entry classification.
-    pub kind: RemoteEntryKind,
-    /// File size in bytes when available.
-    pub size_bytes: Option<u64>,
-}
-
-/// Direction of an active file transfer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransferDirection {
-    /// Local filesystem to remote host.
-    Upload,
-    /// Remote host to local filesystem.
-    Download,
-}
-
-/// Progress snapshot for a single SFTP file transfer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TransferProgress {
-    /// Transfer direction.
-    pub direction: TransferDirection,
-    /// Remote path involved in the transfer.
-    pub remote_path: RemotePath,
-    /// Bytes transferred so far.
-    pub bytes_transferred: u64,
-    /// Total expected bytes, if known.
-    pub total_bytes: Option<u64>,
-}
-
-/// Service interface for remote SFTP operations bound to an SSH session.
-pub trait SftpService: Send + Sync {
-    /// Lists entries inside `remote_dir`.
-    fn list_dir(
-        &self,
-        session_id: &SessionId,
-        remote_dir: &RemotePath,
-    ) -> Result<Vec<RemoteEntry>, SftpError>;
-
-    /// Uploads `local_path` to `remote_path`.
-    fn upload(
-        &self,
-        session_id: &SessionId,
-        local_path: &Path,
-        remote_path: &RemotePath,
-    ) -> Result<TransferProgress, SftpError>;
-
-    /// Downloads `remote_path` to `local_path`.
-    fn download(
-        &self,
-        session_id: &SessionId,
-        remote_path: &RemotePath,
-        local_path: &Path,
-    ) -> Result<TransferProgress, SftpError>;
-}
+pub use client::{RemoveSummary, SftpClient, SftpConfig};
+pub use error::SftpError;
+pub use local::{
+    LocalEntry, MAX_LOCAL_LISTING_ENTRIES, list_local_dir, safe_local_child,
+    validate_local_file_name,
+};
+pub use manager::{SftpManager, TransferHandle};
+pub use model::{
+    EntryKind, FileCategory, RemoteEntry, format_octal_permissions, format_permissions,
+    format_size, parse_octal_permissions, sort_entries_dirs_first,
+};
+pub use path::{
+    Breadcrumb, MAX_FILE_NAME_LEN, MAX_REMOTE_PATH_LEN, RemotePath, validate_file_name,
+};
+pub use transfer::{
+    OverwritePolicy, TransferControl, TransferDirection, TransferId, TransferNotifyFn,
+    TransferProgress, TransferState, download_file, upload_file,
+};

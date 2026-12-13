@@ -198,7 +198,10 @@ impl InteractiveTerminalSession {
             map_connection_state(&ssh_session.state())
         };
 
-        let terminal = Arc::new(StdMutex::new(VtTerminal::new(initial_size, scrollback_limit)));
+        let terminal = Arc::new(StdMutex::new(VtTerminal::new(
+            initial_size,
+            scrollback_limit,
+        )));
         let status = Arc::new(StdRwLock::new(initial_status));
         let (cmd_tx, cmd_rx) = mpsc::channel(TERMINAL_CMD_CHANNEL_CAPACITY);
         let update_pending = Arc::new(AtomicBool::new(false));
@@ -409,7 +412,13 @@ impl InteractiveTerminalSession {
     }
 
     /// Updates viewport text selection coordinates.
-    pub fn set_viewport_selection(&self, start_col: u16, start_row: u16, end_col: u16, end_row: u16) {
+    pub fn set_viewport_selection(
+        &self,
+        start_col: u16,
+        start_row: u16,
+        end_col: u16,
+        end_row: u16,
+    ) {
         if let Ok(mut term) = self.terminal.lock() {
             term.set_viewport_selection(start_col, start_row, end_col, end_row);
         }
@@ -506,10 +515,7 @@ impl SessionLoopContext {
     }
 
     fn current_size(&self) -> TerminalSize {
-        self.terminal
-            .lock()
-            .map(|t| t.size())
-            .unwrap_or_default()
+        self.terminal.lock().map(|t| t.size()).unwrap_or_default()
     }
 
     fn feed_terminal_bytes(&self, chunks: &[Vec<u8>]) -> Vec<Vec<u8>> {
@@ -943,7 +949,11 @@ impl TerminalSessionManager {
         self.sessions
             .iter()
             .position(|s| s.host_id() == Some(host_id) && s.status().is_connected())
-            .or_else(|| self.sessions.iter().position(|s| s.host_id() == Some(host_id)))
+            .or_else(|| {
+                self.sessions
+                    .iter()
+                    .position(|s| s.host_id() == Some(host_id))
+            })
     }
 
     /// Returns the number of open terminal tabs.

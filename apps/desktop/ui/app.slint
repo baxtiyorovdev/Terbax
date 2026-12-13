@@ -10,6 +10,8 @@ import {
     TerminalRowItem,
     TerminalSpanItem,
     SftpEntry,
+    SftpCrumb,
+    SftpTargetItem,
     TransferItem,
 } from "models.slint";
 import { Sidebar, MobileNavBar } from "components/sidebar.slint";
@@ -47,7 +49,8 @@ import { GroupsPage } from "pages/groups_page.slint";
 import { SshKeysPage } from "pages/ssh_keys_page.slint";
 import { SshKeyDetailsPage } from "pages/ssh_key_details_page.slint";
 import { TerminalPage } from "pages/terminal_page.slint";
-import { SftpPage } from "pages/sftp_page.slint";
+import { SftpPage, SftpUi } from "pages/sftp_page.slint";
+import { SftpNameDialog } from "components/sftp_dialogs.slint";
 import { SettingsPage } from "pages/settings_page.slint";
 import { ImportExportPage } from "pages/import_export_page.slint";
 
@@ -63,7 +66,10 @@ export {
     TerminalRowItem,
     TerminalSpanItem,
     SftpEntry,
+    SftpCrumb,
+    SftpTargetItem,
     TransferItem,
+    SftpUi,
 }
 
 export component MainWindow inherits Window {
@@ -208,14 +214,6 @@ export component MainWindow inherits Window {
     in property <string> host-key-warning-message: "";
     in property <bool> host-key-changed: false;
 
-    // SFTP placeholder view models (deferred to next phase)
-    in property <string> sftp-host-label: "No SFTP session";
-    in property <string> sftp-local-path: "";
-    in property <string> sftp-remote-path: "";
-    in property <[SftpEntry]> sftp-local-entries: [];
-    in property <[SftpEntry]> sftp-remote-entries: [];
-    in property <[TransferItem]> sftp-transfers: [];
-
     // Modal & dialog state
     in-out property <bool> key-modal-open: false;
     in-out property <string> draft-key-name: "id_ed25519_prod";
@@ -346,11 +344,7 @@ export component MainWindow inherits Window {
     callback submit-connect-ssh(string, string, string, string, int, string, string, string);
     callback host-key-decision(int);
 
-    // SFTP & Import/Export callbacks
-    callback sftp-upload();
-    callback sftp-download();
-    callback sftp-entry-clicked(string);
-    callback sftp-pane-action(string);
+    // Import/Export callbacks
     callback export-archive();
     callback import-archive();
     callback import-ssh-config(string);
@@ -849,17 +843,7 @@ export component MainWindow inherits Window {
                     if root.active-section-index == 4 : SftpPage {
                         width: 100%;
                         height: 100%;
-                        connected-host: root.sftp-host-label;
-                        local-path: root.sftp-local-path;
-                        remote-path: root.sftp-remote-path;
-                        local-entries: root.sftp-local-entries;
-                        remote-entries: root.sftp-remote-entries;
-                        transfers: root.sftp-transfers;
                         compact: root.is-compact;
-                        upload-clicked => { root.sftp-upload(); }
-                        download-clicked => { root.sftp-download(); }
-                        entry-clicked(e) => { root.sftp-entry-clicked(e); }
-                        pane-action(a) => { root.sftp-pane-action(a); }
                     }
 
                     // 5.0 Settings
@@ -1168,6 +1152,43 @@ export component MainWindow inherits Window {
         reject-clicked => { root.host-key-decision(0); }
         trust-once-clicked => { root.host-key-decision(1); }
         trust-and-save-clicked => { root.host-key-decision(2); }
+    }
+
+    // SFTP: New Folder / Rename / Permissions dialog
+    SftpNameDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: SftpUi.name-dialog-open;
+        compact: root.is-compact;
+        title: SftpUi.name-dialog-title;
+        subtitle: SftpUi.name-dialog-subtitle;
+        field-label: SftpUi.name-dialog-label;
+        value <=> SftpUi.name-dialog-value;
+        helper: SftpUi.name-dialog-helper;
+        error-text: SftpUi.name-dialog-error;
+        submit-label: SftpUi.name-dialog-submit-label;
+        busy: SftpUi.name-dialog-busy;
+        monospace: SftpUi.name-dialog-monospace;
+        submitted(v) => { SftpUi.name-dialog-submitted(v); }
+        cancelled => { SftpUi.name-dialog-cancelled(); }
+    }
+
+    // SFTP: delete and overwrite confirmations
+    ConfirmationDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        open: SftpUi.confirm-open;
+        compact: root.is-compact;
+        title: SftpUi.confirm-title;
+        message: SftpUi.confirm-message;
+        confirm-label: SftpUi.confirm-label;
+        destructive: SftpUi.confirm-destructive;
+        cancelled => { SftpUi.confirm-cancelled(); }
+        confirmed => { SftpUi.confirm-accepted(); }
     }
 
     // Shared ConfirmationDialog for destructive operations

@@ -4,10 +4,10 @@
 //! byte streams and translates them into mutations against [`TerminalState`] and
 //! [`ScreenBuffer`].
 
+use crate::TerminalEvent;
 use crate::buffer::{ClearLineMode, ClearScreenMode, ScreenBuffer};
 use crate::color::{Cell, CellFlags, NamedColor, RgbColor, TerminalColor};
 use crate::state::{CursorStyle, TerminalState};
-use crate::TerminalEvent;
 use std::fmt;
 use unicode_width::UnicodeWidthChar;
 use vte::{Params, Parser, Perform};
@@ -109,8 +109,11 @@ impl TerminalPerformer<'_> {
         if width == 2 && self.state.cursor.col + 1 >= cols {
             if self.state.modes.autowrap && cols >= 2 {
                 let prev_row = self.state.cursor.row;
-                self.buffer
-                    .set_cell(self.state.cursor.col, prev_row, Cell::blank_with_bg(self.state.pen.bg));
+                self.buffer.set_cell(
+                    self.state.cursor.col,
+                    prev_row,
+                    Cell::blank_with_bg(self.state.pen.bg),
+                );
                 self.buffer.set_row_wrapped(prev_row, true);
                 self.state.cursor.col = 0;
                 self.line_feed();
@@ -288,10 +291,14 @@ impl TerminalPerformer<'_> {
                     self.state.modes.alternate_screen = false;
                     self.buffer.leave_alternate_screen();
                     if let Some(saved) = self.state.saved_primary_cursor.take() {
-                        self.state.cursor.col =
-                            saved.position.col.min(self.state.size.cols.saturating_sub(1));
-                        self.state.cursor.row =
-                            saved.position.row.min(self.state.size.rows.saturating_sub(1));
+                        self.state.cursor.col = saved
+                            .position
+                            .col
+                            .min(self.state.size.cols.saturating_sub(1));
+                        self.state.cursor.row = saved
+                            .position
+                            .row
+                            .min(self.state.size.rows.saturating_sub(1));
                         self.state.pen = saved.style;
                         self.state.wrap_pending = saved.wrap_pending;
                         self.state.modes.origin_mode = saved.origin_mode;
@@ -613,7 +620,8 @@ impl Perform for TerminalPerformer<'_> {
                 let row = self.state.cursor.row;
                 if row >= self.state.scroll_top && row <= self.state.scroll_bottom {
                     let n = usize::from(csi_param(params, 0, 1));
-                    self.buffer.scroll_down(row, self.state.scroll_bottom, n, bg);
+                    self.buffer
+                        .scroll_down(row, self.state.scroll_bottom, n, bg);
                     self.state.cursor.col = 0;
                     self.state.wrap_pending = false;
                     self.buffer.mark_cursor_dirty();
@@ -658,7 +666,11 @@ impl Perform for TerminalPerformer<'_> {
             // Tab Clear (TBC)
             (None, 'g') => match csi_param_allow_zero(params, 0, 0) {
                 0 => {
-                    if let Some(slot) = self.state.tab_stops.get_mut(usize::from(self.state.cursor.col)) {
+                    if let Some(slot) = self
+                        .state
+                        .tab_stops
+                        .get_mut(usize::from(self.state.cursor.col))
+                    {
                         *slot = false;
                     }
                 }
@@ -784,7 +796,11 @@ impl Perform for TerminalPerformer<'_> {
             }
             b'H' => {
                 // HTS: Horizontal Tab Set
-                if let Some(slot) = self.state.tab_stops.get_mut(usize::from(self.state.cursor.col)) {
+                if let Some(slot) = self
+                    .state
+                    .tab_stops
+                    .get_mut(usize::from(self.state.cursor.col))
+                {
                     *slot = true;
                 }
             }

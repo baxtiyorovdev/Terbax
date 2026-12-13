@@ -132,3 +132,18 @@ When `platform_secure_secret_store()` returns `PlatformError::SecretStoreUnavail
 - **Masked Inputs:** All passphrase inputs use `InputType.password`.
 - **Clipboard Hygiene:** Only public keys and SHA-256 fingerprints offer clipboard copy actions; private keys are never copied to the system clipboard.
 - **Destructive Delete Confirmation:** Deleting a key requires confirmation via `ConfirmationDialog`, showing the key name, SHA-256 fingerprint, storage backend, and count of hosts that will be unlinked.
+
+---
+
+## 8. SFTP File Manager (`crates/sftp-core`)
+
+The SFTP client runs `russh-sftp` (v4) over a `sftp` subsystem channel of an existing, already host-key-verified and authenticated `ssh-core` session. It never opens its own TCP connection or performs its own authentication.
+
+- **Session reuse:** `SftpManager` caches one SFTP channel per live SSH session (keyed by session id and connection generation). Opening the file manager for a host with a live terminal session reuses that connection; a new SSH connection is only created when the host has none, and it is closed again together with the file manager.
+- **Remote path validation:** All remote paths are `RemotePath` values — absolute, normalized, at most 4096 bytes, without NUL or control characters, and `..` can never climb above `/`. New entry names (`validate_file_name`) must be a single component: no `/`, no `.`/`..`, no NUL/control characters, no leading/trailing whitespace, at most 255 bytes. Server-supplied listing names that violate the structural rules are dropped instead of being joined into paths.
+- **Symbolic links:** Listings use `lstat` and report link targets separately. Destructive operations never follow links: deleting a link removes only the link, recursive deletes walk the tree with `lstat` and never descend through links, `chmod` refuses links, uploads refuse a symlink destination, and downloads follow a remote link only if it resolves to a regular file. Recursive deletes are bounded by depth (64) and entry count (50 000) and are planned completely before anything is removed; `/` can never be deleted.
+- **No silent overwrites:** Every transfer defaults to `OverwritePolicy::Fail`. Create-directory and rename never replace an existing entry. Overwriting an existing file requires an explicit confirmation dialog in the UI, which passes `OverwritePolicy::Overwrite` only for that one transfer.
+- **Safe temporary files:** Uploads stream into an exclusively created (`CREATE|EXCLUDE`, mode `0600`) hidden temp file next to the destination (`.<name>.terbax-<random>.part`), verify the written size, then rename it into place (`posix-rename@openssh.com` when available). Downloads stream into a `tempfile` in the destination directory, `fsync` it, and atomically persist it (no-clobber unless overwrite was confirmed). Cancelled, failed, or interrupted transfers remove their temp files and never leave a truncated destination.
+- **Bounded memory:** Transfers stream in fixed-size chunks (64 KiB by default) with a bounded number of in-flight SFTP requests; files are never loaded into memory whole. Concurrent transfers are limited (3 by default), and listings are capped.
+- **Local path traversal:** Download destinations are built with `safe_local_child`, which accepts only a single normal path component (no separators, `..`, absolute paths, control characters, or reserved Windows device names). An existing local symlink destination is refused.
+- **Errors:** Permission, not-found, and connection-loss errors are mapped to typed `SftpError` variants and surfaced in the UI; a lost SSH connection invalidates the cached SFTP channel so the next operation reopens it after reconnecting.

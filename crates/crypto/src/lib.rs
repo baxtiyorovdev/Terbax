@@ -399,8 +399,7 @@ impl VaultCipher for XChaCha20Poly1305Cipher {
         getrandom::fill(&mut nonce_bytes)
             .map_err(|err| CryptoError::RngFailure(err.to_string()))?;
 
-        let ciphertext =
-            Self::encrypt_with_nonce(key, &nonce_bytes, plaintext, associated_data)?;
+        let ciphertext = Self::encrypt_with_nonce(key, &nonce_bytes, plaintext, associated_data)?;
         let mut out = Vec::with_capacity(XCHACHA_NONCE_LEN + ciphertext.len());
         out.extend_from_slice(&nonce_bytes);
         out.extend_from_slice(&ciphertext);
@@ -638,9 +637,8 @@ mod tests {
         let ctx = b"terbax.test.envelope";
         let payload = b"sensitive-ssh-key-material";
 
-        let envelope =
-            seal_with_passphrase(&pass, payload, ctx, KdfParams::fast_for_tests())
-                .expect("seal succeeds");
+        let envelope = seal_with_passphrase(&pass, payload, ctx, KdfParams::fast_for_tests())
+            .expect("seal succeeds");
 
         let opened = open_with_passphrase(&pass, &envelope, ctx).expect("open succeeds");
         assert_eq!(opened.as_slice(), payload);

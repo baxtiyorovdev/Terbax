@@ -1,0 +1,53 @@
+import { Theme } from "../theme.slint";
+import { Modal } from "modal.slint";
+import { AppButton } from "button.slint";
+import { AppTextInput } from "text_input.slint";
+
+// Single-field dialog used for New Folder, Rename, and Permissions (chmod).
+export component SftpNameDialog inherits Modal {
+    in-out property <string> value: "";
+    in property <string> field-label: "Name";
+    in property <string> placeholder: "";
+    in property <string> helper: "";
+    in property <string> error-text: "";
+    in property <string> submit-label: "Save";
+    in property <bool> busy: false;
+    in property <bool> monospace: false;
+    callback submitted(string);
+    callback cancelled();
+
+    max-dialog-width: 440px;
+    closed => { root.cancelled(); }
+
+    AppTextInput {
+        label: root.field-label;
+        text <=> root.value;
+        placeholder: root.placeholder;
+        helper: root.helper;
+        error-text: root.error-text;
+        monospace: root.monospace;
+        touch-friendly: root.compact;
+        accepted(v) => { if !root.busy { root.submitted(v); } }
+    }
+
+    HorizontalLayout {
+        padding-top: Theme.space-xs;
+        spacing: Theme.space-sm;
+        alignment: end;
+
+        AppButton {
+            label: "Cancel";
+            variant: "secondary";
+            touch-friendly: root.compact;
+            clicked => { root.cancelled(); }
+        }
+
+        AppButton {
+            label: root.busy ? "Working…" : root.submit-label;
+            variant: "primary";
+            disabled: root.busy;
+            touch-friendly: root.compact;
+            clicked => { root.submitted(root.value); }
+        }
+    }
+}

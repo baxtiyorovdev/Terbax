@@ -105,17 +105,42 @@ export struct TerminalLine {
 
 export struct SftpEntry {
     name: string,
+    // Directory or symlink resolving to a directory (navigable).
     is-dir: bool,
+    is-link: bool,
+    // Short icon badge text (DIR, LNK, ZIP, IMG, SRC, ...).
+    icon: string,
+    // Icon tone: 0 = folder/accent, 1 = muted file, 2 = code, 3 = media, 4 = archive,
+    // 5 = key/sensitive, 6 = executable, 7 = link/special.
+    icon-tone: int,
+    type-label: string,
     size: string,
     permissions: string,
     modified: string,
     owner: string,
 }
 
+export struct SftpCrumb {
+    label: string,
+    path: string,
+}
+
+export struct SftpTargetItem {
+    // 0 = reuse a live SSH session, 1 = connect a saved host.
+    kind: int,
+    id: string,
+    label: string,
+    detail: string,
+}
+
 export struct TransferItem {
+    id: int,
     name: string,
     direction: string,
     size: string,
     progress: string,
+    fraction: float,
     status: string,
+    active: bool,
+    failed: bool,
 }

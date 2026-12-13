@@ -2,18 +2,20 @@
 
 use crypto::SecretBytes;
 use platform::InMemorySecretStore;
-use russh::keys::ssh_key::{HashAlg, PublicKey};
 use russh::keys::PrivateKey;
+use russh::keys::ssh_key::{HashAlg, PublicKey};
 use russh::server::{Auth, Msg, Server as _, Session};
 use russh::{Channel, ChannelId, CryptoVec, Disconnect, MethodKind, MethodSet, Pty};
 use ssh_core::{
     AuthCredentials, AuthenticationProvider, ChannelHostKeyPromptHandler, ConnectionConfig,
     ConnectionState, HostKeyDecision, HostKeyPromptHandler, HostKeySecurityWarning,
     HostKeyVerificationRequest, HostKeyVerifier, PasswordAuthProvider, PrivateKeyAuthProvider,
-    PtyConfig, ReconnectPolicy, SessionEvent, SharedRuntime, ShellEvent,
-    SshConnectionManager, SshError, format_host_pattern,
+    PtyConfig, ReconnectPolicy, SessionEvent, SharedRuntime, ShellEvent, SshConnectionManager,
+    SshError, format_host_pattern,
 };
-use ssh_keys::{GenerateKeyRequest, KeyAlgorithm, KeyStore, SshKeyManager, generate_ed25519_keypair};
+use ssh_keys::{
+    GenerateKeyRequest, KeyAlgorithm, KeyStore, SshKeyManager, generate_ed25519_keypair,
+};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
@@ -225,7 +227,11 @@ impl russh::server::Handler for TestSshHandler {
             session.data(channel, CryptoVec::from_slice(out.as_bytes()))?;
             session.exit_status_request(channel, 0)?;
         } else if cmd == "disconnect-me" {
-            session.disconnect(Disconnect::ByApplication, "simulated server disconnect", "en")?;
+            session.disconnect(
+                Disconnect::ByApplication,
+                "simulated server disconnect",
+                "en",
+            )?;
             return Ok(());
         } else if let Some(ms_str) = cmd.strip_prefix("sleep ") {
             let ms = ms_str.trim().parse::<u64>().unwrap_or(500);
@@ -279,11 +285,7 @@ struct LocalTestSshServer {
 }
 
 impl LocalTestSshServer {
-    async fn start_on(
-        bind_addr: SocketAddr,
-        host_key: PrivateKey,
-        state: TestServerState,
-    ) -> Self {
+    async fn start_on(bind_addr: SocketAddr, host_key: PrivateKey, state: TestServerState) -> Self {
         let host_key_fingerprint = host_key
             .public_key()
             .fingerprint(HashAlg::Sha256)
@@ -431,7 +433,9 @@ async fn password_authentication_persists_known_host_and_executes_commands() {
     let sqlite = Arc::new(SqliteStorage::open_in_memory().expect("open sqlite"));
     let known_hosts: Arc<dyn KnownHostsRepository> =
         Arc::clone(&sqlite) as Arc<dyn KnownHostsRepository>;
-    let prompt_handler = Arc::new(RecordingPromptHandler::new(HostKeyDecision::TrustAndRemember));
+    let prompt_handler = Arc::new(RecordingPromptHandler::new(
+        HostKeyDecision::TrustAndRemember,
+    ));
 
     let manager = SshConnectionManager::with_runtime(
         SharedRuntime::current_or_new().expect("shared runtime"),
@@ -496,8 +500,14 @@ async fn password_authentication_persists_known_host_and_executes_commands() {
         .expect("second connection succeeds without prompt");
     assert_eq!(prompt_handler.unknown_prompt_count(), 1);
 
-    manager.disconnect_session(session.id()).await.expect("disconnect 1");
-    manager.disconnect_session(second.id()).await.expect("disconnect 2");
+    manager
+        .disconnect_session(session.id())
+        .await
+        .expect("disconnect 1");
+    manager
+        .disconnect_session(second.id())
+        .await
+        .expect("disconnect 2");
     server.stop().await;
 }
 
@@ -546,7 +556,9 @@ async fn public_key_and_passphrase_protected_key_authentication() {
     )
     .await;
 
-    let prompt_handler = Arc::new(RecordingPromptHandler::new(HostKeyDecision::TrustAndRemember));
+    let prompt_handler = Arc::new(RecordingPromptHandler::new(
+        HostKeyDecision::TrustAndRemember,
+    ));
     let manager = SshConnectionManager::with_runtime(
         SharedRuntime::current_or_new().expect("shared runtime"),
         Arc::new(HostKeyVerifier::new(
@@ -569,7 +581,13 @@ async fn public_key_and_passphrase_protected_key_authentication() {
         )
         .await
         .expect("unencrypted key auth succeeds");
-    assert_eq!(s1.exec_command("whoami", None).await.expect("whoami").stdout_lossy(), "alice\n");
+    assert_eq!(
+        s1.exec_command("whoami", None)
+            .await
+            .expect("whoami")
+            .stdout_lossy(),
+        "alice\n"
+    );
 
     // 2. Passphrase-protected key without passphrase fails cleanly with PassphraseRequired.
     let err_missing = manager
@@ -608,7 +626,13 @@ async fn public_key_and_passphrase_protected_key_authentication() {
         )
         .await
         .expect("passphrase-protected key auth succeeds");
-    assert_eq!(s2.exec_command("whoami", None).await.expect("whoami").stdout_lossy(), "alice\n");
+    assert_eq!(
+        s2.exec_command("whoami", None)
+            .await
+            .expect("whoami")
+            .stdout_lossy(),
+        "alice\n"
+    );
 
     // 5. Raw encrypted OpenSSH PEM via PrivateKeyAuthProvider also succeeds.
     let raw_pass = SecretBytes::from_string("pem-passphrase-123".to_owned());
@@ -650,7 +674,9 @@ async fn invalid_credentials_and_unsupported_authentication_errors() {
     .await;
 
     let known_hosts: Arc<dyn KnownHostsRepository> = Arc::new(InMemoryKnownHostsRepository::new());
-    let prompt_handler = Arc::new(RecordingPromptHandler::new(HostKeyDecision::TrustAndRemember));
+    let prompt_handler = Arc::new(RecordingPromptHandler::new(
+        HostKeyDecision::TrustAndRemember,
+    ));
     let manager = SshConnectionManager::with_runtime(
         SharedRuntime::current_or_new().expect("shared runtime"),
         Arc::new(HostKeyVerifier::new(known_hosts, prompt_handler)),
@@ -704,7 +730,10 @@ async fn invalid_credentials_and_unsupported_authentication_errors() {
         )
         .await
         .expect_err("agent auth unsupported");
-    assert!(matches!(err_agent, SshError::UnsupportedAuthentication { .. }));
+    assert!(matches!(
+        err_agent,
+        SshError::UnsupportedAuthentication { .. }
+    ));
 
     pk_server.stop().await;
     pw_server.stop().await;
@@ -765,7 +794,10 @@ async fn unknown_host_rejected_by_default_and_supports_explicit_confirmation_flo
         .await
         .expect("prompt arrived in time")
         .expect("prompt channel open");
-    assert_eq!(pending.request.host_info.fingerprint, server.host_key_fingerprint);
+    assert_eq!(
+        pending.request.host_info.fingerprint,
+        server.host_key_fingerprint
+    );
     assert_eq!(
         pending.request.warning.severity,
         ssh_core::HostKeyWarningSeverity::Notice
@@ -825,7 +857,9 @@ async fn changed_host_key_is_never_auto_accepted_and_requires_explicit_removal()
     let fp_a = server_a.host_key_fingerprint.clone();
 
     let sqlite = Arc::new(SqliteStorage::open_in_memory().expect("sqlite"));
-    let prompt_handler = Arc::new(RecordingPromptHandler::new(HostKeyDecision::TrustAndRemember));
+    let prompt_handler = Arc::new(RecordingPromptHandler::new(
+        HostKeyDecision::TrustAndRemember,
+    ));
     let manager = SshConnectionManager::with_runtime(
         SharedRuntime::current_or_new().expect("runtime"),
         Arc::new(HostKeyVerifier::new(
@@ -846,7 +880,10 @@ async fn changed_host_key_is_never_auto_accepted_and_requires_explicit_removal()
         .await
         .expect("initial trust succeeds");
     assert_eq!(prompt_handler.unknown_prompt_count(), 1);
-    manager.disconnect_session(s1.id()).await.expect("disconnect");
+    manager
+        .disconnect_session(s1.id())
+        .await
+        .expect("disconnect");
     server_a.stop().await;
 
     // Start Server B with a DIFFERENT host key on the exact same port.
@@ -886,7 +923,10 @@ async fn changed_host_key_is_never_auto_accepted_and_requires_explicit_removal()
         warnings[0].severity,
         ssh_core::HostKeyWarningSeverity::Critical
     );
-    assert_eq!(warnings[0].expected_fingerprint.as_deref(), Some(fp_a.as_str()));
+    assert_eq!(
+        warnings[0].expected_fingerprint.as_deref(),
+        Some(fp_a.as_str())
+    );
     assert_eq!(warnings[0].presented_fingerprint, fp_b);
 
     // Event stream must have received the HostKeyWarning event.
@@ -925,7 +965,10 @@ async fn changed_host_key_is_never_auto_accepted_and_requires_explicit_removal()
         fp_b
     );
 
-    manager.disconnect_session(s2.id()).await.expect("disconnect");
+    manager
+        .disconnect_session(s2.id())
+        .await
+        .expect("disconnect");
     server_b.stop().await;
 }
 
@@ -959,7 +1002,9 @@ async fn timeout_connection_refused_and_dns_failure_are_classified_cleanly() {
     stall_task.abort();
 
     // 2. Connection refused against an unbound ephemeral port.
-    let probe = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind probe");
+    let probe = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind probe");
     let closed_port = probe.local_addr().expect("addr").port();
     drop(probe);
 
@@ -1081,7 +1126,9 @@ async fn interactive_shell_allocates_remote_pty_and_resizes() {
     .await;
 
     let known_hosts: Arc<dyn KnownHostsRepository> = Arc::new(InMemoryKnownHostsRepository::new());
-    let prompt_handler = Arc::new(RecordingPromptHandler::new(HostKeyDecision::TrustAndRemember));
+    let prompt_handler = Arc::new(RecordingPromptHandler::new(
+        HostKeyDecision::TrustAndRemember,
+    ));
     let manager = SshConnectionManager::with_runtime(
         SharedRuntime::current_or_new().expect("runtime"),
         Arc::new(HostKeyVerifier::new(known_hosts, prompt_handler)),
@@ -1113,7 +1160,10 @@ async fn interactive_shell_allocates_remote_pty_and_resizes() {
         .await
         .expect("banner timeout")
         .expect("banner event");
-    assert_eq!(first, ShellEvent::Stdout(b"welcome alice (120x36)\n".to_vec()));
+    assert_eq!(
+        first,
+        ShellEvent::Stdout(b"welcome alice (120x36)\n".to_vec())
+    );
 
     // Send input and read echoed output.
     writer.write(b"hello interactive\n").await.expect("write");
@@ -1121,7 +1171,10 @@ async fn interactive_shell_allocates_remote_pty_and_resizes() {
         .await
         .expect("echo timeout")
         .expect("echo event");
-    assert_eq!(echo, ShellEvent::Stdout(b"echo:hello interactive\n".to_vec()));
+    assert_eq!(
+        echo,
+        ShellEvent::Stdout(b"echo:hello interactive\n".to_vec())
+    );
 
     // Resize remote PTY and verify server acknowledges updated size.
     writer
@@ -1146,11 +1199,17 @@ async fn interactive_shell_allocates_remote_pty_and_resizes() {
             break;
         }
     }
-    assert!(saw_exit_zero, "expected ExitStatus(0) from interactive shell");
+    assert!(
+        saw_exit_zero,
+        "expected ExitStatus(0) from interactive shell"
+    );
 
     {
         let telemetry = server.telemetry.lock().expect("telemetry");
-        assert_eq!(telemetry.pty_requests, vec![("xterm-256color".to_owned(), 120, 36)]);
+        assert_eq!(
+            telemetry.pty_requests,
+            vec![("xterm-256color".to_owned(), 120, 36)]
+        );
         assert_eq!(telemetry.window_changes, vec![(160, 48)]);
         assert_eq!(telemetry.shell_opened_count, 1);
     }
@@ -1173,7 +1232,9 @@ async fn graceful_disconnect_and_reconnection_after_connection_loss() {
     let bound_addr = server.addr;
 
     let known_hosts: Arc<dyn KnownHostsRepository> = Arc::new(InMemoryKnownHostsRepository::new());
-    let prompt_handler = Arc::new(RecordingPromptHandler::new(HostKeyDecision::TrustAndRemember));
+    let prompt_handler = Arc::new(RecordingPromptHandler::new(
+        HostKeyDecision::TrustAndRemember,
+    ));
     let manager = SshConnectionManager::with_runtime(
         SharedRuntime::current_or_new().expect("runtime"),
         Arc::new(HostKeyVerifier::new(known_hosts, prompt_handler)),
@@ -1199,7 +1260,9 @@ async fn graceful_disconnect_and_reconnection_after_connection_loss() {
     let mut state_rx = session.subscribe_state();
 
     // Trigger server-side disconnect.
-    let _ = session.exec_command("disconnect-me", Some(Duration::from_secs(3))).await;
+    let _ = session
+        .exec_command("disconnect-me", Some(Duration::from_secs(3)))
+        .await;
 
     // Wait for session state to reflect connection loss.
     let lost = tokio::time::timeout(Duration::from_secs(3), async {
@@ -1285,7 +1348,9 @@ async fn multiple_simultaneous_sessions_execute_concurrently_on_shared_runtime()
     .await;
 
     let known_hosts: Arc<dyn KnownHostsRepository> = Arc::new(InMemoryKnownHostsRepository::new());
-    let prompt_handler = Arc::new(RecordingPromptHandler::new(HostKeyDecision::TrustAndRemember));
+    let prompt_handler = Arc::new(RecordingPromptHandler::new(
+        HostKeyDecision::TrustAndRemember,
+    ));
     let manager = Arc::new(SshConnectionManager::with_runtime(
         SharedRuntime::current_or_new().expect("shared runtime"),
         Arc::new(HostKeyVerifier::new(known_hosts, prompt_handler)),
@@ -1363,9 +1428,11 @@ async fn multiple_simultaneous_sessions_execute_concurrently_on_shared_runtime()
 fn passwords_passphrases_and_private_keys_never_leak_in_debug_or_errors() {
     let secret_pw = "SUPER_SECRET_PASSWORD_987654321";
     let secret_pass = "SUPER_SECRET_KEY_PASSPHRASE_123456";
-    let generated =
-        generate_ed25519_keypair("redaction-test", Some(&SecretBytes::from_string(secret_pass.to_owned())))
-            .expect("gen key");
+    let generated = generate_ed25519_keypair(
+        "redaction-test",
+        Some(&SecretBytes::from_string(secret_pass.to_owned())),
+    )
+    .expect("gen key");
     let pem_snippet = &generated.stored_pem.as_str().expect("utf8")[35..75];
 
     let pw_provider = PasswordAuthProvider::new(SecretBytes::from_string(secret_pw.to_owned()));
@@ -1386,8 +1453,14 @@ fn passwords_passphrases_and_private_keys_never_leak_in_debug_or_errors() {
         format!("{creds_pem:?}"),
     ] {
         assert!(!rendered.contains(secret_pw), "password leaked: {rendered}");
-        assert!(!rendered.contains(secret_pass), "passphrase leaked: {rendered}");
-        assert!(!rendered.contains(pem_snippet), "private key leaked: {rendered}");
+        assert!(
+            !rendered.contains(secret_pass),
+            "passphrase leaked: {rendered}"
+        );
+        assert!(
+            !rendered.contains(pem_snippet),
+            "private key leaked: {rendered}"
+        );
     }
 
     // Decoding invalid PEM must never echo the invalid input bytes.
@@ -1410,7 +1483,13 @@ fn passwords_passphrases_and_private_keys_never_leak_in_debug_or_errors() {
     let err_display = err.to_string();
     let err_debug = format!("{err:?}");
     for text in [err_display, err_debug] {
-        assert!(!text.contains(bad_secret), "raw key input leaked in error: {text}");
-        assert!(!text.contains(secret_pass), "passphrase leaked in error: {text}");
+        assert!(
+            !text.contains(bad_secret),
+            "raw key input leaked in error: {text}"
+        );
+        assert!(
+            !text.contains(secret_pass),
+            "passphrase leaked in error: {text}"
+        );
     }
 }

@@ -10,5 +10,15 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+russh-sftp.workspace = true
 ssh-core.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+
+[dev-dependencies]
+crypto.workspace = true
+russh.workspace = true
+ssh-keys.workspace = true
+storage.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "sync", "fs"] }

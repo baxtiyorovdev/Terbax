@@ -17,7 +17,7 @@ Lightweight, cross-platform SSH client built in Rust with [Slint](https://slint.
     ├── backup/                # Offline encrypted backup export/import contracts
     ├── crypto/                # Symmetric cipher, KDF, and redacted secret abstractions
     ├── platform/              # OS abstraction traits (paths, secret store, clipboard)
-    ├── sftp-core/             # SFTP subsystem domain models and service traits
+    ├── sftp-core/             # SFTP client (russh-sftp over ssh-core sessions), transfers, path safety
     ├── ssh-core/              # SSH transport/session models and engine traits
     ├── ssh-keys/              # SSH key management domain models and keystore traits
     ├── storage/               # Host/settings/known-hosts repository traits & in-memory bootstrap

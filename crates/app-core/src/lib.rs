@@ -5,6 +5,7 @@
 //! cryptographic, or SSH crates directly.
 
 pub mod server_manager;
+pub mod sftp_browser;
 pub mod terminal_session;
 
 pub use server_manager::{
@@ -14,9 +15,12 @@ pub use server_manager::{
     ValidatedServerForm, classify_connection_error, classify_ssh_error, format_tags_csv,
     format_tags_display, host_password_account, parse_tags_input,
 };
+pub use sftp_browser::{
+    SftpBrowserContext, SftpHostTarget, SftpListing, SftpSessionChoice, session_label,
+};
 pub use terminal_session::{
-    InteractiveTerminalSession, TERMINAL_CMD_CHANNEL_CAPACITY, TerminalNotifyFn,
-    TerminalSessionId, TerminalSessionManager, TerminalSessionStatus, TerminalTabSummary,
+    InteractiveTerminalSession, TERMINAL_CMD_CHANNEL_CAPACITY, TerminalNotifyFn, TerminalSessionId,
+    TerminalSessionManager, TerminalSessionStatus, TerminalTabSummary,
 };
 
 use backup::BackupService;
@@ -26,12 +30,11 @@ use platform::{
     ClipboardService, EncryptedFileSecretStore, PlatformContext, PlatformError, PlatformKind,
     SecretStoreBackend, SecureSecretStore,
 };
-use sftp_core::SftpService;
+use sftp_core::{SftpConfig, SftpError, SftpManager};
 use ssh_core::{
-    AuthCredentials, AuthenticationProvider, CommandOutput, ConnectionConfig,
-    HostKeyPromptHandler, HostKeyVerifier, InteractiveShell, PtyConfig, RejectUnknownHostHandler,
-    SessionEvent, SessionId, SessionInfo, SharedRuntime, SshConnectionManager, SshEngine, SshError,
-    SshSession,
+    AuthCredentials, AuthenticationProvider, CommandOutput, ConnectionConfig, HostKeyPromptHandler,
+    HostKeyVerifier, InteractiveShell, PtyConfig, RejectUnknownHostHandler, SessionEvent,
+    SessionId, SessionInfo, SharedRuntime, SshConnectionManager, SshEngine, SshError, SshSession,
 };
 use ssh_keys::{
     ExportEncryptedBackupRequest, ExportPrivateKeyRequest, GenerateKeyRequest,
@@ -75,6 +78,10 @@ pub enum AppError {
     /// SSH subsystem error propagated from `ssh-core`.
     #[error(transparent)]
     Ssh(#[from] SshError),
+
+    /// SFTP error propagated from `sftp-core`.
+    #[error(transparent)]
+    Sftp(#[from] SftpError),
 
     /// Required service was not configured in [`AppServices`].
     #[error("service not configured: {0}")]
@@ -215,13 +222,19 @@ pub struct AppServices {
     pub encrypted_vault: Option<Arc<EncryptedFileSecretStore>>,
     /// Optional OS clipboard adapter.
     pub clipboard: Option<Arc<dyn ClipboardService>>,
-    /// Optional SFTP service implementation (wired in a subsequent phase).
-    pub sftp: Option<Arc<dyn SftpService>>,
+    /// SFTP manager multiplexing SFTP channels over live SSH sessions on the shared runtime.
+    pub sftp: Option<Arc<SftpManager>>,
     /// Optional encrypted backup service (wired in a subsequent phase).
     pub backup: Option<Arc<dyn BackupService>>,
 }
 
 impl AppServices {
+    fn build_sftp_manager(
+        ssh_manager: Option<&Arc<SshConnectionManager>>,
+    ) -> Option<Arc<SftpManager>> {
+        ssh_manager.map(|m| Arc::new(SftpManager::new(m.runtime().clone(), SftpConfig::default())))
+    }
+
     fn build_default_ssh_manager(
         known_hosts: Arc<dyn KnownHostsRepository>,
         keys: Option<Arc<dyn KeyStore>>,
@@ -248,6 +261,7 @@ impl AppServices {
             .as_ref()
             .map(|m| Arc::clone(m) as Arc<dyn SshEngine>);
 
+        let sftp = Self::build_sftp_manager(ssh_manager.as_ref());
         Self {
             platform,
             hosts: Arc::clone(&storage) as Arc<dyn HostRepository>,
@@ -261,7 +275,7 @@ impl AppServices {
             secret_store: None,
             encrypted_vault: None,
             clipboard: None,
-            sftp: None,
+            sftp,
             backup: None,
         }
     }
@@ -277,8 +291,10 @@ impl AppServices {
     ) -> Self {
         let key_metadata = Arc::clone(&storage) as Arc<dyn KeyMetadataRepository>;
         let known_hosts = Arc::clone(&storage) as Arc<dyn KnownHostsRepository>;
-        let key_manager: Arc<dyn KeyStore> =
-            Arc::new(SshKeyManager::new(Arc::clone(&key_metadata), Arc::clone(&secret_store)));
+        let key_manager: Arc<dyn KeyStore> = Arc::new(SshKeyManager::new(
+            Arc::clone(&key_metadata),
+            Arc::clone(&secret_store),
+        ));
         let ssh_manager = Self::build_default_ssh_manager(
             Arc::clone(&known_hosts),
             Some(Arc::clone(&key_manager)),
@@ -288,6 +304,7 @@ impl AppServices {
             .as_ref()
             .map(|m| Arc::clone(m) as Arc<dyn SshEngine>);
 
+        let sftp = Self::build_sftp_manager(ssh_manager.as_ref());
         Self {
             platform,
             hosts: Arc::clone(&storage) as Arc<dyn HostRepository>,
@@ -301,7 +318,7 @@ impl AppServices {
             secret_store: Some(secret_store),
             encrypted_vault: None,
             clipboard,
-            sftp: None,
+            sftp,
             backup: None,
         }
     }
@@ -317,8 +334,7 @@ impl AppServices {
     ) -> Self {
         let secret_store: Arc<dyn SecureSecretStore> =
             Arc::clone(&encrypted_vault) as Arc<dyn SecureSecretStore>;
-        let mut services =
-            Self::with_sqlite_and_keys(platform, storage, secret_store, clipboard);
+        let mut services = Self::with_sqlite_and_keys(platform, storage, secret_store, clipboard);
         services.encrypted_vault = Some(encrypted_vault);
         services
     }
@@ -337,6 +353,7 @@ impl AppServices {
             .as_ref()
             .map(|m| Arc::clone(m) as Arc<dyn SshEngine>);
 
+        let sftp = Self::build_sftp_manager(ssh_manager.as_ref());
         Self {
             platform,
             hosts: Arc::new(InMemoryHostRepository::new()),
@@ -350,7 +367,7 @@ impl AppServices {
             secret_store: None,
             encrypted_vault: None,
             clipboard: None,
-            sftp: None,
+            sftp,
             backup: None,
         }
     }
@@ -386,6 +403,9 @@ impl AppServices {
     /// Injects a custom pre-configured [`SshConnectionManager`].
     #[must_use]
     pub fn with_ssh_manager(mut self, manager: Arc<SshConnectionManager>) -> Self {
+        if self.sftp.is_none() {
+            self.sftp = Self::build_sftp_manager(Some(&manager));
+        }
         self.ssh = Some(Arc::clone(&manager) as Arc<dyn SshEngine>);
         self.ssh_manager = Some(manager);
         self
@@ -818,7 +838,10 @@ impl AppController {
             .ok_or(AppError::ServiceUnavailable("SSH connection manager"))
     }
 
-    fn build_connection_config_for_host(&self, host: &SshHost) -> Result<ConnectionConfig, AppError> {
+    fn build_connection_config_for_host(
+        &self,
+        host: &SshHost,
+    ) -> Result<ConnectionConfig, AppError> {
         let settings = self.services.settings.load_settings()?;
         let keepalive_interval = if settings.keepalive_interval_secs > 0 {
             Some(Duration::from_secs(u64::from(
@@ -903,14 +926,14 @@ impl AppController {
         host_id: &HostId,
         credentials: Option<AuthCredentials>,
     ) -> Result<Arc<SshSession>, AppError> {
-        let host = self
-            .services
-            .hosts
-            .get_host(host_id)?
-            .ok_or_else(|| StorageError::NotFound {
-                entity: "host",
-                id: host_id.0.clone(),
-            })?;
+        let host =
+            self.services
+                .hosts
+                .get_host(host_id)?
+                .ok_or_else(|| StorageError::NotFound {
+                    entity: "host",
+                    id: host_id.0.clone(),
+                })?;
         let config = self.build_connection_config_for_host(&host)?;
         let resolved_credentials = Self::resolve_host_credentials(&host, credentials)?;
         let manager = Arc::clone(self.ssh_manager()?);
@@ -938,14 +961,14 @@ impl AppController {
         host_id: &HostId,
         credentials: Option<AuthCredentials>,
     ) -> Result<Arc<SshSession>, AppError> {
-        let host = self
-            .services
-            .hosts
-            .get_host(host_id)?
-            .ok_or_else(|| StorageError::NotFound {
-                entity: "host",
-                id: host_id.0.clone(),
-            })?;
+        let host =
+            self.services
+                .hosts
+                .get_host(host_id)?
+                .ok_or_else(|| StorageError::NotFound {
+                    entity: "host",
+                    id: host_id.0.clone(),
+                })?;
         let config = self.build_connection_config_for_host(&host)?;
         let resolved_credentials = Self::resolve_host_credentials(&host, credentials)?;
         Ok(self
@@ -969,13 +992,19 @@ impl AppController {
     }
 
     /// Gracefully disconnects `session_id` asynchronously and releases all resources.
-    pub async fn disconnect_ssh_session_async(&self, session_id: &SessionId) -> Result<(), AppError> {
+    pub async fn disconnect_ssh_session_async(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<(), AppError> {
         let manager = Arc::clone(self.ssh_manager()?);
         Ok(manager.disconnect_session(session_id).await?)
     }
 
     /// Reconnects an existing SSH session asynchronously after connection loss.
-    pub async fn reconnect_ssh_session_async(&self, session_id: &SessionId) -> Result<(), AppError> {
+    pub async fn reconnect_ssh_session_async(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<(), AppError> {
         let manager = Arc::clone(self.ssh_manager()?);
         Ok(manager.reconnect_session(session_id).await?)
     }
@@ -1005,14 +1034,14 @@ impl AppController {
         initial_size: TerminalSize,
         notify: Option<TerminalNotifyFn>,
     ) -> Result<Arc<InteractiveTerminalSession>, AppError> {
-        let host = self
-            .services
-            .hosts
-            .get_host(host_id)?
-            .ok_or_else(|| StorageError::NotFound {
-                entity: "host",
-                id: host_id.0.clone(),
-            })?;
+        let host =
+            self.services
+                .hosts
+                .get_host(host_id)?
+                .ok_or_else(|| StorageError::NotFound {
+                    entity: "host",
+                    id: host_id.0.clone(),
+                })?;
         let config = self
             .build_connection_config_for_host(&host)?
             .with_terminal_size(initial_size);
@@ -1080,6 +1109,133 @@ impl AppController {
             .await?)
     }
 
+    // ---- SFTP file manager ----
+
+    /// Returns the shared [`SftpManager`].
+    pub fn sftp_manager(&self) -> Result<&Arc<SftpManager>, AppError> {
+        self.services
+            .sftp
+            .as_ref()
+            .ok_or(AppError::ServiceUnavailable("SFTP manager"))
+    }
+
+    /// Lists connected SSH sessions the SFTP browser can attach to (no new connections).
+    #[must_use]
+    pub fn list_sftp_session_choices(&self) -> Vec<SftpSessionChoice> {
+        let Some(manager) = &self.services.ssh_manager else {
+            return Vec::new();
+        };
+        manager
+            .list_sessions()
+            .into_iter()
+            .filter(|info| info.state.is_connected())
+            .filter_map(|info| manager.get_session(&info.id))
+            .filter(|session| session.is_connected())
+            .map(|session| SftpSessionChoice {
+                session_id: session.id().clone(),
+                host_id: session.host_id().cloned(),
+                label: session_label(&session),
+            })
+            .collect()
+    }
+
+    /// Finds an already connected SSH session for `host_id` that SFTP can reuse.
+    #[must_use]
+    pub fn find_reusable_ssh_session(&self, host_id: &HostId) -> Option<Arc<SshSession>> {
+        let manager = self.services.ssh_manager.as_ref()?;
+        manager
+            .list_sessions()
+            .into_iter()
+            .filter(|info| info.host_id.as_ref() == Some(host_id) && info.state.is_connected())
+            .filter_map(|info| manager.get_session(&info.id))
+            .find(|session| session.is_connected())
+    }
+
+    /// Builds an [`SftpBrowserContext`] for an existing connected SSH session.
+    pub fn sftp_context_for_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<SftpBrowserContext, AppError> {
+        let session = self
+            .ssh_manager()?
+            .get_session(session_id)
+            .ok_or_else(|| SshError::SessionNotFound(session_id.0.clone()))?;
+        if !session.is_connected() {
+            return Err(AppError::Sftp(SftpError::SessionUnavailable(format!(
+                "SSH session {} is not connected",
+                session_id.0
+            ))));
+        }
+        let label = self.sftp_label_for(&session);
+        Ok(SftpBrowserContext::new(
+            Arc::clone(self.sftp_manager()?),
+            session,
+            label,
+        ))
+    }
+
+    fn sftp_label_for(&self, session: &SshSession) -> String {
+        let endpoint = session_label(session);
+        session
+            .host_id()
+            .and_then(|id| self.services.hosts.get_host(id).ok().flatten())
+            .map_or(endpoint.clone(), |host| {
+                format!("{} ({endpoint})", host.name)
+            })
+    }
+
+    /// Resolves how to open the SFTP browser for saved host `host_id`.
+    ///
+    /// Reuses a connected SSH session for the host when one exists (for example from an
+    /// open terminal tab). Otherwise prepares (but does not start) a new session whose
+    /// connection the caller drives asynchronously, or reports that credentials are needed.
+    pub fn sftp_target_for_host(
+        &self,
+        host_id: &HostId,
+        override_credentials: Option<AuthCredentials>,
+    ) -> Result<SftpHostTarget, AppError> {
+        if override_credentials.is_none()
+            && let Some(session) = self.find_reusable_ssh_session(host_id)
+        {
+            let label = self.sftp_label_for(&session);
+            return Ok(SftpHostTarget::Reuse(SftpBrowserContext::new(
+                Arc::clone(self.sftp_manager()?),
+                session,
+                label,
+            )));
+        }
+        match self.prepare_host_connection(host_id, override_credentials)? {
+            ConnectPreparation::NeedsCredentials { host, reason } => {
+                Ok(SftpHostTarget::NeedsCredentials { host, reason })
+            }
+            ConnectPreparation::Ready(prepared) => {
+                let provider = prepared
+                    .credentials
+                    .into_provider(self.services.keys.clone())?;
+                let session = self
+                    .ssh_manager()?
+                    .create_session(prepared.config, provider)?;
+                Ok(SftpHostTarget::Connect {
+                    session,
+                    host: prepared.host,
+                })
+            }
+        }
+    }
+
+    /// Wraps a freshly connected `session` in an [`SftpBrowserContext`].
+    pub fn sftp_context_for_connected(
+        &self,
+        session: Arc<SshSession>,
+    ) -> Result<SftpBrowserContext, AppError> {
+        let label = self.sftp_label_for(&session);
+        Ok(SftpBrowserContext::new(
+            Arc::clone(self.sftp_manager()?),
+            session,
+            label,
+        ))
+    }
+
     /// Lists all locally trusted SSH host key records (`known_hosts`).
     pub fn list_known_hosts(&self) -> Result<Vec<KnownHostRecord>, AppError> {
         Ok(self.services.known_hosts.list_known_hosts()?)
@@ -1104,16 +1260,13 @@ impl AppController {
         let active_session_count = if let Some(manager) = &self.services.ssh_manager {
             manager.active_session_count()
         } else {
-            self.services
-                .ssh
-                .as_ref()
-                .map_or(0, |engine| {
-                    engine
-                        .list_sessions()
-                        .iter()
-                        .filter(|s| s.state.is_active())
-                        .count()
-                })
+            self.services.ssh.as_ref().map_or(0, |engine| {
+                engine
+                    .list_sessions()
+                    .iter()
+                    .filter(|s| s.state.is_active())
+                    .count()
+            })
         };
         let key_count = match &self.services.keys {
             Some(store) => store.list_keys().map_or(0, |keys| keys.len()),
@@ -1149,9 +1302,9 @@ impl AppController {
             }
             NavigationSection::Sftp => {
                 if self.services.sftp.is_some() {
-                    "SFTP subsystem ready"
+                    "SFTP file manager ready (reuses live SSH sessions)"
                 } else {
-                    "SFTP subsystem deferred to next phase"
+                    "SFTP unavailable: SSH engine not configured"
                 }
             }
             NavigationSection::Settings => "Local SQLite preferences storage active",

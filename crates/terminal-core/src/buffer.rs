@@ -1,9 +1,9 @@
 //! Bounded screen buffer with primary/alternate grids, configurable scrollback
 //! ring buffer, dirty-row damage tracking, resize handling, and selection text extraction.
 
+use crate::TerminalSize;
 use crate::color::{Cell, CellFlags, TerminalColor};
 use crate::state::TerminalSelection;
-use crate::TerminalSize;
 use std::collections::VecDeque;
 
 /// Default maximum scrollback history retained per terminal session (5,000 lines).
@@ -288,9 +288,7 @@ impl ScreenBuffer {
             }
         } else {
             for (idx, dirty) in self.dirty_rows.iter().enumerate() {
-                if *dirty
-                    && let Ok(r) = u16::try_from(idx)
-                {
+                if *dirty && let Ok(r) = u16::try_from(idx) {
                     rows.push(r);
                 }
             }
@@ -378,8 +376,7 @@ impl ScreenBuffer {
         let existing = grid_row.cells[c_idx];
         if existing.flags.contains(CellFlags::WIDE_CHAR_SPACER) && c_idx > 0 {
             grid_row.cells[c_idx - 1] = Cell::blank_with_bg(existing.bg);
-        } else if existing.flags.contains(CellFlags::WIDE_CHAR)
-            && c_idx + 1 < grid_row.cells.len()
+        } else if existing.flags.contains(CellFlags::WIDE_CHAR) && c_idx + 1 < grid_row.cells.len()
         {
             grid_row.cells[c_idx + 1] = Cell::blank_with_bg(existing.bg);
         }
@@ -452,13 +449,7 @@ impl ScreenBuffer {
     }
 
     /// Erases part or all of a single row (`CSI K`).
-    pub fn clear_line(
-        &mut self,
-        row: u16,
-        col: u16,
-        mode: ClearLineMode,
-        bg: TerminalColor,
-    ) {
+    pub fn clear_line(&mut self, row: u16, col: u16, mode: ClearLineMode, bg: TerminalColor) {
         let Some(grid_row) = self.grid.get_mut(usize::from(row)) else {
             return;
         };
@@ -485,13 +476,7 @@ impl ScreenBuffer {
     }
 
     /// Erases part or all of the visible screen (`CSI J`).
-    pub fn clear_screen(
-        &mut self,
-        col: u16,
-        row: u16,
-        mode: ClearScreenMode,
-        bg: TerminalColor,
-    ) {
+    pub fn clear_screen(&mut self, col: u16, row: u16, mode: ClearScreenMode, bg: TerminalColor) {
         let blank = Cell::blank_with_bg(bg);
         let total_rows = self.grid.len();
         match mode {

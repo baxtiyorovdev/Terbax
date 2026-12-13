@@ -57,7 +57,9 @@ pub enum SshError {
     },
 
     /// Remote host key was unknown and was not explicitly confirmed by the user.
-    #[error("unknown SSH host key for {host} ({algorithm}, {fingerprint}); user confirmation required")]
+    #[error(
+        "unknown SSH host key for {host} ({algorithm}, {fingerprint}); user confirmation required"
+    )]
     UnknownHostKey {
         /// Canonical host pattern (`host` or `[host]:port`).
         host: String,
@@ -198,12 +200,7 @@ impl SshError {
 
     /// Maps a [`russh::Error`] into a structured [`SshError`] without exposing any secrets.
     #[must_use]
-    pub fn from_russh_error(
-        err: russh::Error,
-        host: &str,
-        port: u16,
-        timeout_secs: u64,
-    ) -> Self {
+    pub fn from_russh_error(err: russh::Error, host: &str, port: u16, timeout_secs: u64) -> Self {
         match err {
             russh::Error::Disconnect | russh::Error::HUP => Self::ServerDisconnected {
                 reason: "remote server closed the SSH connection".to_owned(),
@@ -241,13 +238,13 @@ impl SshError {
                 requested: "requested method".to_owned(),
                 available: Vec::new(),
             },
-            russh::Error::IO(io_err) => Self::from_io_error(&io_err, host, port, IoPhase::Transport),
+            russh::Error::IO(io_err) => {
+                Self::from_io_error(&io_err, host, port, IoPhase::Transport)
+            }
             russh::Error::ChannelOpenFailure(reason) => {
                 Self::ChannelFailed(format!("server refused to open channel: {reason:?}"))
             }
-            russh::Error::WrongChannel => {
-                Self::ChannelFailed("SSH channel is not open".to_owned())
-            }
+            russh::Error::WrongChannel => Self::ChannelFailed("SSH channel is not open".to_owned()),
             russh::Error::RequestDenied => {
                 Self::ChannelFailed("remote server denied channel request".to_owned())
             }

@@ -47,7 +47,7 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
 | `crates/terminal-core` | Headless VT grid/cursor types, events, input actions, and `TerminalEmulator` trait | *(none)* |
 | `crates/ssh-keys` | SSH key metadata, import/generate requests, and `KeyStore` trait | `crypto` |
 | `crates/ssh-core` | Connection request/state models and `SshEngine` trait | `ssh-keys`, `terminal-core` |
-| `crates/sftp-core` | Remote path/entry/transfer models and `SftpService` trait | `ssh-core` |
+| `crates/sftp-core` | SFTP client over `ssh-core` subsystem channels (`russh-sftp`), validated `RemotePath`, entry metadata, streaming upload/download engine, and `SftpManager` (per-session channel cache + transfer queue) | `ssh-core` |
 | `crates/backup` | Portable offline encrypted backup manifest, scope, and `BackupService` trait | `crypto`, `storage` |
 | `crates/app-core` | UI-independent controller, navigation model, service registry (`AppServices`), and immutable view-model snapshots (`AppSnapshot`) | `backup`, `platform`, `sftp-core`, `ssh-core`, `ssh-keys`, `storage`, `terminal-core` |
 | `apps/desktop` | Thin Slint desktop binary (`terbax`) binding desktop platform services and UI callbacks to `app-core` | `app-core`, `platform`, `storage` |
@@ -60,7 +60,7 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
    - Because `app-core` has zero dependency on Slint, all application state transitions can be tested headlessly with `cargo test`.
 
 2. **Application Services <-> Domain Engines (`app-core` <-> `ssh-core`, `ssh-keys`, `terminal-core`, `sftp-core`, `backup`):**
-   - `AppServices` holds trait objects (`Arc<dyn HostRepository>`, `Arc<dyn SettingsRepository>`, and optional `SshEngine`, `KeyStore`, `SftpService`, `BackupService`).
+   - `AppServices` holds trait objects (`Arc<dyn HostRepository>`, `Arc<dyn SettingsRepository>`, and optional `SshEngine`, `KeyStore`, `SftpManager`, `BackupService`). The SFTP file manager reuses live SSH sessions from `SshConnectionManager` via `AppController::sftp_target_for_host` / `SftpBrowserContext`.
    - Concrete implementations can be swapped independently (in-memory vs encrypted SQLite, mock SSH driver in tests vs async `russh` driver in production) without changing UI adapters.
 
 3. **Core Crates <-> Operating System (`platform`):**

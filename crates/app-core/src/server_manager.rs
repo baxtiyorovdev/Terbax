@@ -475,7 +475,11 @@ impl AppController {
         if !store.is_available() {
             return Err(AppError::Platform(PlatformError::SecretStoreLocked));
         }
-        store.set_secret(HOST_CREDENTIAL_SERVICE, &host_password_account(host_id), password)?;
+        store.set_secret(
+            HOST_CREDENTIAL_SERVICE,
+            &host_password_account(host_id),
+            password,
+        )?;
         Ok(())
     }
 
@@ -682,14 +686,14 @@ impl AppController {
         host_id: &HostId,
         input: ServerFormInput,
     ) -> Result<SshHost, AppError> {
-        let existing = self
-            .services
-            .hosts
-            .get_host(host_id)?
-            .ok_or_else(|| StorageError::NotFound {
-                entity: "host",
-                id: host_id.0.clone(),
-            })?;
+        let existing =
+            self.services
+                .hosts
+                .get_host(host_id)?
+                .ok_or_else(|| StorageError::NotFound {
+                    entity: "host",
+                    id: host_id.0.clone(),
+                })?;
 
         let valid = self.validate_server_form(input)?;
         let updated = SshHost {
@@ -733,14 +737,14 @@ impl AppController {
     ///
     /// Saved passwords are NOT silently cloned; the user can set or enter a password for the copy.
     pub fn duplicate_server(&self, host_id: &HostId) -> Result<SshHost, AppError> {
-        let original = self
-            .services
-            .hosts
-            .get_host(host_id)?
-            .ok_or_else(|| StorageError::NotFound {
-                entity: "host",
-                id: host_id.0.clone(),
-            })?;
+        let original =
+            self.services
+                .hosts
+                .get_host(host_id)?
+                .ok_or_else(|| StorageError::NotFound {
+                    entity: "host",
+                    id: host_id.0.clone(),
+                })?;
 
         let existing_names: BTreeSet<String> = self
             .services
@@ -780,24 +784,20 @@ impl AppController {
     }
 
     /// Marks or unmarks a saved host as a favorite.
-    pub fn set_host_favorite(
-        &self,
-        host_id: &HostId,
-        favorite: bool,
-    ) -> Result<SshHost, AppError> {
+    pub fn set_host_favorite(&self, host_id: &HostId, favorite: bool) -> Result<SshHost, AppError> {
         Ok(self.services.hosts.set_host_favorite(host_id, favorite)?)
     }
 
     /// Toggles the favorite flag on a saved host and returns the updated record.
     pub fn toggle_host_favorite(&self, host_id: &HostId) -> Result<SshHost, AppError> {
-        let host = self
-            .services
-            .hosts
-            .get_host(host_id)?
-            .ok_or_else(|| StorageError::NotFound {
-                entity: "host",
-                id: host_id.0.clone(),
-            })?;
+        let host =
+            self.services
+                .hosts
+                .get_host(host_id)?
+                .ok_or_else(|| StorageError::NotFound {
+                    entity: "host",
+                    id: host_id.0.clone(),
+                })?;
         self.set_host_favorite(host_id, !host.favorite)
     }
 
@@ -812,11 +812,7 @@ impl AppController {
     // ---- Group Management Helpers ----
 
     /// Creates a new server group with validated name and optional description.
-    pub fn create_server_group(
-        &self,
-        name: &str,
-        description: &str,
-    ) -> Result<SshGroup, AppError> {
+    pub fn create_server_group(&self, name: &str, description: &str) -> Result<SshGroup, AppError> {
         let trimmed_name = name.trim();
         if trimmed_name.is_empty() {
             return Err(AppError::Storage(StorageError::InvalidRecord {
@@ -840,14 +836,14 @@ impl AppController {
         name: &str,
         description: &str,
     ) -> Result<SshGroup, AppError> {
-        let existing = self
-            .services
-            .groups
-            .get_group(id)?
-            .ok_or_else(|| StorageError::NotFound {
-                entity: "group",
-                id: id.0.clone(),
-            })?;
+        let existing =
+            self.services
+                .groups
+                .get_group(id)?
+                .ok_or_else(|| StorageError::NotFound {
+                    entity: "group",
+                    id: id.0.clone(),
+                })?;
         let trimmed_name = name.trim();
         if trimmed_name.is_empty() {
             return Err(AppError::Storage(StorageError::InvalidRecord {
@@ -882,14 +878,14 @@ impl AppController {
         host_id: &HostId,
         override_credentials: Option<AuthCredentials>,
     ) -> Result<ConnectPreparation, AppError> {
-        let host = self
-            .services
-            .hosts
-            .get_host(host_id)?
-            .ok_or_else(|| StorageError::NotFound {
-                entity: "host",
-                id: host_id.0.clone(),
-            })?;
+        let host =
+            self.services
+                .hosts
+                .get_host(host_id)?
+                .ok_or_else(|| StorageError::NotFound {
+                    entity: "host",
+                    id: host_id.0.clone(),
+                })?;
 
         host.validate()?;
         let config = self.build_connection_config_for_host(&host)?;
