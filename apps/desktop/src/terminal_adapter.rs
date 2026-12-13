@@ -225,7 +225,8 @@ impl DesktopTerminalAdapter {
 
         window.set_terminal_scroll_offset(i32::try_from(update.scroll_offset).unwrap_or(0));
         window.set_terminal_scrollback_len(i32::try_from(update.scrollback_len).unwrap_or(0));
-        window.set_terminal_scrollback_limit(i32::try_from(update.scrollback_limit).unwrap_or(5000));
+        window
+            .set_terminal_scrollback_limit(i32::try_from(update.scrollback_limit).unwrap_or(5000));
         window.set_terminal_has_selection(update.has_selection);
     }
 
@@ -385,8 +386,10 @@ impl DesktopTerminalAdapter {
         delta: i32,
     ) -> Option<String> {
         let current = window.get_terminal_font_size();
-        let next = (current + delta)
-            .clamp(i32::from(MIN_TERMINAL_FONT_SIZE), i32::from(MAX_TERMINAL_FONT_SIZE));
+        let next = (current + delta).clamp(
+            i32::from(MIN_TERMINAL_FONT_SIZE),
+            i32::from(MAX_TERMINAL_FONT_SIZE),
+        );
         if next == current {
             return None;
         }

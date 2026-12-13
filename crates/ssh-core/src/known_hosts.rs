@@ -76,10 +76,13 @@ impl HostKeyInfo {
                 reason: "failed to compute SHA-256 fingerprint for server host key".to_owned(),
             });
         }
-        let public_key_openssh = public_key.to_openssh().map_err(|err| SshError::InvalidHostKey {
-            host: host_pattern.clone(),
-            reason: format!("failed to encode server public key: {err}"),
-        })?;
+        let public_key_openssh =
+            public_key
+                .to_openssh()
+                .map_err(|err| SshError::InvalidHostKey {
+                    host: host_pattern.clone(),
+                    reason: format!("failed to encode server public key: {err}"),
+                })?;
 
         Ok(Self {
             host_pattern,
@@ -166,8 +169,9 @@ impl HostKeySecurityWarning {
                 "The authenticity of host `{}` cannot be established. Its {} key fingerprint is {}.",
                 info.host_pattern, info.algorithm, info.fingerprint
             ),
-            remediation: "Verify the fingerprint with the server administrator before confirming trust."
-                .to_owned(),
+            remediation:
+                "Verify the fingerprint with the server administrator before confirming trust."
+                    .to_owned(),
         }
     }
 
@@ -239,9 +243,9 @@ impl HostKeyVerificationOutcome {
     #[must_use]
     pub const fn host_info(&self) -> &HostKeyInfo {
         match self {
-            Self::AlreadyTrusted(info)
-            | Self::TrustedAndSaved(info)
-            | Self::TrustedOnce(info) => info,
+            Self::AlreadyTrusted(info) | Self::TrustedAndSaved(info) | Self::TrustedOnce(info) => {
+                info
+            }
         }
     }
 }
@@ -475,7 +479,8 @@ impl HostKeyVerifier {
         }
 
         let info = HostKeyInfo::from_public_key(hostname, port, public_key)?;
-        let status = self.check_key_status(&info.host_pattern, &info.algorithm, &info.fingerprint)?;
+        let status =
+            self.check_key_status(&info.host_pattern, &info.algorithm, &info.fingerprint)?;
 
         match status {
             HostKeyStatus::Trusted => Ok(HostKeyVerificationOutcome::AlreadyTrusted(info)),
@@ -620,7 +625,10 @@ mod tests {
     #[test]
     fn format_host_pattern_handles_default_port_custom_port_and_ipv6() {
         assert_eq!(format_host_pattern("Example.COM", 22), "example.com");
-        assert_eq!(format_host_pattern("Example.COM", 2222), "[example.com]:2222");
+        assert_eq!(
+            format_host_pattern("Example.COM", 2222),
+            "[example.com]:2222"
+        );
         assert_eq!(format_host_pattern("127.0.0.1", 22), "127.0.0.1");
         assert_eq!(format_host_pattern("127.0.0.1", 2200), "[127.0.0.1]:2200");
         assert_eq!(format_host_pattern("[::1]", 22), "::1");

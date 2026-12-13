@@ -29,9 +29,9 @@ pub use cancel::CancellationToken;
 pub use error::{IoPhase, SshError};
 pub use known_hosts::{
     ChannelHostKeyPromptHandler, HostKeyDecision, HostKeyInfo, HostKeyPromptHandler,
-    HostKeySecurityWarning, HostKeyStatus, HostKeyVerificationOutcome,
-    HostKeyVerificationRequest, HostKeyVerifier, HostKeyWarningSeverity, PendingHostKeyPrompt,
-    RejectUnknownHostHandler, format_host_pattern,
+    HostKeySecurityWarning, HostKeyStatus, HostKeyVerificationOutcome, HostKeyVerificationRequest,
+    HostKeyVerifier, HostKeyWarningSeverity, PendingHostKeyPrompt, RejectUnknownHostHandler,
+    format_host_pattern,
 };
 pub use manager::SshConnectionManager;
 pub use runtime::SharedRuntime;
@@ -39,7 +39,7 @@ pub use session::{
     CommandOutput, ConnectionConfig, ConnectionState, DEFAULT_CHANNEL_BUFFER_SIZE,
     DEFAULT_CONNECT_TIMEOUT, DEFAULT_KEEPALIVE_INTERVAL, DEFAULT_KEEPALIVE_MAX, InteractiveShell,
     PtyConfig, ReconnectPolicy, SessionEvent, SessionInfo, SessionState, ShellEvent, ShellReader,
-    ShellWriter, SshSession,
+    ShellWriter, SshSession, SubsystemStream,
 };
 
 use crypto::SecretBytes;

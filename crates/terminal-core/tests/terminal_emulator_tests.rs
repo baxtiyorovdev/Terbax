@@ -98,8 +98,10 @@ fn colors_16_256_truecolor_and_text_attributes() {
     let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(80, 6).unwrap());
 
     // Row 0: 16-color standard & bright + bold/italic/underline/strikethrough
-    term.process_bytes(b"\x1b[1;3;4;31;44mRedBoldItalicUL\x1b[0m \x1b[92;100mBrightGreen\x1b[0m\r\n")
-        .unwrap();
+    term.process_bytes(
+        b"\x1b[1;3;4;31;44mRedBoldItalicUL\x1b[0m \x1b[92;100mBrightGreen\x1b[0m\r\n",
+    )
+    .unwrap();
     // Row 1: 256-color indexed (cube index 196 = bright red 0xff0000, grayscale index 244 = 128)
     term.process_bytes(b"\x1b[38;5;196;48;5;244mIdx256\x1b[0m\r\n")
         .unwrap();
@@ -217,16 +219,28 @@ fn terminal_resizing_preserves_content_adjusts_scrollback_and_rejects_zero() {
     term.resize(TerminalSize::new(20, 3).unwrap()).unwrap();
     assert_eq!(term.size(), TerminalSize { cols: 20, rows: 3 });
     assert_eq!(term.scrollback_len(), 3);
-    assert_eq!(term.buffer().grid_row(0).unwrap().plain_text_trimmed(), "Line 3");
-    assert_eq!(term.buffer().grid_row(2).unwrap().plain_text_trimmed(), "Line 5");
+    assert_eq!(
+        term.buffer().grid_row(0).unwrap().plain_text_trimmed(),
+        "Line 3"
+    );
+    assert_eq!(
+        term.buffer().grid_row(2).unwrap().plain_text_trimmed(),
+        "Line 5"
+    );
     assert_eq!(term.cursor().row, 2);
 
     // Expand height back from 3 -> 5 rows: pulls 2 lines back from scrollback
     term.resize(TerminalSize::new(30, 5).unwrap()).unwrap();
     assert_eq!(term.size(), TerminalSize { cols: 30, rows: 5 });
     assert_eq!(term.scrollback_len(), 1);
-    assert_eq!(term.buffer().grid_row(0).unwrap().plain_text_trimmed(), "Line 1");
-    assert_eq!(term.buffer().grid_row(4).unwrap().plain_text_trimmed(), "Line 5");
+    assert_eq!(
+        term.buffer().grid_row(0).unwrap().plain_text_trimmed(),
+        "Line 1"
+    );
+    assert_eq!(
+        term.buffer().grid_row(4).unwrap().plain_text_trimmed(),
+        "Line 5"
+    );
 }
 
 #[test]

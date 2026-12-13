@@ -109,10 +109,7 @@ fn host_group_key_and_settings_crud_roundtrip() {
             Some("key-1"),
         ))
         .expect("create host");
-    assert_eq!(
-        db.get_host(&host.id).expect("get host"),
-        Some(host.clone())
-    );
+    assert_eq!(db.get_host(&host.id).expect("get host"), Some(host.clone()));
 
     let mut updated_host = host.clone();
     updated_host.name = "API Gateway Primary".to_owned();
@@ -121,7 +118,10 @@ fn host_group_key_and_settings_crud_roundtrip() {
     updated_host.updated_at = 1_700_000_500;
     let saved = db.update_host(updated_host.clone()).expect("update host");
     assert_eq!(saved.tags, vec!["edge".to_owned(), "prod".to_owned()]);
-    assert_eq!(db.get_host(&host.id).expect("get updated host"), Some(saved));
+    assert_eq!(
+        db.get_host(&host.id).expect("get updated host"),
+        Some(saved)
+    );
 
     // Settings CRUD
     let defaults = db.load_settings().expect("load default settings");
@@ -185,13 +185,27 @@ fn search_filter_and_sort_hosts() {
     db.create_group(sample_group("grp-us", "US"))
         .expect("group us");
 
-    let mut h1 = sample_host("h1", "Alpha Web", "web1.eu.example", 22, Some("grp-eu"), None);
+    let mut h1 = sample_host(
+        "h1",
+        "Alpha Web",
+        "web1.eu.example",
+        22,
+        Some("grp-eu"),
+        None,
+    );
     h1.tags = vec!["web".to_owned(), "prod".to_owned()];
     h1.created_at = 100;
     h1.updated_at = 300;
     db.create_host(h1).expect("h1");
 
-    let mut h2 = sample_host("h2", "Charlie DB", "db1.us.example", 2222, Some("grp-us"), None);
+    let mut h2 = sample_host(
+        "h2",
+        "Charlie DB",
+        "db1.us.example",
+        2222,
+        Some("grp-us"),
+        None,
+    );
     h2.username = "postgres".to_owned();
     h2.notes = "Replica cluster node".to_owned();
     h2.tags = vec!["database".to_owned(), "prod".to_owned()];
@@ -199,7 +213,14 @@ fn search_filter_and_sort_hosts() {
     h2.updated_at = 150;
     db.create_host(h2).expect("h2");
 
-    let mut h3 = sample_host("h3", "Bravo Bastion", "bastion.eu.example", 2200, Some("grp-eu"), None);
+    let mut h3 = sample_host(
+        "h3",
+        "Bravo Bastion",
+        "bastion.eu.example",
+        2200,
+        Some("grp-eu"),
+        None,
+    );
     h3.tags = vec!["bastion".to_owned()];
     h3.created_at = 300;
     h3.updated_at = 400;
@@ -210,12 +231,18 @@ fn search_filter_and_sort_hosts() {
         .list_hosts(HostSort::new(HostSortField::Name, SortDirection::Ascending))
         .expect("sort name asc");
     assert_eq!(
-        by_name_asc.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
+        by_name_asc
+            .iter()
+            .map(|h| h.name.as_str())
+            .collect::<Vec<_>>(),
         vec!["Alpha Web", "Bravo Bastion", "Charlie DB"]
     );
 
     let by_port_desc = db
-        .list_hosts(HostSort::new(HostSortField::Port, SortDirection::Descending))
+        .list_hosts(HostSort::new(
+            HostSortField::Port,
+            SortDirection::Descending,
+        ))
         .expect("sort port desc");
     assert_eq!(
         by_port_desc.iter().map(|h| h.port).collect::<Vec<_>>(),
@@ -229,7 +256,10 @@ fn search_filter_and_sort_hosts() {
         ))
         .expect("sort updated desc");
     assert_eq!(
-        by_updated_desc.iter().map(|h| h.id.0.as_str()).collect::<Vec<_>>(),
+        by_updated_desc
+            .iter()
+            .map(|h| h.id.0.as_str())
+            .collect::<Vec<_>>(),
         vec!["h3", "h1", "h2"]
     );
 
@@ -257,7 +287,9 @@ fn search_filter_and_sort_hosts() {
     assert_eq!(by_group_and_tag[0].id.0, "h1");
 
     // Favorite & LastConnected filtering and sorting
-    let fav = db.set_host_favorite(&HostId("h2".to_owned()), true).expect("set favorite");
+    let fav = db
+        .set_host_favorite(&HostId("h2".to_owned()), true)
+        .expect("set favorite");
     assert!(fav.favorite);
     let fav_only = db
         .search_hosts(&HostQuery {
@@ -279,7 +311,10 @@ fn search_filter_and_sort_hosts() {
         ))
         .expect("sort by last connected");
     assert_eq!(
-        by_recent.iter().map(|h| h.id.0.as_str()).collect::<Vec<_>>(),
+        by_recent
+            .iter()
+            .map(|h| h.id.0.as_str())
+            .collect::<Vec<_>>(),
         vec!["h3", "h1", "h2"]
     );
 
@@ -291,7 +326,12 @@ fn search_filter_and_sort_hosts() {
         })
         .expect("parameterized query must not execute injected SQL");
     assert!(injection_attempt.is_empty());
-    assert_eq!(db.list_hosts(HostSort::default()).expect("hosts intact").len(), 3);
+    assert_eq!(
+        db.list_hosts(HostSort::default())
+            .expect("hosts intact")
+            .len(),
+        3
+    );
 }
 
 // ============================================================================
@@ -301,14 +341,25 @@ fn search_filter_and_sort_hosts() {
 #[test]
 fn group_assignment_move_and_group_deletion_unassigns_hosts() {
     let db = SqliteStorage::open_in_memory().expect("in-memory db opens");
-    let g_a = db.create_group(sample_group("grp-a", "Alpha")).expect("grp-a");
-    let g_b = db.create_group(sample_group("grp-b", "Beta")).expect("grp-b");
+    let g_a = db
+        .create_group(sample_group("grp-a", "Alpha"))
+        .expect("grp-a");
+    let g_b = db
+        .create_group(sample_group("grp-b", "Beta"))
+        .expect("grp-b");
 
     let h1 = db
         .create_host(sample_host("h1", "Node 1", "n1.local", 22, None, None))
         .expect("h1");
     let h2 = db
-        .create_host(sample_host("h2", "Node 2", "n2.local", 22, Some("grp-a"), None))
+        .create_host(sample_host(
+            "h2",
+            "Node 2",
+            "n2.local",
+            22,
+            Some("grp-a"),
+            None,
+        ))
         .expect("h2");
 
     // Assign h1 to grp-a
@@ -343,11 +394,17 @@ fn group_assignment_move_and_group_deletion_unassigns_hosts() {
     // Deleting grp-b sets hosts' group_id to None (ON DELETE SET NULL)
     db.delete_group(&g_b.id).expect("delete grp-b");
     assert_eq!(
-        db.get_host(&h1.id).expect("get h1").expect("h1 exists").group_id,
+        db.get_host(&h1.id)
+            .expect("get h1")
+            .expect("h1 exists")
+            .group_id,
         None
     );
     assert_eq!(
-        db.get_host(&h2.id).expect("get h2").expect("h2 exists").group_id,
+        db.get_host(&h2.id)
+            .expect("get h2")
+            .expect("h2 exists")
+            .group_id,
         None
     );
 }
@@ -375,7 +432,14 @@ fn migrations_upgrade_from_v1_to_latest_and_are_idempotent() {
                 key_id, group_id, notes, created_at, updated_at
             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, '', 1700000100, 1700000100)
             "#,
-            rusqlite::params!["h1", "Legacy Host", "legacy.local", 22_i64, "ops", "public_key"],
+            rusqlite::params![
+                "h1",
+                "Legacy Host",
+                "legacy.local",
+                22_i64,
+                "ops",
+                "public_key"
+            ],
         )
         .expect("insert legacy v1 host");
     }
@@ -455,7 +519,10 @@ fn invalid_records_and_private_key_storage_are_rejected() {
     db.create_group(sample_group("g1", "Core")).expect("g1");
     assert!(matches!(
         db.create_group(sample_group("g2", "Core")),
-        Err(StorageError::AlreadyExists { entity: "group", .. })
+        Err(StorageError::AlreadyExists {
+            entity: "group",
+            ..
+        })
     ));
 
     // Private key material MUST be rejected in SshKeyMetadata
@@ -546,8 +613,11 @@ fn corrupted_and_unavailable_database_files_return_typed_errors() {
 
     // 1. Corrupted file (random non-SQLite bytes)
     let corrupt_path = dir.path().join("corrupt.db");
-    fs::write(&corrupt_path, b"this is definitely not a valid sqlite database header!")
-        .expect("write corrupt file");
+    fs::write(
+        &corrupt_path,
+        b"this is definitely not a valid sqlite database header!",
+    )
+    .expect("write corrupt file");
     let corrupt_err = SqliteStorage::open(&corrupt_path).expect_err("must fail on corrupt db");
     assert!(
         matches!(corrupt_err, StorageError::CorruptedDatabase(_)),
@@ -610,7 +680,11 @@ fn transaction_rollback_reverts_all_prior_writes_on_error() {
 
     // Neither the group nor the first valid host should exist after rollback.
     assert!(db.list_groups().expect("groups").is_empty());
-    assert!(db.list_hosts(HostSort::default()).expect("hosts").is_empty());
+    assert!(
+        db.list_hosts(HostSort::default())
+            .expect("hosts")
+            .is_empty()
+    );
     assert!(db.verify_integrity().expect("integrity ok").ok);
 }
 

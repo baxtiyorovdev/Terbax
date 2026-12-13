@@ -26,8 +26,14 @@ fn sort_hosts_in_place(hosts: &mut [SshHost], sort: HostSort) {
                 .port
                 .cmp(&b.port)
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
-            HostSortField::CreatedAt => a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)),
-            HostSortField::UpdatedAt => a.updated_at.cmp(&b.updated_at).then_with(|| a.id.cmp(&b.id)),
+            HostSortField::CreatedAt => a
+                .created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.id.cmp(&b.id)),
+            HostSortField::UpdatedAt => a
+                .updated_at
+                .cmp(&b.updated_at)
+                .then_with(|| a.id.cmp(&b.id)),
             HostSortField::LastConnected => {
                 // Never-connected hosts always sort after connected hosts regardless of direction.
                 return match (a.last_connected_at, b.last_connected_at) {
@@ -288,11 +294,7 @@ impl HostRepository for InMemoryHostRepository {
         Ok(results)
     }
 
-    fn set_host_favorite(
-        &self,
-        host_id: &HostId,
-        favorite: bool,
-    ) -> Result<SshHost, StorageError> {
+    fn set_host_favorite(&self, host_id: &HostId, favorite: bool) -> Result<SshHost, StorageError> {
         let mut guard = self
             .hosts
             .write()
@@ -355,7 +357,10 @@ impl GroupRepository for InMemoryGroupRepository {
             .groups
             .write()
             .map_err(|_| StorageError::Backend("group repository lock poisoned".to_owned()))?;
-        if guard.iter().any(|g| g.id == group.id || g.name == group.name) {
+        if guard
+            .iter()
+            .any(|g| g.id == group.id || g.name == group.name)
+        {
             return Err(StorageError::AlreadyExists {
                 entity: "group",
                 id: group.id.0,
@@ -389,7 +394,10 @@ impl GroupRepository for InMemoryGroupRepository {
             .groups
             .write()
             .map_err(|_| StorageError::Backend("group repository lock poisoned".to_owned()))?;
-        if guard.iter().any(|g| g.id != group.id && g.name == group.name) {
+        if guard
+            .iter()
+            .any(|g| g.id != group.id && g.name == group.name)
+        {
             return Err(StorageError::AlreadyExists {
                 entity: "group",
                 id: group.name,
@@ -464,7 +472,10 @@ impl KeyMetadataRepository for InMemoryKeyMetadataRepository {
         Ok(guard.iter().find(|k| &k.id == id).cloned())
     }
 
-    fn get_key_by_fingerprint(&self, fingerprint: &str) -> Result<Option<SshKeyMetadata>, StorageError> {
+    fn get_key_by_fingerprint(
+        &self,
+        fingerprint: &str,
+    ) -> Result<Option<SshKeyMetadata>, StorageError> {
         let guard = self
             .keys
             .read()
@@ -571,10 +582,9 @@ impl InMemoryKnownHostsRepository {
 
 impl KnownHostsRepository for InMemoryKnownHostsRepository {
     fn list_known_hosts(&self) -> Result<Vec<KnownHostRecord>, StorageError> {
-        let guard = self
-            .records
-            .read()
-            .map_err(|_| StorageError::Backend("known_hosts repository lock poisoned".to_owned()))?;
+        let guard = self.records.read().map_err(|_| {
+            StorageError::Backend("known_hosts repository lock poisoned".to_owned())
+        })?;
         let mut out = guard.clone();
         out.sort_by(|a, b| {
             a.host_pattern
@@ -594,10 +604,9 @@ impl KnownHostsRepository for InMemoryKnownHostsRepository {
                 reason: "host_pattern, algorithm, and fingerprint must not be empty".to_owned(),
             });
         }
-        let mut guard = self
-            .records
-            .write()
-            .map_err(|_| StorageError::Backend("known_hosts repository lock poisoned".to_owned()))?;
+        let mut guard = self.records.write().map_err(|_| {
+            StorageError::Backend("known_hosts repository lock poisoned".to_owned())
+        })?;
         if let Some(existing) = guard
             .iter_mut()
             .find(|r| r.host_pattern == record.host_pattern && r.algorithm == record.algorithm)
@@ -610,10 +619,9 @@ impl KnownHostsRepository for InMemoryKnownHostsRepository {
     }
 
     fn remove_host(&self, host_pattern: &str) -> Result<(), StorageError> {
-        let mut guard = self
-            .records
-            .write()
-            .map_err(|_| StorageError::Backend("known_hosts repository lock poisoned".to_owned()))?;
+        let mut guard = self.records.write().map_err(|_| {
+            StorageError::Backend("known_hosts repository lock poisoned".to_owned())
+        })?;
         guard.retain(|r| r.host_pattern != host_pattern);
         Ok(())
     }

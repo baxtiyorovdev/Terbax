@@ -9,6 +9,7 @@
 //! real local storage — zero mock server data.
 
 mod server_adapter;
+mod sftp_adapter;
 mod terminal_adapter;
 
 use app_core::{AppController, AppServices, AppSnapshot};
@@ -35,9 +36,7 @@ use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use storage::{
-    GroupId, HostId, HostSort, KeyId as StorageKeyId, SqliteStorage,
-};
+use storage::{GroupId, HostId, HostSort, KeyId as StorageKeyId, SqliteStorage};
 use terminal_adapter::{
     DesktopTerminalAdapter, dispatch_ui_host_key_prompt, register_ui_terminal_adapter,
     unregister_ui_terminal_adapter,
@@ -179,6 +178,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 apply_snapshot(&win, &snap);
                 if section_index == 2 {
                     sync_keys_ui(&win, &controller.borrow(), &key_ui_state.borrow());
+                } else if section_index == 4 {
+                    sftp_adapter::on_section_shown(&win);
                 } else if section_index == 0 || section_index == 1 {
                     sync_server_ui(
                         &win,
@@ -325,8 +326,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     apply_snapshot(&win, &snap);
                 }
                 sync_keys_ui(&win, &controller.borrow(), &key_ui_state.borrow());
-                if !prepare_edit_server_form(&win, &controller.borrow(), &HostId(host_id.to_string()))
-                {
+                if !prepare_edit_server_form(
+                    &win,
+                    &controller.borrow(),
+                    &HostId(host_id.to_string()),
+                ) {
                     show_toast(&win, "Server no longer exists in storage", 2);
                 }
             }
@@ -460,13 +464,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|h| format!("`{}` ({}@{}:{})", h.name, h.username, h.hostname, h.port))
                 .unwrap_or_else(|| "this server".to_owned());
 
-            server_state.borrow_mut().pending_confirmation =
-                Some(PendingDeletion::Host(hid));
+            server_state.borrow_mut().pending_confirmation = Some(PendingDeletion::Host(hid));
             if let Some(win) = window_weak.upgrade() {
                 win.set_confirm_title("Delete Server".into());
                 win.set_confirm_message(
-                    format!("Permanently delete {label} and any saved password from local storage?")
-                        .into(),
+                    format!(
+                        "Permanently delete {label} and any saved password from local storage?"
+                    )
+                    .into(),
                 );
                 win.set_confirm_action_label("Delete Server".into());
                 win.set_confirm_destructive(true);
@@ -541,7 +546,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &terminal_adapter.borrow(),
                         &mut server_state.borrow_mut(),
                     );
-                    show_toast(&win, &format!("Cancelling connection to `{}`", conn.host_name), 0);
+                    show_toast(
+                        &win,
+                        &format!("Cancelling connection to `{}`", conn.host_name),
+                        0,
+                    );
                 }
             }
         });
@@ -575,7 +584,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 1 => {
                     if secret_str.is_empty() {
-                        win.set_auth_prompt_error("Passphrase is required to unlock this key.".into());
+                        win.set_auth_prompt_error(
+                            "Passphrase is required to unlock this key.".into(),
+                        );
                         return;
                     }
                     let kid = key_id.trim();
@@ -591,7 +602,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 2 => {
                     let kid = key_id.trim();
                     if kid.is_empty() {
-                        win.set_auth_prompt_error("Please select a managed SSH private key.".into());
+                        win.set_auth_prompt_error(
+                            "Please select a managed SSH private key.".into(),
+                        );
                         return;
                     }
                     let _ = controller
@@ -969,9 +982,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         win.set_import_key_content(contents.into());
                         win.set_import_key_error("".into());
                         if win.get_import_key_name().is_empty()
-                            && let Some(stem) = Path::new(trimmed)
-                                .file_name()
-                                .and_then(|s| s.to_str())
+                            && let Some(stem) =
+                                Path::new(trimmed).file_name().and_then(|s| s.to_str())
                         {
                             win.set_import_key_name(stem.into());
                         }
@@ -1031,10 +1043,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let controller = Rc::clone(&controller);
         let key_ui_state = Rc::clone(&key_ui_state);
         window.on_import_public_key(move |name, pub_line| {
-            let result = controller.borrow().import_public_key(ImportPublicKeyRequest {
-                label: name.to_string(),
-                public_key_openssh: pub_line.to_string(),
-            });
+            let result = controller
+                .borrow()
+                .import_public_key(ImportPublicKeyRequest {
+                    label: name.to_string(),
+                    public_key_openssh: pub_line.to_string(),
+                });
 
             if let Some(win) = window_weak.upgrade() {
                 match result {
@@ -1076,14 +1090,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(label_override.trim().to_owned())
             };
 
-            let result = controller
-                .borrow()
-                .import_key_encrypted_backup(ImportEncryptedBackupRequest {
-                    armored_backup: armored.to_string(),
-                    backup_passphrase: SecretBytes::from_string(backup_pass.to_string()),
-                    key_passphrase: key_pass_opt,
-                    label_override: label_opt,
-                });
+            let result =
+                controller
+                    .borrow()
+                    .import_key_encrypted_backup(ImportEncryptedBackupRequest {
+                        armored_backup: armored.to_string(),
+                        backup_passphrase: SecretBytes::from_string(backup_pass.to_string()),
+                        key_passphrase: key_pass_opt,
+                        label_override: label_opt,
+                    });
 
             if let Some(win) = window_weak.upgrade() {
                 win.set_import_key_passphrase("".into());
@@ -1173,11 +1188,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(win) = window_weak.upgrade() {
                 match ctrl.get_key(&SshKeyId(key_id.to_string())) {
                     Ok(Some(meta)) => match ctrl.copy_to_clipboard(&meta.fingerprint) {
-                        Ok(()) => show_toast(
-                            &win,
-                            &format!("Copied fingerprint {}", meta.fingerprint),
-                            1,
-                        ),
+                        Ok(()) => {
+                            show_toast(&win, &format!("Copied fingerprint {}", meta.fingerprint), 1)
+                        }
                         Err(err) => show_toast(&win, &format!("Clipboard unavailable: {err}"), 2),
                     },
                     Ok(None) => show_toast(&win, "SSH key not found", 2),
@@ -1191,9 +1204,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let controller = Rc::clone(&controller);
         window.on_open_export_key(move |key_id| {
             let ctrl = controller.borrow();
-            if let (Some(win), Ok(Some(meta))) =
-                (window_weak.upgrade(), ctrl.get_key(&SshKeyId(key_id.to_string())))
-            {
+            if let (Some(win), Ok(Some(meta))) = (
+                window_weak.upgrade(),
+                ctrl.get_key(&SshKeyId(key_id.to_string())),
+            ) {
                 let backend = ctrl
                     .secret_store_backend()
                     .map_or("Not configured", |b| b.display_name());
@@ -1223,55 +1237,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 match ctrl.export_public_key(&SshKeyId(key_id.to_string())) {
                     Ok(pub_key) => {
                         let content = format!("{pub_key}\n");
-                        match write_exported_file(Path::new(dest_path.trim()), content.as_bytes(), false) {
+                        match write_exported_file(
+                            Path::new(dest_path.trim()),
+                            content.as_bytes(),
+                            false,
+                        ) {
                             Ok(()) => {
-                                win.set_export_key_modal_open(false);
-                                show_toast(&win, &format!("Exported public key to `{}`", dest_path.trim()), 1);
-                            }
-                            Err(err) => win.set_export_key_error(err.into()),
-                        }
-                    }
-                    Err(err) => win.set_export_key_error(err.to_string().into()),
-                }
-            }
-        });
-    }
-    {
-        let window_weak = window.as_weak();
-        let controller = Rc::clone(&controller);
-        window.on_export_backup_key_file(move |key_id, dest_path, key_pass, backup_pass, confirmed| {
-            let ctrl = controller.borrow();
-            let confirmation = if confirmed {
-                PrivateKeyExportConfirmation::ExplicitlyConfirmed
-            } else {
-                PrivateKeyExportConfirmation::NotConfirmed
-            };
-            let key_pass_opt = if key_pass.is_empty() {
-                None
-            } else {
-                Some(SecretBytes::from_string(key_pass.to_string()))
-            };
-
-            let result = ctrl.export_key_encrypted_backup(ExportEncryptedBackupRequest {
-                key_id: SshKeyId(key_id.to_string()),
-                confirmation,
-                key_passphrase: key_pass_opt,
-                backup_passphrase: SecretBytes::from_string(backup_pass.to_string()),
-            });
-
-            if let Some(win) = window_weak.upgrade() {
-                win.set_export_key_passphrase("".into());
-                win.set_export_backup_passphrase("".into());
-                win.set_export_backup_passphrase_confirm("".into());
-                match result {
-                    Ok(armored) => {
-                        match write_exported_file(Path::new(dest_path.trim()), armored.as_bytes(), true) {
-                            Ok(()) => {
-                                win.set_export_risk_acknowledged(false);
                                 win.set_export_key_modal_open(false);
                                 show_toast(
                                     &win,
-                                    &format!("Saved encrypted key backup to `{}`", dest_path.trim()),
+                                    &format!("Exported public key to `{}`", dest_path.trim()),
                                     1,
                                 );
                             }
@@ -1286,57 +1261,115 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let window_weak = window.as_weak();
         let controller = Rc::clone(&controller);
-        window.on_export_private_key_file(move |key_id, dest_path, key_pass, format_idx, confirmed| {
-            let ctrl = controller.borrow();
-            let confirmation = if confirmed {
-                PrivateKeyExportConfirmation::ExplicitlyConfirmed
-            } else {
-                PrivateKeyExportConfirmation::NotConfirmed
-            };
-            let key_pass_opt = if key_pass.is_empty() {
-                None
-            } else {
-                Some(SecretBytes::from_string(key_pass.to_string()))
-            };
-            let mode = if format_idx == 1 {
-                PrivateKeyExportMode::Decrypted
-            } else {
-                PrivateKeyExportMode::AsStored
-            };
+        window.on_export_backup_key_file(
+            move |key_id, dest_path, key_pass, backup_pass, confirmed| {
+                let ctrl = controller.borrow();
+                let confirmation = if confirmed {
+                    PrivateKeyExportConfirmation::ExplicitlyConfirmed
+                } else {
+                    PrivateKeyExportConfirmation::NotConfirmed
+                };
+                let key_pass_opt = if key_pass.is_empty() {
+                    None
+                } else {
+                    Some(SecretBytes::from_string(key_pass.to_string()))
+                };
 
-            let result = ctrl.export_private_key(ExportPrivateKeyRequest {
-                key_id: SshKeyId(key_id.to_string()),
-                confirmation,
-                passphrase: key_pass_opt,
-                mode,
-            });
+                let result = ctrl.export_key_encrypted_backup(ExportEncryptedBackupRequest {
+                    key_id: SshKeyId(key_id.to_string()),
+                    confirmation,
+                    key_passphrase: key_pass_opt,
+                    backup_passphrase: SecretBytes::from_string(backup_pass.to_string()),
+                });
 
-            if let Some(win) = window_weak.upgrade() {
-                win.set_export_key_passphrase("".into());
-                match result {
-                    Ok(pem_secret) => {
-                        match write_exported_file(
-                            Path::new(dest_path.trim()),
-                            pem_secret.as_slice(),
-                            true,
-                        ) {
-                            Ok(()) => {
-                                win.set_export_risk_acknowledged(false);
-                                win.set_export_confirmation_phrase("".into());
-                                win.set_export_key_modal_open(false);
-                                show_toast(
-                                    &win,
-                                    &format!("Exported private key to `{}`", dest_path.trim()),
-                                    2,
-                                );
+                if let Some(win) = window_weak.upgrade() {
+                    win.set_export_key_passphrase("".into());
+                    win.set_export_backup_passphrase("".into());
+                    win.set_export_backup_passphrase_confirm("".into());
+                    match result {
+                        Ok(armored) => {
+                            match write_exported_file(
+                                Path::new(dest_path.trim()),
+                                armored.as_bytes(),
+                                true,
+                            ) {
+                                Ok(()) => {
+                                    win.set_export_risk_acknowledged(false);
+                                    win.set_export_key_modal_open(false);
+                                    show_toast(
+                                        &win,
+                                        &format!(
+                                            "Saved encrypted key backup to `{}`",
+                                            dest_path.trim()
+                                        ),
+                                        1,
+                                    );
+                                }
+                                Err(err) => win.set_export_key_error(err.into()),
                             }
-                            Err(err) => win.set_export_key_error(err.into()),
                         }
+                        Err(err) => win.set_export_key_error(err.to_string().into()),
                     }
-                    Err(err) => win.set_export_key_error(err.to_string().into()),
                 }
-            }
-        });
+            },
+        );
+    }
+    {
+        let window_weak = window.as_weak();
+        let controller = Rc::clone(&controller);
+        window.on_export_private_key_file(
+            move |key_id, dest_path, key_pass, format_idx, confirmed| {
+                let ctrl = controller.borrow();
+                let confirmation = if confirmed {
+                    PrivateKeyExportConfirmation::ExplicitlyConfirmed
+                } else {
+                    PrivateKeyExportConfirmation::NotConfirmed
+                };
+                let key_pass_opt = if key_pass.is_empty() {
+                    None
+                } else {
+                    Some(SecretBytes::from_string(key_pass.to_string()))
+                };
+                let mode = if format_idx == 1 {
+                    PrivateKeyExportMode::Decrypted
+                } else {
+                    PrivateKeyExportMode::AsStored
+                };
+
+                let result = ctrl.export_private_key(ExportPrivateKeyRequest {
+                    key_id: SshKeyId(key_id.to_string()),
+                    confirmation,
+                    passphrase: key_pass_opt,
+                    mode,
+                });
+
+                if let Some(win) = window_weak.upgrade() {
+                    win.set_export_key_passphrase("".into());
+                    match result {
+                        Ok(pem_secret) => {
+                            match write_exported_file(
+                                Path::new(dest_path.trim()),
+                                pem_secret.as_slice(),
+                                true,
+                            ) {
+                                Ok(()) => {
+                                    win.set_export_risk_acknowledged(false);
+                                    win.set_export_confirmation_phrase("".into());
+                                    win.set_export_key_modal_open(false);
+                                    show_toast(
+                                        &win,
+                                        &format!("Exported private key to `{}`", dest_path.trim()),
+                                        2,
+                                    );
+                                }
+                                Err(err) => win.set_export_key_error(err.into()),
+                            }
+                        }
+                        Err(err) => win.set_export_key_error(err.to_string().into()),
+                    }
+                }
+            },
+        );
     }
     {
         let window_weak = window.as_weak();
@@ -1421,7 +1454,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let server_state = Rc::clone(&server_state);
         window.on_unlock_encrypted_vault(move |passphrase| {
             let pass = SecretBytes::from_string(passphrase.to_string());
-            let result = controller.borrow().unlock_or_initialize_encrypted_vault(&pass);
+            let result = controller
+                .borrow()
+                .unlock_or_initialize_encrypted_vault(&pass);
             if let Some(win) = window_weak.upgrade() {
                 win.set_unlock_vault_passphrase("".into());
                 win.set_unlock_vault_passphrase_confirm("".into());
@@ -1922,34 +1957,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Deferred SFTP & Import/Export notices
-    {
-        let window_weak = window.as_weak();
-        window.on_sftp_upload(move || {
-            if let Some(win) = window_weak.upgrade() {
-                show_toast(&win, "SFTP transport is scheduled for a future phase", 0);
-            }
-        });
-    }
-    {
-        let window_weak = window.as_weak();
-        window.on_sftp_download(move || {
-            if let Some(win) = window_weak.upgrade() {
-                show_toast(&win, "SFTP transport is scheduled for a future phase", 0);
-            }
-        });
-    }
-    {
-        window.on_sftp_entry_clicked(move |_| {});
-    }
-    {
-        let window_weak = window.as_weak();
-        window.on_sftp_pane_action(move |_| {
-            if let Some(win) = window_weak.upgrade() {
-                show_toast(&win, "SFTP transport is scheduled for a future phase", 0);
-            }
-        });
-    }
+    // SFTP file manager
+    sftp_adapter::install(&window, Rc::clone(&controller));
+
+    // Deferred Import/Export notices
     {
         let window_weak = window.as_weak();
         window.on_export_archive(move || {
@@ -2035,7 +2046,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 &terminal_adapter.borrow(),
                                 &mut server_state.borrow_mut(),
                             );
-                            show_toast(&win, "Deleted server group (servers moved to Unassigned)", 2);
+                            show_toast(
+                                &win,
+                                "Deleted server group (servers moved to Unassigned)",
+                                2,
+                            );
                         }
                         Err(err) => {
                             show_toast(&win, &format!("Failed to delete group: {err}"), 2);
@@ -2043,7 +2058,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Some(PendingDeletion::Key(key_id)) => {
-                    match controller.borrow().delete_ssh_key(&SshKeyId(key_id.clone())) {
+                    match controller
+                        .borrow()
+                        .delete_ssh_key(&SshKeyId(key_id.clone()))
+                    {
                         Ok(()) => {
                             if key_ui_state.borrow().selected_key_id.as_deref()
                                 == Some(key_id.as_str())
@@ -2058,11 +2076,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 &terminal_adapter.borrow(),
                                 &mut server_state.borrow_mut(),
                             );
-                            show_toast(
-                                &win,
-                                "Deleted SSH key from secure storage and database",
-                                2,
-                            );
+                            show_toast(&win, "Deleted SSH key from secure storage and database", 2);
                         }
                         Err(err) => {
                             show_toast(&win, &format!("Failed to delete SSH key: {err}"), 2);
@@ -2086,6 +2100,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     window.run()?;
     terminal_adapter.borrow_mut().manager.close_all();
+    sftp_adapter::unregister();
     unregister_ui_server_context();
     unregister_ui_terminal_adapter();
     Ok(())
@@ -2124,7 +2139,9 @@ fn sync_keys_ui(window: &MainWindow, controller: &AppController, ui_state: &KeyU
     window.set_encrypted_vault_exists(controller.encrypted_vault_exists());
 
     let keys = controller.list_keys().unwrap_or_default();
-    let hosts = controller.list_hosts(HostSort::default()).unwrap_or_default();
+    let hosts = controller
+        .list_hosts(HostSort::default())
+        .unwrap_or_default();
 
     let ui_keys: Vec<SshKeyItem> = keys
         .iter()

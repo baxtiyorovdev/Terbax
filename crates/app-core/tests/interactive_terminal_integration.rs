@@ -146,9 +146,8 @@ impl russh::server::Handler for TerminalTestHandler {
         };
         session.channel_success(channel)?;
         // Send OSC 2 title + ANSI colored greeting prompt
-        let banner = format!(
-            "\x1b]2;terbax-test-shell-{shell_num}\x07\x1b[1;32mterbax@test\x1b[0m:~$ "
-        );
+        let banner =
+            format!("\x1b]2;terbax-test-shell-{shell_num}\x07\x1b[1;32mterbax@test\x1b[0m:~$ ");
         session.data(channel, CryptoVec::from_slice(banner.as_bytes()))?;
         Ok(())
     }
@@ -184,7 +183,10 @@ impl russh::server::Handler for TerminalTestHandler {
                                 );
                                 session.data(channel, CryptoVec::from_slice(line.as_bytes()))?;
                                 if i == 400
-                                    && self.state.disconnect_mid_stream.swap(false, Ordering::AcqRel)
+                                    && self
+                                        .state
+                                        .disconnect_mid_stream
+                                        .swap(false, Ordering::AcqRel)
                                 {
                                     // Abruptly disconnect in the middle of streaming output!
                                     session.disconnect(
@@ -206,9 +208,7 @@ impl russh::server::Handler for TerminalTestHandler {
                             session.close(channel)?;
                         }
                         other => {
-                            let reply = format!(
-                                "\x1b[33mran:\x1b[0m {other}\r\nterbax@test:~$ "
-                            );
+                            let reply = format!("\x1b[33mran:\x1b[0m {other}\r\nterbax@test:~$ ");
                             session.data(channel, CryptoVec::from_slice(reply.as_bytes()))?;
                         }
                     }
@@ -392,7 +392,10 @@ async fn interactive_ssh_pty_input_resize_large_output_and_disconnect_recovery()
         panic!("Ctrl+C must encode to SendBytes([0x03])");
     }
     assert!(
-        wait_until(Duration::from_secs(3), || session.visible_text().contains("^C")).await,
+        wait_until(Duration::from_secs(3), || session
+            .visible_text()
+            .contains("^C"))
+        .await,
         "Ctrl+C echo did not appear"
     );
 
@@ -473,7 +476,10 @@ async fn interactive_ssh_pty_input_resize_large_output_and_disconnect_recovery()
     {
         let t = server.telemetry.lock().unwrap();
         assert_eq!(t.shell_count, 2);
-        assert!(t.pty_requests.contains(&("xterm-256color".to_owned(), 110, 32)));
+        assert!(
+            t.pty_requests
+                .contains(&("xterm-256color".to_owned(), 110, 32))
+        );
     }
 
     // Verify post-reconnect interactive command works

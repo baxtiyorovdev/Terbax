@@ -42,11 +42,7 @@ impl KeyModifiers {
         if self.meta {
             bits |= 8;
         }
-        if bits == 0 {
-            None
-        } else {
-            Some(bits + 1)
-        }
+        if bits == 0 { None } else { Some(bits + 1) }
     }
 }
 

@@ -28,15 +28,17 @@ use ssh_core::{
     AuthCredentials, ConnectionState, HostKeyDecision, HostKeyPromptHandler,
     HostKeyVerificationRequest,
 };
-use ssh_keys::{GenerateKeyRequest, ImportPublicKeyRequest, KeyAlgorithm, generate_ed25519_keypair};
+use ssh_keys::{
+    GenerateKeyRequest, ImportPublicKeyRequest, KeyAlgorithm, generate_ed25519_keypair,
+};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use storage::{
     AuthenticationMethod, HostQuery, HostSort, HostSortField, KeyId, SortDirection, SqliteStorage,
@@ -800,13 +802,8 @@ async fn unknown_host_rejection_surfaces_meaningful_error_without_opening_tab() 
         prompt_count: Arc::clone(&prompt_count),
     });
 
-    let services = AppServices::with_sqlite_and_keys(
-        test_platform(),
-        sqlite,
-        secret_store,
-        None,
-    )
-    .with_host_key_prompt_handler(reject_handler);
+    let services = AppServices::with_sqlite_and_keys(test_platform(), sqlite, secret_store, None)
+        .with_host_key_prompt_handler(reject_handler);
     let controller = AppController::new(services);
 
     let srv = start_test_ssh(
@@ -843,5 +840,10 @@ async fn unknown_host_rejection_surfaces_meaningful_error_without_opening_tab() 
     assert_eq!(prompt_count.load(Ordering::Acquire), 1);
     let details = classify_connection_error(&err);
     assert_eq!(details.kind, ConnectionFailureKind::UnknownHost);
-    assert!(controller.list_known_hosts().expect("known hosts").is_empty());
+    assert!(
+        controller
+            .list_known_hosts()
+            .expect("known hosts")
+            .is_empty()
+    );
 }

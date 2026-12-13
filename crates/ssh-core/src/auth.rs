@@ -318,9 +318,9 @@ impl AuthCredentials {
                 Ok(Arc::new(PrivateKeyAuthProvider::from_pem(pem, passphrase)))
             }
             Self::Agent => Ok(Arc::new(UnsupportedAuthProvider::new("agent"))),
-            Self::KeyboardInteractive => {
-                Ok(Arc::new(UnsupportedAuthProvider::new("keyboard-interactive")))
-            }
+            Self::KeyboardInteractive => Ok(Arc::new(UnsupportedAuthProvider::new(
+                "keyboard-interactive",
+            ))),
         }
     }
 }
@@ -329,7 +329,9 @@ fn map_ssh_key_error(err: SshKeyError) -> SshError {
     match err {
         SshKeyError::PassphraseRequired => SshError::PassphraseRequired,
         SshKeyError::InvalidPassphrase => SshError::InvalidPassphrase,
-        SshKeyError::NotFound(id) => SshError::KeyLoadFailed(format!("managed key `{id}` not found")),
+        SshKeyError::NotFound(id) => {
+            SshError::KeyLoadFailed(format!("managed key `{id}` not found"))
+        }
         SshKeyError::PublicKeyOnly(label) => SshError::KeyLoadFailed(format!(
             "key `{label}` is public-only and has no private key for authentication"
         )),
@@ -347,9 +349,9 @@ pub(crate) fn decode_private_key_pem(
     pem: &SecretBytes,
     passphrase: Option<&SecretBytes>,
 ) -> Result<ResolvedAuth, SshError> {
-    let pem_str = pem
-        .as_str()
-        .map_err(|_| SshError::KeyLoadFailed("private key material is not valid UTF-8".to_owned()))?;
+    let pem_str = pem.as_str().map_err(|_| {
+        SshError::KeyLoadFailed("private key material is not valid UTF-8".to_owned())
+    })?;
 
     let pass_str = match passphrase {
         Some(secret) => Some(secret.as_str().map_err(|_| SshError::InvalidPassphrase)?),

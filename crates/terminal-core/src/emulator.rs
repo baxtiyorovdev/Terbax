@@ -125,11 +125,19 @@ impl VtTerminal {
     }
 
     /// Starts or updates a text selection using viewport `(col, row)` coordinates.
-    pub fn set_viewport_selection(&mut self, start_col: u16, start_row: u16, end_col: u16, end_row: u16) {
+    pub fn set_viewport_selection(
+        &mut self,
+        start_col: u16,
+        start_row: u16,
+        end_col: u16,
+        end_row: u16,
+    ) {
         let max_col = self.state.size.cols.saturating_sub(1);
         let max_row = self.state.size.rows.saturating_sub(1);
         let anchor = GridPoint {
-            line: self.buffer.viewport_to_absolute_line(start_row.min(max_row)),
+            line: self
+                .buffer
+                .viewport_to_absolute_line(start_row.min(max_row)),
             col: start_col.min(max_col),
         };
         let end = GridPoint {
@@ -188,7 +196,8 @@ impl TerminalEmulator for VtTerminal {
         if bytes.is_empty() {
             return Ok(Vec::new());
         }
-        self.parser.advance(&mut self.state, &mut self.buffer, bytes);
+        self.parser
+            .advance(&mut self.state, &mut self.buffer, bytes);
         Ok(self.state.drain_events())
     }
 
