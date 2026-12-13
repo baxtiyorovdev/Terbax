@@ -14,7 +14,7 @@ Lightweight, cross-platform SSH client built in Rust with [Slint](https://slint.
 │   └── desktop/               # Desktop Slint application shell (`terbax-desktop` -> `terbax`)
 └── crates/
     ├── app-core/              # UI-independent application controller & service registry
-    ├── backup/                # Offline encrypted backup export/import contracts
+    ├── backup/                # Offline .sshx backup export/import (encrypted, transactional restore)
     ├── crypto/                # Symmetric cipher, KDF, and redacted secret abstractions
     ├── platform/              # OS abstraction traits (paths, secret store, clipboard)
     ├── sftp-core/             # SFTP client (russh-sftp over ssh-core sessions), transfers, path safety
@@ -74,3 +74,4 @@ cargo run --release -p terbax-desktop
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Crate boundaries, dependency graph, UI decoupling, build profile rationale, and Android/iOS readiness.
 - [ROADMAP.md](ROADMAP.md) — Phased implementation plan from Phase 1 foundation through desktop and mobile releases.
+- [docs/BACKUP_FORMAT.md](docs/BACKUP_FORMAT.md) — The `.sshx` backup format: container layout, versioning, encryption, validation, and restore semantics.

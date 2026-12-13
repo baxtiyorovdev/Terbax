@@ -246,6 +246,26 @@ impl SqliteTransaction<'_> {
     pub fn save_settings(&mut self, settings: &AppSettings) -> Result<(), StorageError> {
         save_settings_in_tx(&self.tx, settings)
     }
+
+    /// Updates a group (name and description) inside the active transaction.
+    pub fn update_group(&mut self, group: SshGroup) -> Result<SshGroup, StorageError> {
+        update_group_in_tx(&self.tx, group)
+    }
+
+    /// Updates key metadata inside the active transaction.
+    pub fn update_key(&mut self, key: SshKeyMetadata) -> Result<SshKeyMetadata, StorageError> {
+        update_key_in_tx(&self.tx, key)
+    }
+
+    /// Updates a host (including replacing its tags) inside the active transaction.
+    pub fn update_host(&mut self, host: SshHost) -> Result<SshHost, StorageError> {
+        update_host_in_tx(&self.tx, host)
+    }
+
+    /// Records (or replaces) a trusted known-host fingerprint inside the active transaction.
+    pub fn trust_host(&mut self, record: &KnownHostRecord) -> Result<(), StorageError> {
+        trust_host_on_conn(&self.tx, record)
+    }
 }
 
 fn configure_and_verify_connection(
@@ -520,6 +540,148 @@ fn insert_host(tx: &Transaction<'_>, mut host: SshHost) -> Result<SshHost, Stora
     Ok(host)
 }
 
+fn update_host_in_tx(tx: &Transaction<'_>, mut host: SshHost) -> Result<SshHost, StorageError> {
+    host.validate()?;
+    host.tags = normalize_tags(&host.tags);
+
+    let affected = tx
+        .execute(
+            r#"
+                UPDATE hosts
+                SET name = ?2,
+                    hostname = ?3,
+                    port = ?4,
+                    username = ?5,
+                    authentication_method = ?6,
+                    key_id = ?7,
+                    group_id = ?8,
+                    notes = ?9,
+                    favorite = ?10,
+                    last_connected_at = ?11,
+                    updated_at = ?12
+                WHERE id = ?1
+                "#,
+            params![
+                host.id.0,
+                host.name,
+                host.hostname,
+                i64::from(host.port),
+                host.username,
+                host.authentication_method.as_str(),
+                host.key_id.as_ref().map(|k| k.0.as_str()),
+                host.group_id.as_ref().map(|g| g.0.as_str()),
+                host.notes,
+                i64::from(u8::from(host.favorite)),
+                host.last_connected_at,
+                host.updated_at,
+            ],
+        )
+        .map_err(|err| map_sqlite_error(err, "host", &host.id.0))?;
+
+    if affected == 0 {
+        return Err(StorageError::NotFound {
+            entity: "host",
+            id: host.id.0,
+        });
+    }
+
+    tx.execute(
+        "DELETE FROM host_tags WHERE host_id = ?1",
+        params![host.id.0],
+    )
+    .map_err(|err| map_sqlite_error(err, "host_tag", &host.id.0))?;
+
+    for tag in &host.tags {
+        tx.execute(
+            "INSERT INTO host_tags (host_id, tag) VALUES (?1, ?2)",
+            params![host.id.0, tag],
+        )
+        .map_err(|err| map_sqlite_error(err, "host_tag", tag))?;
+    }
+
+    Ok(host)
+}
+
+fn update_group_in_tx(tx: &Transaction<'_>, group: SshGroup) -> Result<SshGroup, StorageError> {
+    group.validate()?;
+    let affected = tx
+        .execute(
+            "UPDATE groups SET name = ?2, description = ?3 WHERE id = ?1",
+            params![group.id.0, group.name, group.description],
+        )
+        .map_err(|err| map_sqlite_error(err, "group", &group.id.0))?;
+    if affected == 0 {
+        return Err(StorageError::NotFound {
+            entity: "group",
+            id: group.id.0,
+        });
+    }
+    Ok(group)
+}
+
+fn update_key_in_tx(
+    tx: &Transaction<'_>,
+    key: SshKeyMetadata,
+) -> Result<SshKeyMetadata, StorageError> {
+    key.validate()?;
+    let affected = tx
+        .execute(
+            r#"
+                UPDATE ssh_keys
+                SET name = ?2,
+                    key_type = ?3,
+                    fingerprint = ?4,
+                    public_key = ?5,
+                    comment = ?6,
+                    key_bits = ?7,
+                    has_private_key = ?8,
+                    passphrase_protected = ?9
+                WHERE id = ?1
+                "#,
+            params![
+                key.id.0,
+                key.name,
+                key.key_type.as_str(),
+                key.fingerprint,
+                key.public_key,
+                key.comment,
+                i64::from(key.key_bits),
+                i64::from(u8::from(key.has_private_key)),
+                i64::from(u8::from(key.passphrase_protected)),
+            ],
+        )
+        .map_err(|err| map_sqlite_error(err, "ssh_key", &key.id.0))?;
+    if affected == 0 {
+        return Err(StorageError::NotFound {
+            entity: "ssh_key",
+            id: key.id.0,
+        });
+    }
+    Ok(key)
+}
+
+fn trust_host_on_conn(conn: &Connection, record: &KnownHostRecord) -> Result<(), StorageError> {
+    if record.host_pattern.trim().is_empty()
+        || record.algorithm.trim().is_empty()
+        || record.fingerprint.trim().is_empty()
+    {
+        return Err(StorageError::InvalidRecord {
+            field: "known_host",
+            reason: "host_pattern, algorithm, and fingerprint must not be empty".to_owned(),
+        });
+    }
+    conn.execute(
+        r#"
+        INSERT INTO known_hosts (host_pattern, algorithm, fingerprint)
+        VALUES (?1, ?2, ?3)
+        ON CONFLICT(host_pattern, algorithm) DO UPDATE SET fingerprint = excluded.fingerprint
+        "#,
+        params![record.host_pattern, record.algorithm, record.fingerprint],
+    )
+    .map_err(|err| map_sqlite_error(err, "known_host", &record.host_pattern))?;
+    Ok(())
+}
+
 fn delete_host_in_tx(tx: &Transaction<'_>, id: &HostId) -> Result<(), StorageError> {
     let affected = tx
         .execute("DELETE FROM hosts WHERE id = ?1", params![id.0])
@@ -763,70 +925,12 @@ impl HostRepository for SqliteStorage {
         Ok(hosts)
     }
 
-    fn update_host(&self, mut host: SshHost) -> Result<SshHost, StorageError> {
-        host.validate()?;
-        host.tags = normalize_tags(&host.tags);
-
+    fn update_host(&self, host: SshHost) -> Result<SshHost, StorageError> {
         let mut conn = self.lock_conn()?;
         let tx = conn
             .transaction()
             .map_err(|err| StorageError::TransactionFailed(err.to_string()))?;
-
-        let affected = tx
-            .execute(
-                r#"
-                UPDATE hosts
-                SET name = ?2,
-                    hostname = ?3,
-                    port = ?4,
-                    username = ?5,
-                    authentication_method = ?6,
-                    key_id = ?7,
-                    group_id = ?8,
-                    notes = ?9,
-                    favorite = ?10,
-                    last_connected_at = ?11,
-                    updated_at = ?12
-                WHERE id = ?1
-                "#,
-                params![
-                    host.id.0,
-                    host.name,
-                    host.hostname,
-                    i64::from(host.port),
-                    host.username,
-                    host.authentication_method.as_str(),
-                    host.key_id.as_ref().map(|k| k.0.as_str()),
-                    host.group_id.as_ref().map(|g| g.0.as_str()),
-                    host.notes,
-                    i64::from(u8::from(host.favorite)),
-                    host.last_connected_at,
-                    host.updated_at,
-                ],
-            )
-            .map_err(|err| map_sqlite_error(err, "host", &host.id.0))?;
-
-        if affected == 0 {
-            return Err(StorageError::NotFound {
-                entity: "host",
-                id: host.id.0,
-            });
-        }
-
-        tx.execute(
-            "DELETE FROM host_tags WHERE host_id = ?1",
-            params![host.id.0],
-        )
-        .map_err(|err| map_sqlite_error(err, "host_tag", &host.id.0))?;
-
-        for tag in &host.tags {
-            tx.execute(
-                "INSERT INTO host_tags (host_id, tag) VALUES (?1, ?2)",
-                params![host.id.0, tag],
-            )
-            .map_err(|err| map_sqlite_error(err, "host_tag", tag))?;
-        }
-
+        let host = update_host_in_tx(&tx, host)?;
         tx.commit()
             .map_err(|err| StorageError::TransactionFailed(err.to_string()))?;
 
@@ -1160,23 +1264,11 @@ impl GroupRepository for SqliteStorage {
     }
 
     fn update_group(&self, group: SshGroup) -> Result<SshGroup, StorageError> {
-        group.validate()?;
         let mut conn = self.lock_conn()?;
         let tx = conn
             .transaction()
             .map_err(|err| StorageError::TransactionFailed(err.to_string()))?;
-        let affected = tx
-            .execute(
-                "UPDATE groups SET name = ?2, description = ?3 WHERE id = ?1",
-                params![group.id.0, group.name, group.description],
-            )
-            .map_err(|err| map_sqlite_error(err, "group", &group.id.0))?;
-        if affected == 0 {
-            return Err(StorageError::NotFound {
-                entity: "group",
-                id: group.id.0,
-            });
-        }
+        let group = update_group_in_tx(&tx, group)?;
         tx.commit()
             .map_err(|err| StorageError::TransactionFailed(err.to_string()))?;
         Ok(group)
@@ -1343,44 +1435,11 @@ impl KeyMetadataRepository for SqliteStorage {
     }
 
     fn update_key(&self, key: SshKeyMetadata) -> Result<SshKeyMetadata, StorageError> {
-        key.validate()?;
         let mut conn = self.lock_conn()?;
         let tx = conn
             .transaction()
             .map_err(|err| StorageError::TransactionFailed(err.to_string()))?;
-        let affected = tx
-            .execute(
-                r#"
-                UPDATE ssh_keys
-                SET name = ?2,
-                    key_type = ?3,
-                    fingerprint = ?4,
-                    public_key = ?5,
-                    comment = ?6,
-                    key_bits = ?7,
-                    has_private_key = ?8,
-                    passphrase_protected = ?9
-                WHERE id = ?1
-                "#,
-                params![
-                    key.id.0,
-                    key.name,
-                    key.key_type.as_str(),
-                    key.fingerprint,
-                    key.public_key,
-                    key.comment,
-                    i64::from(key.key_bits),
-                    i64::from(u8::from(key.has_private_key)),
-                    i64::from(u8::from(key.passphrase_protected)),
-                ],
-            )
-            .map_err(|err| map_sqlite_error(err, "ssh_key", &key.id.0))?;
-        if affected == 0 {
-            return Err(StorageError::NotFound {
-                entity: "ssh_key",
-                id: key.id.0,
-            });
-        }
+        let key = update_key_in_tx(&tx, key)?;
         tx.commit()
             .map_err(|err| StorageError::TransactionFailed(err.to_string()))?;
         Ok(key)
@@ -1533,26 +1592,8 @@ impl KnownHostsRepository for SqliteStorage {
     }
 
     fn trust_host(&self, record: KnownHostRecord) -> Result<(), StorageError> {
-        if record.host_pattern.trim().is_empty()
-            || record.algorithm.trim().is_empty()
-            || record.fingerprint.trim().is_empty()
-        {
-            return Err(StorageError::InvalidRecord {
-                field: "known_host",
-                reason: "host_pattern, algorithm, and fingerprint must not be empty".to_owned(),
-            });
-        }
         let conn = self.lock_conn()?;
-        conn.execute(
-            r#"
-            INSERT INTO known_hosts (host_pattern, algorithm, fingerprint)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(host_pattern, algorithm) DO UPDATE SET fingerprint = excluded.fingerprint
-            "#,
-            params![record.host_pattern, record.algorithm, record.fingerprint],
-        )
-        .map_err(|err| map_sqlite_error(err, "known_host", &record.host_pattern))?;
-        Ok(())
+        trust_host_on_conn(&conn, &record)
     }
 
     fn remove_host(&self, host_pattern: &str) -> Result<(), StorageError> {

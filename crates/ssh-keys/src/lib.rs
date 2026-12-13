@@ -18,11 +18,12 @@ mod manager;
 pub use backup::{BACKUP_ARMOR_BEGIN, BACKUP_ARMOR_END};
 pub use codec::{
     MIN_RSA_KEY_BITS, ParsedPublicKey, ValidatedPrivateKey, compute_sha256_fingerprint,
-    generate_ed25519_keypair, parse_and_validate_private_key, parse_public_key,
-    reencrypt_private_key_pem, unlock_private_key_pem, verify_private_key_passphrase,
+    generate_ed25519_keypair, inspect_private_key_pem, parse_and_validate_private_key,
+    parse_public_key, reencrypt_private_key_pem, unlock_private_key_pem,
+    verify_private_key_passphrase,
 };
 pub use error::SshKeyError;
-pub use manager::{SSH_KEY_SECRET_SERVICE, SshKeyManager};
+pub use manager::{SSH_KEY_SECRET_SERVICE, SshKeyManager, private_key_secret_account};
 
 use crypto::SecretBytes;
 use platform::SecretStoreBackend;

@@ -23,6 +23,13 @@ use storage::{
 /// Service namespace under which Terbax stores SSH private keys in [`SecureSecretStore`].
 pub const SSH_KEY_SECRET_SERVICE: &str = "terbax.ssh-keys";
 
+/// Returns the [`SecureSecretStore`] account name under which the private key for `id`
+/// is stored (service [`SSH_KEY_SECRET_SERVICE`]).
+#[must_use]
+pub fn private_key_secret_account(id: &KeyId) -> String {
+    format!("ssh-key:{}", id.0)
+}
+
 /// Concrete SSH key manager separating public metadata (SQLite) from private key
 /// material ([`SecureSecretStore`]).
 pub struct SshKeyManager {
@@ -75,7 +82,7 @@ impl SshKeyManager {
     }
 
     fn secret_account(id: &KeyId) -> String {
-        format!("ssh-key:{}", id.0)
+        private_key_secret_account(id)
     }
 
     fn generate_key_id() -> Result<KeyId, SshKeyError> {

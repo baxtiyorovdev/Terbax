@@ -52,7 +52,7 @@ import { TerminalPage } from "pages/terminal_page.slint";
 import { SftpPage, SftpUi } from "pages/sftp_page.slint";
 import { SftpNameDialog } from "components/sftp_dialogs.slint";
 import { SettingsPage } from "pages/settings_page.slint";
-import { ImportExportPage } from "pages/import_export_page.slint";
+import { BackupRestorePage, BackupUi, BackupPickItem } from "pages/backup_restore_page.slint";
 
 export {
     Theme,
@@ -70,6 +70,8 @@ export {
     SftpTargetItem,
     TransferItem,
     SftpUi,
+    BackupUi,
+    BackupPickItem,
 }
 
 export component MainWindow inherits Window {
@@ -344,10 +346,6 @@ export component MainWindow inherits Window {
     callback submit-connect-ssh(string, string, string, string, int, string, string, string);
     callback host-key-decision(int);
 
-    // Import/Export callbacks
-    callback export-archive();
-    callback import-archive();
-    callback import-ssh-config(string);
     callback confirm-dialog-accepted();
     callback show-toast(string, int);
 
@@ -566,11 +564,11 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Settings sub-navigation tabs (Preferences | Import / Export)
+                // Settings sub-navigation tabs (Preferences | Backup & Restore)
                 if root.active-section-index == 5 : TabBar {
                     tabs: [
                         { id: "prefs", label: "Preferences", subtitle: "", status: -1, closable: false },
-                        { id: "io", label: "Import / Export", subtitle: "", status: -1, closable: false },
+                        { id: "backup", label: "Backup & Restore", subtitle: "", status: -1, closable: false },
                     ];
                     active-index: root.settings-subview;
                     touch-friendly: root.is-compact;
@@ -867,18 +865,12 @@ export component MainWindow inherits Window {
                         scrollback-limit-changed(limit) => { root.terminal-scrollback-limit-changed(limit); }
                     }
 
-                    // 5.1 Import / Export
-                    if root.active-section-index == 5 && root.settings-subview == 1 : ImportExportPage {
+                    // 5.1 Backup & Restore
+                    if root.active-section-index == 5 && root.settings-subview == 1 : BackupRestorePage {
                         width: 100%;
                         height: 100%;
-                        host-count: root.total-host-count;
-                        group-count: root.groups.length;
-                        key-count: root.ssh-keys.length;
                         compact: root.is-compact;
                         back-clicked => { root.settings-subview = 0; }
-                        export-archive-clicked => { root.export-archive(); }
-                        import-archive-clicked => { root.import-archive(); }
-                        import-ssh-config-clicked(path) => { root.import-ssh-config(path); }
                     }
                 }
 

@@ -1,85 +1,95 @@
-//! Encrypted backup export/import interfaces.
+//! Offline backup and restore for Terbax using the versioned `.sshx` archive format.
 //!
-//! Backups are designed to work offline via portable encrypted archives so
-//! Terbax does not require any external cloud backend or account service.
+//! Terbax has no backend, cloud sync, or accounts: users move configuration between
+//! devices by exporting a `.sshx` file and importing it elsewhere. Everything here works
+//! without network access.
+//!
+//! # Overview
+//! - **Format** ([`format`]): a ZIP-compatible container with a stored `mimetype` first
+//!   entry, a versioned `manifest.json` listing every entry with its size and SHA-256,
+//!   and JSON data entries (`hosts.json`, `groups.json`, `preferences.json`,
+//!   `keys/index.json`, `keys/private/*.key`, `metadata/known_hosts.json`).
+//!   See `docs/BACKUP_FORMAT.md`.
+//! - **Encryption**: password-protected backups place the whole data archive inside
+//!   `payload.enc`, sealed with Argon2id (random 256-bit salt) + XChaCha20-Poly1305
+//!   (random 192-bit nonce) via [`crypto::seal_with_passphrase`]; the outer manifest is
+//!   bound as associated data.
+//! - **Export** ([`ExportOptions`]): full backup, settings, all/selected servers, groups,
+//!   SSH key metadata; private keys only with explicit consent and only when encrypted.
+//! - **Import**: [`BackupService::open`] validates the container (limits, path safety),
+//!   decrypts, validates all JSON and SSH keys; [`BackupService::preview`] shows conflicts;
+//!   [`BackupService::restore`] applies a [`RestoreSelection`] atomically.
 
-use crypto::{CryptoError, SecretBytes};
-use storage::StorageError;
-use thiserror::Error;
+mod archive;
+mod container;
+mod error;
+mod export;
+pub mod format;
+mod manager;
+mod model;
+mod restore;
+mod store;
 
-/// Errors returned by backup export and restore operations.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum BackupError {
-    /// Archive header or format version could not be read or is unsupported.
-    #[error("unsupported or corrupt backup archive: {0}")]
-    InvalidArchive(String),
+pub use archive::{ArchiveInfo, ArchivedKey, BackupArchive};
+pub use crypto::KdfParams;
+pub use error::BackupError;
+pub use export::{
+    BackupPassword, ExportOptions, ExportedBackup, GroupScope, HostScope, KeyScope, KnownHostScope,
+    PrivateKeyPolicy,
+};
+pub use format::{
+    ArchiveLimits, BACKUP_FILE_EXTENSION, ContentsSummary, EncryptionInfo, ExportKind,
+    FORMAT_VERSION, MIN_PASSWORD_CHARS, READER_VERSION, validate_backup_file_name,
+};
+pub use manager::{BackupManager, read_backup_file, write_backup_file};
+pub use restore::{
+    ConflictResolution, GroupConflict, GroupPreview, HostConflict, HostPreview, ImportPreview,
+    KeyConflict, KeyPreview, KnownHostPreview, RestoreProgress, RestoreReport, RestoreSelection,
+    SettingsPreview,
+};
+pub use ssh_keys::PrivateKeyExportConfirmation;
+pub use store::{LocalState, RestoreOp, RestoreStore, apply_op};
 
-    /// Cryptographic failure while sealing or opening a backup bundle.
-    #[error(transparent)]
-    Crypto(#[from] CryptoError),
+use crypto::SecretBytes;
+use std::ops::ControlFlow;
 
-    /// Storage failure while reading or restoring records.
-    #[error(transparent)]
-    Storage(#[from] StorageError),
-
-    /// Backup functionality is intentionally deferred beyond Phase 1.
-    #[error("backup operation not yet implemented: {0}")]
-    NotImplemented(&'static str),
-}
-
-/// Selects which data categories are included in a backup archive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BackupScope {
-    /// Include saved host profiles.
-    pub include_hosts: bool,
-    /// Include trusted known hosts.
-    pub include_known_hosts: bool,
-    /// Include application settings.
-    pub include_settings: bool,
-    /// Include SSH key metadata (private keys require explicit opt-in).
-    pub include_key_metadata: bool,
-}
-
-impl Default for BackupScope {
-    fn default() -> Self {
-        Self {
-            include_hosts: true,
-            include_known_hosts: true,
-            include_settings: true,
-            include_key_metadata: false,
-        }
-    }
-}
-
-/// Summary metadata embedded in a backup archive header.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackupManifest {
-    /// Archive schema version.
-    pub format_version: u16,
-    /// UNIX timestamp (seconds) when the archive was created.
-    pub created_at_epoch_secs: u64,
-    /// Number of host profiles included in the archive.
-    pub host_count: usize,
-    /// Whether the payload is authenticated and encrypted.
-    pub encrypted: bool,
-}
-
-/// Service interface for creating and restoring portable encrypted backups.
+/// Offline backup service contract consumed by `app-core`.
 pub trait BackupService: Send + Sync {
-    /// Exports selected application state into an encrypted byte bundle.
-    fn export_bundle(
-        &self,
-        scope: BackupScope,
-        passphrase: &SecretBytes,
-    ) -> Result<Vec<u8>, BackupError>;
+    /// Builds a `.sshx` archive from current local data.
+    fn export(&self, options: &ExportOptions) -> Result<ExportedBackup, BackupError>;
 
-    /// Reads manifest metadata from a backup archive without mutating local storage.
-    fn inspect_bundle(&self, archive: &[u8]) -> Result<BackupManifest, BackupError>;
+    /// Reads non-secret archive information without a password and without decrypting.
+    fn inspect(&self, bytes: &[u8]) -> Result<ArchiveInfo, BackupError>;
 
-    /// Restores records from an encrypted backup archive.
-    fn import_bundle(
+    /// Validates, decrypts (when `password` is given for encrypted archives), and parses
+    /// an archive. Never modifies local data.
+    fn open(
         &self,
-        archive: &[u8],
-        passphrase: &SecretBytes,
-    ) -> Result<BackupManifest, BackupError>;
+        bytes: &[u8],
+        password: Option<&SecretBytes>,
+    ) -> Result<BackupArchive, BackupError>;
+
+    /// Computes what a restore would do, including conflicts, without modifying anything.
+    fn preview(&self, archive: &BackupArchive) -> Result<ImportPreview, BackupError>;
+
+    /// Restores `selection` from `archive` atomically, reporting progress. Returning
+    /// [`ControlFlow::Break`] from `progress` cancels and rolls back everything.
+    fn restore_with_progress(
+        &self,
+        archive: &BackupArchive,
+        selection: &RestoreSelection,
+        progress: &mut dyn FnMut(RestoreProgress) -> ControlFlow<()>,
+    ) -> Result<RestoreReport, BackupError>;
+
+    /// Restores `selection` from `archive` atomically.
+    fn restore(
+        &self,
+        archive: &BackupArchive,
+        selection: &RestoreSelection,
+    ) -> Result<RestoreReport, BackupError> {
+        self.restore_with_progress(archive, selection, &mut |_| ControlFlow::Continue(()))
+    }
+
+    /// Limits applied when reading archives.
+    fn limits(&self) -> ArchiveLimits;
 }

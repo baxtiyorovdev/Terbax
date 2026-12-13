@@ -244,6 +244,25 @@ pub fn parse_and_validate_private_key(
     }
 }
 
+/// Parses an OpenSSH private key PEM (passphrase-protected or not) **without decrypting it**
+/// and returns its public metadata plus whether the key is passphrase-protected.
+///
+/// The OpenSSH container stores the public key in the clear, so this works for encrypted
+/// keys without the passphrase. Used to validate private keys carried in backup archives
+/// against their recorded fingerprints.
+pub fn inspect_private_key_pem(pem: &SecretBytes) -> Result<(ParsedPublicKey, bool), SshKeyError> {
+    if pem.is_empty() {
+        return Err(SshKeyError::InvalidFormat(
+            "private key input is empty".to_owned(),
+        ));
+    }
+    let parsed = PrivateKey::from_openssh(pem.as_slice()).map_err(|err| {
+        SshKeyError::InvalidFormat(format!("invalid or corrupted OpenSSH private key: {err}"))
+    })?;
+    let public = extract_public_metadata(parsed.public_key())?;
+    Ok((public, parsed.is_encrypted()))
+}
+
 /// Unlocks a stored OpenSSH private key PEM, returning the decrypted OpenSSH PEM bytes.
 pub fn unlock_private_key_pem(
     stored_pem: &SecretBytes,

@@ -1,0 +1,772 @@
+import { Theme } from "../theme.slint";
+import { AppButton } from "../components/button.slint";
+import { AppTextInput } from "../components/text_input.slint";
+
+// One selectable row in an export or import list.
+export struct BackupPickItem {
+    id: string,
+    title: string,
+    subtitle: string,
+    selected: bool,
+    // Short badge text (e.g. "Duplicate ID", "Private key") and its tone:
+    // 0 none, 1 neutral, 2 warning, 3 danger.
+    badge: string,
+    badge-kind: int,
+    // Conflict resolution: -1 not applicable, 0 skip, 1 overwrite, 2 keep both.
+    resolution: int,
+}
+
+// Bridge between the Rust backup adapter and the declarative Backup & Restore page.
+// All validation, cryptography, and storage logic lives in Rust (`backup` crate).
+export global BackupUi {
+    // ---- Export -------------------------------------------------------------
+    // 0 full, 1 all servers, 2 selected servers, 3 server groups, 4 SSH keys, 5 settings
+    in-out property <int> export-mode: 0;
+    in property <[BackupPickItem]> export-hosts: [];
+    in property <[BackupPickItem]> export-groups: [];
+    in property <int> export-selected-hosts: 0;
+    in property <int> export-selected-groups: 0;
+    in-out property <bool> include-private-keys: false;
+    in-out property <bool> private-key-consent: false;
+    in-out property <bool> encrypt: true;
+    in-out property <string> export-password: "";
+    in-out property <string> export-password-confirm: "";
+    in-out property <string> export-path: "";
+    in property <string> export-error: "";
+    in property <string> export-result: "";
+    in property <bool> export-overwrite-pending: false;
+
+    callback export-clicked(bool);
+    callback toggle-export-host(int);
+    callback toggle-export-group(int);
+    callback select-all-export(int, bool);
+    callback refresh-export-lists();
+
+    // ---- Import -------------------------------------------------------------
+    in-out property <string> import-path: "";
+    in-out property <string> import-password: "";
+    in property <bool> import-needs-password: false;
+    in property <string> import-error: "";
+    in property <string> import-notice: "";
+    in property <bool> import-loaded: false;
+    in property <string> import-title: "";
+    in property <string> import-details: "";
+    in property <string> import-warnings: "";
+    in property <int> import-conflict-count: 0;
+    in property <[BackupPickItem]> import-hosts: [];
+    in property <[BackupPickItem]> import-groups: [];
+    in property <[BackupPickItem]> import-keys: [];
+    in property <int> import-known-hosts-count: 0;
+    in property <int> import-known-hosts-conflicts: 0;
+    in property <bool> import-has-settings: false;
+    in property <bool> import-settings-differ: false;
+    in property <int> import-private-key-count: 0;
+    in-out property <bool> import-known-hosts: true;
+    in-out property <bool> import-settings: false;
+    in-out property <bool> import-private-keys: true;
+    in property <bool> restore-confirm-pending: false;
+    in property <string> restore-confirm-message: "";
+    in property <string> restore-result: "";
+    in property <string> restore-error: "";
+
+    callback open-backup-clicked();
+    callback toggle-import-item(int, int);
+    callback cycle-resolution(int, int);
+    callback select-all-import(int, bool);
+    callback restore-clicked(bool);
+    callback cancel-restore-confirm();
+    callback clear-import();
+}
+
+component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 30px;
+    min-width: chip-text.preferred-width + 20px;
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.accent-soft : (touch.has-hover ? Theme.bg-hover : Theme.bg-input);
+    border-width: 1px;
+    border-color: root.active ? Theme.border-focus : Theme.border-subtle;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    chip-text := Text {
+        text: root.label;
+        color: root.active ? Theme.accent-text : Theme.text-secondary;
+        font-size: Theme.font-xs;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component CheckOption inherits Rectangle {
+    in property <string> label;
+    in property <string> detail: "";
+    in property <bool> danger: false;
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+
+    min-height: 30px;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if root.enabled { root.checked = !root.checked; }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: 2px;
+            border-radius: Theme.radius-xs;
+            border-width: 1px;
+            border-color: root.checked ? (root.danger ? Theme.status-error : Theme.border-focus) : Theme.border-strong;
+            background: root.checked ? (root.danger ? Theme.status-error-soft : Theme.accent-soft) : Theme.bg-input;
+
+            Text {
+                text: root.checked ? "✓" : "";
+                color: root.danger ? Theme.status-error : Theme.accent-text;
+                font-size: Theme.font-2xs;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            spacing: 1px;
+
+            Text {
+                text: root.label;
+                color: root.danger && root.checked ? Theme.status-error : Theme.text-primary;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+
+            if root.detail != "" : Text {
+                text: root.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component PickRow inherits Rectangle {
+    in property <BackupPickItem> item;
+    callback toggled();
+    callback resolution-clicked();
+
+    min-height: 40px;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover ? Theme.bg-hover : transparent;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 10px;
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-xs;
+            border-width: 1px;
+            border-color: root.item.selected ? Theme.border-focus : Theme.border-strong;
+            background: root.item.selected ? Theme.accent-soft : Theme.bg-input;
+
+            Text {
+                text: root.item.selected ? "✓" : "";
+                color: Theme.accent-text;
+                font-size: Theme.font-2xs;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+
+            Text {
+                text: root.item.title;
+                color: Theme.text-primary;
+                font-size: Theme.font-sm;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            if root.item.subtitle != "" : Text {
+                text: root.item.subtitle;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+        }
+
+        if root.item.badge != "" : Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 20px;
+            width: badge-text.preferred-width + 14px;
+            border-radius: Theme.radius-xs;
+            background: root.item.badge-kind == 3 ? Theme.status-error-soft
+                : root.item.badge-kind == 2 ? Theme.status-connecting-soft
+                : Theme.bg-surface-elevated;
+
+            badge-text := Text {
+                text: root.item.badge;
+                color: root.item.badge-kind == 3 ? Theme.status-error
+                    : root.item.badge-kind == 2 ? Theme.status-connecting
+                    : Theme.text-secondary;
+                font-size: Theme.font-2xs;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.item.resolution >= 0 : Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 24px;
+            width: 92px;
+            border-radius: Theme.radius-xs;
+            border-width: 1px;
+            border-color: root.item.resolution == 1 ? Theme.status-error : Theme.border-subtle;
+            background: res-touch.has-hover ? Theme.bg-hover : Theme.bg-input;
+
+            res-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.resolution-clicked(); }
+            }
+
+            Text {
+                text: root.item.resolution == 1 ? "Overwrite ▾"
+                    : root.item.resolution == 2 ? "Keep both ▾"
+                    : "Skip ▾";
+                color: root.item.resolution == 1 ? Theme.status-error : Theme.text-secondary;
+                font-size: Theme.font-2xs;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <string> heading;
+    in property <string> description: "";
+
+    background: Theme.bg-surface;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    border-radius: Theme.radius-md;
+
+    VerticalLayout {
+        padding: Theme.space-lg;
+        spacing: Theme.space-md;
+
+        Text {
+            text: root.heading;
+            color: Theme.text-muted;
+            font-size: Theme.font-2xs;
+            font-weight: 700;
+        }
+
+        if root.description != "" : Text {
+            text: root.description;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        @children
+    }
+}
+
+component SectionHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <int> kind;
+    callback select-all(int, bool);
+
+    spacing: Theme.space-xs;
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.title;
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+
+    AppButton {
+        label: "All";
+        variant: "ghost";
+        size: "sm";
+        clicked => { root.select-all(root.kind, true); }
+    }
+
+    AppButton {
+        label: "None";
+        variant: "ghost";
+        size: "sm";
+        clicked => { root.select-all(root.kind, false); }
+    }
+}
+
+component Message inherits Rectangle {
+    in property <string> text;
+    // 1 info / success, 2 warning, 3 error
+    in property <int> kind: 1;
+
+    visible: root.text != "";
+    height: root.text == "" ? 0px : msg.preferred-height + 16px;
+    border-radius: Theme.radius-sm;
+    background: root.kind == 3 ? Theme.status-error-soft
+        : root.kind == 2 ? Theme.status-connecting-soft
+        : Theme.status-online-soft;
+
+    msg := Text {
+        x: 10px;
+        width: parent.width - 20px;
+        text: root.text;
+        color: root.kind == 3 ? Theme.status-error
+            : root.kind == 2 ? Theme.status-connecting
+            : Theme.status-online;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+        vertical-alignment: center;
+    }
+}
+
+export component BackupRestorePage inherits Flickable {
+    in property <bool> compact: false;
+
+    callback back-clicked();
+
+    content-height: body.preferred-height;
+
+    body := VerticalLayout {
+        width: parent.width;
+        padding: root.compact ? Theme.space-md : Theme.space-lg;
+        spacing: Theme.space-lg;
+
+        HorizontalLayout {
+            alignment: space-between;
+
+            VerticalLayout {
+                spacing: 2px;
+
+                Text {
+                    text: "Backup & Restore";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-lg;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "Move servers, groups, keys and settings between devices with offline .sshx files. No account or internet connection needed.";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+            }
+
+            AppButton {
+                label: "← Settings";
+                variant: "ghost";
+                size: "sm";
+                touch-friendly: root.compact;
+                clicked => { root.back-clicked(); }
+            }
+        }
+
+        // ================================================================ EXPORT
+        Card {
+            heading: "EXPORT BACKUP";
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: start;
+
+                Chip { label: "Full backup"; active: BackupUi.export-mode == 0; clicked => { BackupUi.export-mode = 0; } }
+                Chip { label: "All servers"; active: BackupUi.export-mode == 1; clicked => { BackupUi.export-mode = 1; } }
+                Chip { label: "Selected servers"; active: BackupUi.export-mode == 2; clicked => { BackupUi.export-mode = 2; BackupUi.refresh-export-lists(); } }
+                Chip { label: "Server groups"; active: BackupUi.export-mode == 3; clicked => { BackupUi.export-mode = 3; BackupUi.refresh-export-lists(); } }
+                Chip { label: "SSH keys"; active: BackupUi.export-mode == 4; clicked => { BackupUi.export-mode = 4; } }
+                Chip { label: "Settings"; active: BackupUi.export-mode == 5; clicked => { BackupUi.export-mode = 5; } }
+            }
+
+            Text {
+                text: BackupUi.export-mode == 0 ? "Everything: servers, groups, SSH key metadata, trusted host keys and preferences."
+                    : BackupUi.export-mode == 1 ? "All saved servers with their groups, key metadata and trusted host keys."
+                    : BackupUi.export-mode == 2 ? "Only the servers you tick below, with their groups and key metadata."
+                    : BackupUi.export-mode == 3 ? "The groups you tick below together with their member servers."
+                    : BackupUi.export-mode == 4 ? "SSH key names, public keys and fingerprints. Private keys only if you opt in below."
+                    : "Application preferences (theme, terminal font, scrollback, defaults).";
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+
+            if BackupUi.export-mode == 2 : VerticalLayout {
+                spacing: 2px;
+
+                SectionHeader {
+                    title: "SERVERS (" + BackupUi.export-selected-hosts + " selected)";
+                    kind: 0;
+                    select-all(kind, on) => { BackupUi.select-all-export(kind, on); }
+                }
+
+                if BackupUi.export-hosts.length == 0 : Text {
+                    text: "No saved servers.";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                }
+
+                for item[i] in BackupUi.export-hosts : PickRow {
+                    item: item;
+                    toggled => { BackupUi.toggle-export-host(i); }
+                }
+            }
+
+            if BackupUi.export-mode == 3 : VerticalLayout {
+                spacing: 2px;
+
+                SectionHeader {
+                    title: "GROUPS (" + BackupUi.export-selected-groups + " selected)";
+                    kind: 1;
+                    select-all(kind, on) => { BackupUi.select-all-export(kind, on); }
+                }
+
+                if BackupUi.export-groups.length == 0 : Text {
+                    text: "No server groups.";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                }
+
+                for item[i] in BackupUi.export-groups : PickRow {
+                    item: item;
+                    toggled => { BackupUi.toggle-export-group(i); }
+                }
+            }
+
+            if BackupUi.export-mode != 5 : VerticalLayout {
+                spacing: Theme.space-xs;
+
+                CheckOption {
+                    label: "Include private SSH keys";
+                    detail: "Off by default. Requires a password-protected backup.";
+                    danger: true;
+                    checked <=> BackupUi.include-private-keys;
+                }
+
+                if BackupUi.include-private-keys : Rectangle {
+                    border-radius: Theme.radius-sm;
+                    background: Theme.status-error-soft;
+                    height: consent.preferred-height + 16px;
+
+                    consent := CheckOption {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        label: "I understand that anyone with this file and its password can use my private keys.";
+                        danger: true;
+                        checked <=> BackupUi.private-key-consent;
+                    }
+                }
+            }
+
+            CheckOption {
+                label: "Protect with a password (recommended)";
+                detail: "Argon2id + XChaCha20-Poly1305. Without the password the backup cannot be opened.";
+                checked <=> BackupUi.encrypt;
+            }
+
+            if BackupUi.encrypt : HorizontalLayout {
+                spacing: Theme.space-sm;
+
+                AppTextInput {
+                    label: "Password (8+ characters)";
+                    password: true;
+                    text <=> BackupUi.export-password;
+                    touch-friendly: root.compact;
+                }
+
+                AppTextInput {
+                    label: "Confirm password";
+                    password: true;
+                    text <=> BackupUi.export-password-confirm;
+                    error-text: BackupUi.export-password-confirm != "" && BackupUi.export-password != BackupUi.export-password-confirm ? "Passwords do not match" : "";
+                    touch-friendly: root.compact;
+                }
+            }
+
+            AppTextInput {
+                label: "Save to";
+                text <=> BackupUi.export-path;
+                placeholder: "~/terbax-backup.sshx";
+                monospace: true;
+                helper: "Must end with .sshx. Files are written with owner-only permissions.";
+                touch-friendly: root.compact;
+            }
+
+            Message { text: BackupUi.export-error; kind: 3; }
+            Message { text: BackupUi.export-result; kind: 1; }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.space-sm;
+
+                if BackupUi.export-overwrite-pending : AppButton {
+                    label: "Replace existing file";
+                    variant: "danger";
+                    touch-friendly: root.compact;
+                    clicked => { BackupUi.export-clicked(true); }
+                }
+
+                AppButton {
+                    label: BackupUi.export-mode == 2 ? "Export selected servers"
+                        : BackupUi.export-mode == 4 ? "Export SSH keys"
+                        : "Export backup";
+                    variant: "primary";
+                    touch-friendly: root.compact;
+                    clicked => { BackupUi.export-clicked(false); }
+                }
+            }
+        }
+
+        // ================================================================ IMPORT
+        Card {
+            heading: "IMPORT / RESTORE BACKUP";
+            description: "Open a .sshx file to preview its contents. Nothing changes until you press Restore; existing data is never replaced without confirmation.";
+
+            AppTextInput {
+                label: "Backup file";
+                text <=> BackupUi.import-path;
+                placeholder: "~/terbax-backup.sshx";
+                monospace: true;
+                touch-friendly: root.compact;
+                accepted => { BackupUi.open-backup-clicked(); }
+            }
+
+            if BackupUi.import-needs-password : AppTextInput {
+                label: "Backup password";
+                password: true;
+                text <=> BackupUi.import-password;
+                touch-friendly: root.compact;
+                accepted => { BackupUi.open-backup-clicked(); }
+            }
+
+            Message { text: BackupUi.import-notice; kind: 2; }
+            Message { text: BackupUi.import-error; kind: 3; }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.space-sm;
+
+                if BackupUi.import-loaded : AppButton {
+                    label: "Close";
+                    variant: "ghost";
+                    touch-friendly: root.compact;
+                    clicked => { BackupUi.clear-import(); }
+                }
+
+                AppButton {
+                    label: BackupUi.import-needs-password ? "Unlock & preview" : "Open & preview";
+                    variant: BackupUi.import-loaded ? "secondary" : "primary";
+                    touch-friendly: root.compact;
+                    clicked => { BackupUi.open-backup-clicked(); }
+                }
+            }
+        }
+
+        // ================================================================ PREVIEW
+        if BackupUi.import-loaded : Card {
+            heading: "PREVIEW";
+
+            VerticalLayout {
+                spacing: 2px;
+
+                Text {
+                    text: BackupUi.import-title;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-md;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: BackupUi.import-details;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+
+            Message {
+                text: BackupUi.import-conflict-count > 0
+                    ? BackupUi.import-conflict-count + " item(s) conflict with existing data. Conflicts are skipped unless you choose Overwrite or Keep both."
+                    : "";
+                kind: 2;
+            }
+            Message { text: BackupUi.import-warnings; kind: 2; }
+
+            if BackupUi.import-hosts.length > 0 : VerticalLayout {
+                spacing: 2px;
+
+                SectionHeader {
+                    title: "SERVERS";
+                    kind: 0;
+                    select-all(kind, on) => { BackupUi.select-all-import(kind, on); }
+                }
+
+                for item[i] in BackupUi.import-hosts : PickRow {
+                    item: item;
+                    toggled => { BackupUi.toggle-import-item(0, i); }
+                    resolution-clicked => { BackupUi.cycle-resolution(0, i); }
+                }
+            }
+
+            if BackupUi.import-groups.length > 0 : VerticalLayout {
+                spacing: 2px;
+
+                SectionHeader {
+                    title: "GROUPS";
+                    kind: 1;
+                    select-all(kind, on) => { BackupUi.select-all-import(kind, on); }
+                }
+
+                for item[i] in BackupUi.import-groups : PickRow {
+                    item: item;
+                    toggled => { BackupUi.toggle-import-item(1, i); }
+                    resolution-clicked => { BackupUi.cycle-resolution(1, i); }
+                }
+            }
+
+            if BackupUi.import-keys.length > 0 : VerticalLayout {
+                spacing: 2px;
+
+                SectionHeader {
+                    title: "SSH KEYS";
+                    kind: 2;
+                    select-all(kind, on) => { BackupUi.select-all-import(kind, on); }
+                }
+
+                for item[i] in BackupUi.import-keys : PickRow {
+                    item: item;
+                    toggled => { BackupUi.toggle-import-item(2, i); }
+                    resolution-clicked => { BackupUi.cycle-resolution(2, i); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: Theme.space-xs;
+
+                if BackupUi.import-private-key-count > 0 : CheckOption {
+                    label: "Restore " + BackupUi.import-private-key-count + " private key(s) into secure storage";
+                    checked <=> BackupUi.import-private-keys;
+                }
+
+                if BackupUi.import-known-hosts-count > 0 : CheckOption {
+                    label: "Trust " + BackupUi.import-known-hosts-count + " known host key(s)";
+                    detail: BackupUi.import-known-hosts-conflicts > 0
+                        ? BackupUi.import-known-hosts-conflicts + " differ from keys you already trust; those are kept unchanged."
+                        : "";
+                    checked <=> BackupUi.import-known-hosts;
+                }
+
+                if BackupUi.import-has-settings : CheckOption {
+                    label: "Restore application settings";
+                    detail: BackupUi.import-settings-differ
+                        ? "Replaces your current preferences (asks for confirmation)."
+                        : "Identical to your current preferences.";
+                    danger: BackupUi.import-settings-differ;
+                    checked <=> BackupUi.import-settings;
+                }
+            }
+
+            if BackupUi.restore-confirm-pending : Rectangle {
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.status-error;
+                background: Theme.status-error-soft;
+                height: confirm-body.preferred-height;
+
+                confirm-body := VerticalLayout {
+                    padding: Theme.space-md;
+                    spacing: Theme.space-sm;
+
+                    Text {
+                        text: "Confirm overwrite";
+                        color: Theme.status-error;
+                        font-size: Theme.font-sm;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: "This restore will replace: " + BackupUi.restore-confirm-message + ". The change is applied in a single transaction.";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: Theme.space-sm;
+
+                        AppButton {
+                            label: "Cancel";
+                            variant: "ghost";
+                            size: "sm";
+                            clicked => { BackupUi.cancel-restore-confirm(); }
+                        }
+
+                        AppButton {
+                            label: "Overwrite & restore";
+                            variant: "danger";
+                            size: "sm";
+                            clicked => { BackupUi.restore-clicked(true); }
+                        }
+                    }
+                }
+            }
+
+            Message { text: BackupUi.restore-result; kind: 1; }
+            Message { text: BackupUi.restore-error; kind: 3; }
+
+            HorizontalLayout {
+                alignment: end;
+
+                AppButton {
+                    label: "Restore backup";
+                    variant: "primary";
+                    touch-friendly: root.compact;
+                    clicked => { BackupUi.restore-clicked(false); }
+                }
+            }
+        }
+    }
+}
