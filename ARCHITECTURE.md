@@ -48,7 +48,7 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
 | `crates/ssh-keys` | SSH key metadata, import/generate requests, and `KeyStore` trait | `crypto` |
 | `crates/ssh-core` | Connection request/state models and `SshEngine` trait | `ssh-keys`, `terminal-core` |
 | `crates/sftp-core` | SFTP client over `ssh-core` subsystem channels (`russh-sftp`), validated `RemotePath`, entry metadata, streaming upload/download engine, and `SftpManager` (per-session channel cache + transfer queue) | `ssh-core` |
-| `crates/backup` | Portable offline encrypted backup manifest, scope, and `BackupService` trait | `crypto`, `storage` |
+| `crates/backup` | Offline `.sshx` backups: validated ZIP container, `TBX1`-encrypted payloads, export scopes with private-key consent, import preview/conflict planning, and atomic restore (`BackupService`, `BackupManager`, `RestoreStore`). Format spec: [docs/BACKUP_FORMAT.md](docs/BACKUP_FORMAT.md) | `crypto`, `platform`, `ssh-keys`, `storage` |
 | `crates/app-core` | UI-independent controller, navigation model, service registry (`AppServices`), and immutable view-model snapshots (`AppSnapshot`) | `backup`, `platform`, `sftp-core`, `ssh-core`, `ssh-keys`, `storage`, `terminal-core` |
 | `apps/desktop` | Thin Slint desktop binary (`terbax`) binding desktop platform services and UI callbacks to `app-core` | `app-core`, `platform`, `storage` |
 

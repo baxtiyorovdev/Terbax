@@ -8,6 +8,7 @@
 //! declarative callbacks. All displayed server and group data comes exclusively from
 //! real local storage — zero mock server data.
 
+mod backup_adapter;
 mod server_adapter;
 mod sftp_adapter;
 mod terminal_adapter;
@@ -1960,38 +1961,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // SFTP file manager
     sftp_adapter::install(&window, Rc::clone(&controller));
 
-    // Deferred Import/Export notices
+    // Backup & Restore (offline .sshx archives)
     {
-        let window_weak = window.as_weak();
-        window.on_export_archive(move || {
-            if let Some(win) = window_weak.upgrade() {
-                show_toast(
-                    &win,
-                    "Use SSH Keys → Export to create encrypted portable key backups",
-                    0,
+        let controller_for_refresh = Rc::clone(&controller);
+        let key_ui_state = Rc::clone(&key_ui_state);
+        let terminal_adapter = Rc::clone(&terminal_adapter);
+        let on_data_changed: backup_adapter::DataChangedFn = Rc::new(move |win: &MainWindow| {
+            let ctrl = controller_for_refresh.borrow();
+            sync_keys_ui(win, &ctrl, &key_ui_state.borrow());
+            if let Ok(settings) = ctrl.load_settings() {
+                win.set_terminal_font_family(settings.terminal_font.clone().into());
+                win.set_terminal_font_size(i32::from(settings.terminal_font_size));
+                let _ = terminal_adapter.borrow_mut().set_scrollback_limit(
+                    win,
+                    &ctrl,
+                    settings.scrollback_limit,
                 );
             }
+            drop(ctrl);
+            server_adapter::dispatch_ui_server_refresh(win);
         });
-    }
-    {
-        let window_weak = window.as_weak();
-        window.on_import_archive(move || {
-            if let Some(win) = window_weak.upgrade() {
-                show_toast(
-                    &win,
-                    "Use SSH Keys → Import Key → Encrypted Backup to restore key backups",
-                    0,
-                );
-            }
-        });
-    }
-    {
-        let window_weak = window.as_weak();
-        window.on_import_ssh_config(move |path| {
-            if let Some(win) = window_weak.upgrade() {
-                show_toast(&win, &format!("SSH config import planned for {path}"), 0);
-            }
-        });
+        backup_adapter::install(&window, Rc::clone(&controller), on_data_changed);
     }
 
     // ========================================================================

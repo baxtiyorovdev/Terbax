@@ -23,7 +23,10 @@ pub use terminal_session::{
     TerminalSessionManager, TerminalSessionStatus, TerminalTabSummary,
 };
 
-use backup::BackupService;
+use backup::{
+    ArchiveInfo, BackupArchive, BackupError, BackupManager, BackupService, ExportOptions,
+    ExportedBackup, ImportPreview, RestoreProgress, RestoreReport, RestoreSelection, RestoreStore,
+};
 use core::fmt;
 use crypto::SecretBytes;
 use platform::{
@@ -41,6 +44,7 @@ use ssh_keys::{
     ImportEncryptedBackupRequest, ImportKeyRequest, ImportPublicKeyRequest, KeyId as SshKeyId,
     KeyMetadata, KeyStore, SshKeyError, SshKeyManager,
 };
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 use storage::{
@@ -82,6 +86,10 @@ pub enum AppError {
     /// SFTP error propagated from `sftp-core`.
     #[error(transparent)]
     Sftp(#[from] SftpError),
+
+    /// Offline backup/restore error propagated from `backup`.
+    #[error(transparent)]
+    Backup(#[from] BackupError),
 
     /// Required service was not configured in [`AppServices`].
     #[error("service not configured: {0}")]
@@ -224,7 +232,7 @@ pub struct AppServices {
     pub clipboard: Option<Arc<dyn ClipboardService>>,
     /// SFTP manager multiplexing SFTP channels over live SSH sessions on the shared runtime.
     pub sftp: Option<Arc<SftpManager>>,
-    /// Optional encrypted backup service (wired in a subsequent phase).
+    /// Offline `.sshx` backup/restore service (configured for SQLite-backed storage).
     pub backup: Option<Arc<dyn BackupService>>,
 }
 
@@ -262,6 +270,10 @@ impl AppServices {
             .map(|m| Arc::clone(m) as Arc<dyn SshEngine>);
 
         let sftp = Self::build_sftp_manager(ssh_manager.as_ref());
+        let backup: Arc<dyn BackupService> = Arc::new(BackupManager::new(
+            Arc::clone(&storage) as Arc<dyn RestoreStore>,
+            None,
+        ));
         Self {
             platform,
             hosts: Arc::clone(&storage) as Arc<dyn HostRepository>,
@@ -276,7 +288,7 @@ impl AppServices {
             encrypted_vault: None,
             clipboard: None,
             sftp,
-            backup: None,
+            backup: Some(backup),
         }
     }
 
@@ -305,6 +317,10 @@ impl AppServices {
             .map(|m| Arc::clone(m) as Arc<dyn SshEngine>);
 
         let sftp = Self::build_sftp_manager(ssh_manager.as_ref());
+        let backup: Arc<dyn BackupService> = Arc::new(BackupManager::new(
+            Arc::clone(&storage) as Arc<dyn RestoreStore>,
+            Some(Arc::clone(&secret_store)),
+        ));
         Self {
             platform,
             hosts: Arc::clone(&storage) as Arc<dyn HostRepository>,
@@ -319,7 +335,7 @@ impl AppServices {
             encrypted_vault: None,
             clipboard,
             sftp,
-            backup: None,
+            backup: Some(backup),
         }
     }
 
@@ -759,6 +775,64 @@ impl AppController {
         request: ImportEncryptedBackupRequest,
     ) -> Result<KeyMetadata, AppError> {
         Ok(self.key_store()?.import_encrypted_backup(request)?)
+    }
+
+    fn backup_service(&self) -> Result<&dyn BackupService, AppError> {
+        self.services
+            .backup
+            .as_deref()
+            .ok_or(AppError::ServiceUnavailable("backup & restore"))
+    }
+
+    /// Returns `true` if offline backup & restore is available.
+    #[must_use]
+    pub fn has_backup_service(&self) -> bool {
+        self.services.backup.is_some()
+    }
+
+    /// Builds a `.sshx` backup archive according to `options`.
+    pub fn export_backup(&self, options: &ExportOptions) -> Result<ExportedBackup, AppError> {
+        Ok(self.backup_service()?.export(options)?)
+    }
+
+    /// Reads non-secret information from a backup without a password.
+    pub fn inspect_backup(&self, bytes: &[u8]) -> Result<ArchiveInfo, AppError> {
+        Ok(self.backup_service()?.inspect(bytes)?)
+    }
+
+    /// Validates, decrypts, and parses a backup archive without modifying local data.
+    pub fn open_backup(
+        &self,
+        bytes: &[u8],
+        password: Option<&SecretBytes>,
+    ) -> Result<BackupArchive, AppError> {
+        Ok(self.backup_service()?.open(bytes, password)?)
+    }
+
+    /// Computes the import preview (records and conflicts) for an opened archive.
+    pub fn preview_backup(&self, archive: &BackupArchive) -> Result<ImportPreview, AppError> {
+        Ok(self.backup_service()?.preview(archive)?)
+    }
+
+    /// Restores `selection` from `archive` atomically.
+    pub fn restore_backup(
+        &self,
+        archive: &BackupArchive,
+        selection: &RestoreSelection,
+    ) -> Result<RestoreReport, AppError> {
+        Ok(self.backup_service()?.restore(archive, selection)?)
+    }
+
+    /// Restores atomically while reporting progress; [`ControlFlow::Break`] cancels.
+    pub fn restore_backup_with_progress(
+        &self,
+        archive: &BackupArchive,
+        selection: &RestoreSelection,
+        progress: &mut dyn FnMut(RestoreProgress) -> ControlFlow<()>,
+    ) -> Result<RestoreReport, AppError> {
+        Ok(self
+            .backup_service()?
+            .restore_with_progress(archive, selection, progress)?)
     }
 
     /// Renames a managed SSH key's display label.

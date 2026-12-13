@@ -15,6 +15,7 @@ workspace = true
 
 [dependencies]
 app-core.workspace = true
+backup.workspace = true
 crypto.workspace = true
 platform.workspace = true
 sftp-core.workspace = true

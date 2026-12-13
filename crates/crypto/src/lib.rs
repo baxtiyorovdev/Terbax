@@ -45,6 +45,9 @@ const ENVELOPE_HEADER_LEN: usize = 76;
 /// Poly1305 authentication tag length in bytes.
 const POLY1305_TAG_LEN: usize = 16;
 
+/// Total bytes a `TBX1` envelope adds to a plaintext (header + authentication tag).
+pub const ENVELOPE_OVERHEAD: usize = ENVELOPE_HEADER_LEN + POLY1305_TAG_LEN;
+
 /// Maximum Argon2id memory accepted when opening untrusted envelopes (1 GiB)
 /// to protect against denial-of-service from crafted headers.
 const MAX_UNTRUSTED_MEMORY_KIB: u32 = 1_048_576;
@@ -480,6 +483,68 @@ pub fn seal_with_passphrase(
     Ok(envelope)
 }
 
+/// Non-secret metadata parsed from a `TBX1` envelope header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnvelopeInfo {
+    /// Envelope format version (currently [`ENVELOPE_VERSION`]).
+    pub version: u8,
+    /// AEAD cipher suite used for the payload.
+    pub cipher: CipherSuite,
+    /// Argon2id parameters recorded in the header.
+    pub kdf_params: KdfParams,
+    /// Total envelope length in bytes (header + ciphertext + tag).
+    pub total_len: usize,
+}
+
+/// Parses and validates a `TBX1` envelope header without deriving keys or decrypting.
+///
+/// Useful for checking untrusted KDF parameters against caller-specific limits
+/// (for example, tighter anti-DoS bounds for imported backups) before running
+/// the expensive Argon2id derivation in [`open_with_passphrase`].
+pub fn inspect_envelope(envelope: &[u8]) -> Result<EnvelopeInfo, CryptoError> {
+    if envelope.len() < ENVELOPE_HEADER_LEN + POLY1305_TAG_LEN {
+        return Err(CryptoError::InvalidEnvelope(
+            "envelope is too short to contain header and authentication tag".to_owned(),
+        ));
+    }
+    let header = &envelope[..ENVELOPE_HEADER_LEN];
+    if header[0..4] != ENVELOPE_MAGIC {
+        return Err(CryptoError::InvalidEnvelope(
+            "missing TBX1 envelope magic header".to_owned(),
+        ));
+    }
+    let version = header[4];
+    if version != ENVELOPE_VERSION {
+        return Err(CryptoError::InvalidEnvelope(format!(
+            "unsupported envelope version: {version}"
+        )));
+    }
+    let cipher = CipherSuite::from_wire_id(header[5])?;
+    if header[6] != 1 {
+        return Err(CryptoError::InvalidEnvelope(format!(
+            "unsupported envelope KDF id: {}",
+            header[6]
+        )));
+    }
+    if header[7] != 0 {
+        return Err(CryptoError::InvalidEnvelope(
+            "non-zero reserved envelope header byte".to_owned(),
+        ));
+    }
+    let kdf_params = KdfParams {
+        memory_kib: u32::from_be_bytes([header[8], header[9], header[10], header[11]]),
+        iterations: u32::from_be_bytes([header[12], header[13], header[14], header[15]]),
+        parallelism: u32::from_be_bytes([header[16], header[17], header[18], header[19]]),
+    };
+    kdf_params.validate()?;
+    Ok(EnvelopeInfo {
+        version,
+        cipher,
+        kdf_params,
+        total_len: envelope.len(),
+    })
+}
+
 /// Opens and authenticates a `TBX1` binary envelope created by [`seal_with_passphrase`].
 ///
 /// Returns [`CryptoError::InvalidEnvelope`] if the header is malformed or unsupported,
@@ -662,6 +727,12 @@ mod tests {
             open_with_passphrase(&pass, &bad_magic, ctx),
             Err(CryptoError::InvalidEnvelope(_))
         ));
+
+        // Header inspection exposes only non-secret metadata.
+        let info = super::inspect_envelope(&envelope).expect("inspect succeeds");
+        assert_eq!(info.kdf_params, KdfParams::fast_for_tests());
+        assert_eq!(info.cipher, super::CipherSuite::XChaCha20Poly1305);
+        assert!(super::inspect_envelope(&bad_magic).is_err());
 
         // Tampered nonce inside header fails authentication (header is bound as AAD)
         let mut tampered_header = envelope.clone();
