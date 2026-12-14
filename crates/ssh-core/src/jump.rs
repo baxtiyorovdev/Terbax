@@ -8,6 +8,7 @@
 
 use crate::SshError;
 use crate::forwarding::validate_host_token;
+use crate::proxy::{normalize_proxy_command, validate_proxy_command};
 use storage::HostId;
 
 /// Maximum number of chained jump hosts supported per connection.
@@ -27,6 +28,8 @@ pub struct JumpHost {
     pub port: u16,
     /// Username on the jump host.
     pub username: String,
+    /// Optional `ProxyCommand` used to reach this jump host (supported on the first hop).
+    pub proxy_command: Option<String>,
 }
 
 impl JumpHost {
@@ -38,6 +41,7 @@ impl JumpHost {
             hostname: hostname.into(),
             port,
             username: username.into(),
+            proxy_command: None,
         }
     }
 
@@ -48,7 +52,14 @@ impl JumpHost {
         self
     }
 
-    /// Validates hostname, port, and username.
+    /// Configures an optional `ProxyCommand` for reaching this jump host.
+    #[must_use]
+    pub fn with_proxy_command(mut self, proxy_command: Option<String>) -> Self {
+        self.proxy_command = normalize_proxy_command(proxy_command);
+        self
+    }
+
+    /// Validates hostname, port, username, and optional proxy command.
     pub fn validate(&self) -> Result<(), SshError> {
         validate_host_token(&self.hostname, "jump host").map_err(|err| match err {
             SshError::InvalidForward(msg) => SshError::InvalidTarget(msg),
@@ -66,6 +77,9 @@ impl JumpHost {
                 "jump host `{}` needs a valid username",
                 self.hostname
             )));
+        }
+        if let Some(cmd) = &self.proxy_command {
+            validate_proxy_command(cmd)?;
         }
         Ok(())
     }
@@ -85,8 +99,14 @@ pub(crate) fn validate_chain(
     }
     let mut seen: Vec<(String, u16)> = Vec::with_capacity(hops.len() + 1);
     seen.push((target_host.trim().to_ascii_lowercase(), target_port));
-    for hop in hops {
+    for (index, hop) in hops.iter().enumerate() {
         hop.validate()?;
+        if index > 0 && hop.proxy_command.is_some() {
+            return Err(SshError::InvalidTarget(format!(
+                "jump host `{}` cannot use proxy_command after an earlier jump host",
+                hop.hostname
+            )));
+        }
         let key = (hop.hostname.trim().to_ascii_lowercase(), hop.port);
         if seen.contains(&key) {
             return Err(SshError::InvalidTarget(format!(

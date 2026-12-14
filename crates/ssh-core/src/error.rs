@@ -200,6 +200,10 @@ pub enum SshError {
     /// Requested port forward is not tracked on this session.
     #[error("port forward not found: {0}")]
     ForwardNotFound(String),
+
+    /// Configured `ProxyCommand` failed to start or terminated before handshake completed.
+    #[error("SSH ProxyCommand failed: {0}")]
+    ProxyCommandFailed(String),
 }
 
 impl SshError {

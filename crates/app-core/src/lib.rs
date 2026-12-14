@@ -1194,6 +1194,34 @@ impl AppController {
         initial_size: TerminalSize,
         notify: Option<TerminalNotifyFn>,
     ) -> Result<Arc<InteractiveTerminalSession>, AppError> {
+        self.open_endpoint_terminal_tab_with_proxy(
+            terminals,
+            label,
+            hostname,
+            port,
+            username,
+            credentials,
+            None,
+            initial_size,
+            notify,
+        )
+    }
+
+    /// Opens a live interactive SSH terminal tab to an arbitrary endpoint `(hostname, port, username)`
+    /// with an optional OpenSSH-style `ProxyCommand`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_endpoint_terminal_tab_with_proxy(
+        &self,
+        terminals: &mut TerminalSessionManager,
+        label: String,
+        hostname: String,
+        port: u16,
+        username: String,
+        credentials: AuthCredentials,
+        proxy_command: Option<String>,
+        initial_size: TerminalSize,
+        notify: Option<TerminalNotifyFn>,
+    ) -> Result<Arc<InteractiveTerminalSession>, AppError> {
         let settings = self.services.settings.load_settings()?;
         let keepalive_interval = if settings.keepalive_interval_secs > 0 {
             Some(Duration::from_secs(u64::from(
@@ -1207,7 +1235,8 @@ impl AppController {
                 settings.default_connection_timeout,
             )))
             .with_keepalive(keepalive_interval, ssh_core::DEFAULT_KEEPALIVE_MAX)
-            .with_terminal_size(initial_size);
+            .with_terminal_size(initial_size)
+            .with_proxy_command(proxy_command);
         let manager = self.ssh_manager()?;
         Ok(terminals.open_ssh_tab_with_manager_keys(
             manager,
@@ -1312,12 +1341,29 @@ impl AppController {
     /// Reuses a connected SSH session for the host when one exists (for example from an
     /// open terminal tab). Otherwise prepares (but does not start) a new session whose
     /// connection the caller drives asynchronously, or reports that credentials are needed.
+    /// Honors the host's saved connection profile (including `ProxyCommand` and jump hosts).
     pub fn sftp_target_for_host(
         &self,
         host_id: &HostId,
         override_credentials: Option<AuthCredentials>,
     ) -> Result<SftpHostTarget, AppError> {
+        self.sftp_target_for_host_with_proxy(host_id, override_credentials, None)
+    }
+
+    /// Resolves how to open the SFTP browser for saved host `host_id` with an optional
+    /// ad-hoc `ProxyCommand` override (takes precedence over the saved profile's proxy command).
+    pub fn sftp_target_for_host_with_proxy(
+        &self,
+        host_id: &HostId,
+        override_credentials: Option<AuthCredentials>,
+        proxy_command_override: Option<String>,
+    ) -> Result<SftpHostTarget, AppError> {
+        let proxy_override = ssh_core::normalize_proxy_command(proxy_command_override);
+        if let Some(cmd) = &proxy_override {
+            ssh_core::validate_proxy_command(cmd)?;
+        }
         if override_credentials.is_none()
+            && proxy_override.is_none()
             && let Some(session) = self.find_reusable_ssh_session(host_id)
         {
             let label = self.sftp_label_for(&session);
@@ -1331,19 +1377,50 @@ impl AppController {
             ConnectPreparation::NeedsCredentials { host, reason } => {
                 Ok(SftpHostTarget::NeedsCredentials { host, reason })
             }
-            ConnectPreparation::Ready(prepared) => {
-                let provider = prepared
-                    .credentials
-                    .into_provider(self.services.keys.clone())?;
-                let session = self
-                    .ssh_manager()?
-                    .create_session(prepared.config, provider)?;
-                Ok(SftpHostTarget::Connect {
-                    session,
-                    host: prepared.host,
-                })
+            ConnectPreparation::Ready(mut prepared) => {
+                if let Some(proxy_cmd) = proxy_override {
+                    prepared.config = prepared
+                        .config
+                        .with_jump_hosts(Vec::new())
+                        .with_proxy_command(Some(proxy_cmd));
+                    prepared.jump_credentials.clear();
+                }
+                let (host, session) = prepared.create_session(self.ssh_manager()?)?;
+                Ok(SftpHostTarget::Connect { session, host })
             }
         }
+    }
+
+    /// Prepares (without connecting) a dedicated SSH session for ad-hoc SFTP Quick Connect
+    /// to `(hostname, port, username)` with an optional OpenSSH-style `ProxyCommand`.
+    pub fn create_endpoint_sftp_session(
+        &self,
+        hostname: String,
+        port: u16,
+        username: String,
+        credentials: AuthCredentials,
+        proxy_command: Option<String>,
+    ) -> Result<Arc<SshSession>, AppError> {
+        let settings = self.services.settings.load_settings()?;
+        let keepalive_interval = if settings.keepalive_interval_secs > 0 {
+            Some(Duration::from_secs(u64::from(
+                settings.keepalive_interval_secs,
+            )))
+        } else {
+            None
+        };
+        let config = ConnectionConfig::new(hostname, port, username)
+            .with_connect_timeout(Duration::from_secs(u64::from(
+                settings.default_connection_timeout,
+            )))
+            .with_keepalive(keepalive_interval, ssh_core::DEFAULT_KEEPALIVE_MAX)
+            .with_proxy_command(proxy_command);
+        let session = self.ssh_manager()?.create_session_with_jump_credentials(
+            config,
+            credentials,
+            Vec::new(),
+        )?;
+        Ok(session)
     }
 
     /// Wraps a freshly connected `session` in an [`SftpBrowserContext`].

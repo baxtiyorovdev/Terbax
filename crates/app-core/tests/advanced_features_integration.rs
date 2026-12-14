@@ -774,3 +774,135 @@ async fn only_auto_start_forwarding_rules_start_after_connecting() {
     );
     session.disconnect().await.ok();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proxy_command_persists_through_server_form_and_applies_to_ssh_and_sftp_connect() {
+    let server = start_server("dev", "dev-pass").await;
+    let controller = build_controller(Arc::new(RecordingTrustHandler::default()));
+
+    // 1. Adding a server with a ProxyCommand stores it in ConnectionProfile and plans it for SSH & SFTP.
+    let host = controller
+        .add_server(ServerFormInput {
+            name: "Proxied Box".to_owned(),
+            hostname: server.addr.ip().to_string(),
+            port: server.addr.port().to_string(),
+            username: "dev".to_owned(),
+            authentication_method: AuthenticationMethod::Password,
+            password: Some(SecretBytes::from_string("dev-pass".to_owned())),
+            proxy_command: "  cloudflared access ssh --hostname %h --port %p  ".to_owned(),
+            ..ServerFormInput::default()
+        })
+        .expect("add server with proxy_command");
+
+    let profile = controller.get_connection_profile(&host.id).unwrap();
+    assert_eq!(
+        profile.proxy_command.as_deref(),
+        Some("cloudflared access ssh --hostname %h --port %p")
+    );
+
+    // SSH connection planning picks up the saved ProxyCommand.
+    let plan = controller.plan_host_connection(&host.id).unwrap();
+    assert_eq!(
+        plan.config.proxy_command.as_deref(),
+        Some("cloudflared access ssh --hostname %h --port %p")
+    );
+
+    // SFTP saved-host target picks up the saved ProxyCommand.
+    match controller.sftp_target_for_host(&host.id, None).unwrap() {
+        app_core::SftpHostTarget::Connect { session, .. } => {
+            assert_eq!(
+                session.config().proxy_command.as_deref(),
+                Some("cloudflared access ssh --hostname %h --port %p")
+            );
+        }
+        other => panic!("expected SftpHostTarget::Connect, got {other:?}"),
+    }
+
+    // SFTP saved-host target with an ad-hoc ProxyCommand override overrides the saved one.
+    match controller
+        .sftp_target_for_host_with_proxy(&host.id, None, Some("nc -X connect -x p:8080 %h %p".to_owned()))
+        .unwrap()
+    {
+        app_core::SftpHostTarget::Connect { session, .. } => {
+            assert_eq!(
+                session.config().proxy_command.as_deref(),
+                Some("nc -X connect -x p:8080 %h %p")
+            );
+        }
+        other => panic!("expected SftpHostTarget::Connect, got {other:?}"),
+    }
+
+    // Ad-hoc SFTP endpoint session applies ProxyCommand.
+    let adhoc_sftp = controller
+        .create_endpoint_sftp_session(
+            "10.0.0.5".to_owned(),
+            2222,
+            "ops".to_owned(),
+            dev_password(),
+            Some("ssh -W %h:%p bastion".to_owned()),
+        )
+        .expect("create endpoint sftp session");
+    assert_eq!(
+        adhoc_sftp.config().proxy_command.as_deref(),
+        Some("ssh -W %h:%p bastion")
+    );
+
+    // Ad-hoc SSH Quick Connect validates invalid ProxyCommand tokens up front.
+    let mut terminals = TerminalSessionManager::new(200);
+    assert!(
+        controller
+            .open_endpoint_terminal_tab_with_proxy(
+                &mut terminals,
+                "Quick".to_owned(),
+                "10.0.0.5".to_owned(),
+                22,
+                "ops".to_owned(),
+                dev_password(),
+                Some("nc %z %p".to_owned()),
+                TerminalSize::new(80, 24).unwrap(),
+                None,
+            )
+            .is_err()
+    );
+
+    // Duplicating the server copies its ProxyCommand profile.
+    let copy = controller.duplicate_server(&host.id).expect("duplicate");
+    assert_eq!(
+        controller
+            .get_connection_profile(&copy.id)
+            .unwrap()
+            .proxy_command
+            .as_deref(),
+        Some("cloudflared access ssh --hostname %h --port %p")
+    );
+
+    // Editing the server with an empty proxy_command clears it cleanly.
+    controller
+        .edit_server(
+            &host.id,
+            ServerFormInput {
+                name: "Proxied Box".to_owned(),
+                hostname: server.addr.ip().to_string(),
+                port: server.addr.port().to_string(),
+                username: "dev".to_owned(),
+                authentication_method: AuthenticationMethod::Password,
+                proxy_command: String::new(),
+                ..ServerFormInput::default()
+            },
+        )
+        .expect("clear proxy_command");
+    assert_eq!(
+        controller
+            .get_connection_profile(&host.id)
+            .unwrap()
+            .proxy_command,
+        None
+    );
+
+    // Error classification maps ProxyCommandFailed to a clear UX message.
+    let details = app_core::classify_ssh_error(&ssh_core::SshError::ProxyCommandFailed(
+        "cloudflared not found".to_owned(),
+    ));
+    assert_eq!(details.title, "ProxyCommand Failed");
+    assert!(details.message.contains("cloudflared not found"));
+}

@@ -248,7 +248,7 @@ fn from_json<T: for<'de> Deserialize<'de>>(
 
 const PROFILE_COLUMNS: &str = "host_id, connect_timeout_secs, keepalive_interval_secs, \
      preferred_auth, terminal_type, compression, environment_json, forwarding_rules_json, \
-     jump_host_ids_json, updated_at";
+     jump_host_ids_json, proxy_command, updated_at";
 
 struct RawProfile {
     host_id: String,
@@ -260,6 +260,7 @@ struct RawProfile {
     environment_json: String,
     forwarding_rules_json: String,
     jump_host_ids_json: String,
+    proxy_command: Option<String>,
     updated_at: i64,
 }
 
@@ -274,7 +275,8 @@ fn row_to_raw_profile(row: &Row<'_>) -> rusqlite::Result<RawProfile> {
         environment_json: row.get(6)?,
         forwarding_rules_json: row.get(7)?,
         jump_host_ids_json: row.get(8)?,
-        updated_at: row.get(9)?,
+        proxy_command: row.get(9)?,
+        updated_at: row.get(10)?,
     })
 }
 
@@ -314,6 +316,7 @@ fn decode_profile(raw: RawProfile) -> Result<ConnectionProfile, StorageError> {
         compression: raw.compression,
         forwarding_rules,
         jump_host_ids: jumps.into_iter().map(HostId).collect(),
+        proxy_command: raw.proxy_command,
         updated_at: raw.updated_at,
     };
     profile.validate()?;
@@ -381,7 +384,7 @@ impl ConnectionProfileRepository for SqliteStorage {
         conn.execute(
             &format!(
                 "INSERT INTO connection_profiles ({PROFILE_COLUMNS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
                  ON CONFLICT(host_id) DO UPDATE SET \
                  connect_timeout_secs = excluded.connect_timeout_secs, \
                  keepalive_interval_secs = excluded.keepalive_interval_secs, \
@@ -391,6 +394,7 @@ impl ConnectionProfileRepository for SqliteStorage {
                  environment_json = excluded.environment_json, \
                  forwarding_rules_json = excluded.forwarding_rules_json, \
                  jump_host_ids_json = excluded.jump_host_ids_json, \
+                 proxy_command = excluded.proxy_command, \
                  updated_at = excluded.updated_at"
             ),
             params![
@@ -403,6 +407,7 @@ impl ConnectionProfileRepository for SqliteStorage {
                 environment,
                 rules,
                 jumps,
+                profile.proxy_command,
                 profile.updated_at
             ],
         )

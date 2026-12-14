@@ -262,11 +262,16 @@ fn render_session(window: &MainWindow, state: &SftpUiState) {
         ui.set_connected(connected);
         ui.set_status(if connected { 1 } else { 3 });
         ui.set_host_label(ctx.label().into());
+        let has_proxy = ctx.session().config().proxy_command.is_some();
         ui.set_status_detail(
             if !connected {
                 "SSH session lost — reconnect to continue"
+            } else if state.owns_session && has_proxy {
+                "dedicated SSH connection · ProxyCommand"
             } else if state.owns_session {
                 "dedicated SSH connection"
+            } else if has_proxy {
+                "reusing live SSH session · ProxyCommand"
             } else {
                 "reusing live SSH session"
             }
@@ -361,11 +366,23 @@ fn render_targets(window: &MainWindow, controller: &AppController) {
         })
         .collect();
     if let Ok(hosts) = controller.list_hosts(HostSort::default()) {
-        targets.extend(hosts.into_iter().map(|host| SftpTargetItem {
-            kind: 1,
-            id: host.id.0.into(),
-            label: host.name.into(),
-            detail: format!("{}@{}:{}", host.username, host.hostname, host.port).into(),
+        targets.extend(hosts.into_iter().map(|host| {
+            let has_proxy = controller
+                .get_connection_profile(&host.id)
+                .ok()
+                .and_then(|p| p.proxy_command)
+                .is_some();
+            let detail = if has_proxy {
+                format!("{}@{}:{} · ProxyCommand", host.username, host.hostname, host.port)
+            } else {
+                format!("{}@{}:{}", host.username, host.hostname, host.port)
+            };
+            SftpTargetItem {
+                kind: 1,
+                id: host.id.0.into(),
+                label: host.name.into(),
+                detail: detail.into(),
+            }
         }));
     }
     window
@@ -563,7 +580,13 @@ fn connect_target(window: &MainWindow, ctx: &Context, kind: i32, id: &str) {
     }
 
     let host_id = HostId(id.to_owned());
-    let target = ctx.controller.borrow().sftp_target_for_host(&host_id, None);
+    let proxy_override = ssh_core::normalize_proxy_command(Some(
+        window.global::<SftpUi>().get_proxy_command().to_string(),
+    ));
+    let target =
+        ctx.controller
+            .borrow()
+            .sftp_target_for_host_with_proxy(&host_id, None, proxy_override);
     match target {
         Ok(SftpHostTarget::Reuse(browser)) => {
             detach(window, ctx);
@@ -636,6 +659,82 @@ fn connect_target(window: &MainWindow, ctx: &Context, kind: i32, id: &str) {
         }
         Err(err) => toast(window, &format!("Cannot open SFTP: {err}"), 2),
     }
+}
+
+/// Opens an ad-hoc SFTP session to `(hostname, port, username)` with an optional `ProxyCommand`.
+pub fn connect_endpoint(
+    window: &MainWindow,
+    label: String,
+    hostname: String,
+    port: u16,
+    username: String,
+    credentials: ssh_core::AuthCredentials,
+    proxy_command: Option<String>,
+) -> Result<(), app_core::AppError> {
+    let Some(res) = with_ctx(|ctx| {
+        let session = ctx.controller.borrow().create_endpoint_sftp_session(
+            hostname,
+            port,
+            username,
+            credentials,
+            proxy_command,
+        )?;
+        detach(window, ctx);
+        ctx.state.borrow_mut().connecting = Some(Arc::clone(&session));
+        window.global::<SftpUi>().set_picker_open(false);
+        render_session(window, &ctx.state.borrow());
+        let session_for_task = Arc::clone(&session);
+        spawn_ui(
+            &ctx.runtime,
+            window.as_weak(),
+            async move { session_for_task.connect().await },
+            move |win, result| {
+                with_ctx(|ctx| {
+                    let still_wanted = ctx
+                        .state
+                        .borrow()
+                        .connecting
+                        .as_ref()
+                        .is_some_and(|s| s.id() == session.id());
+                    let ssh_manager = ctx.controller.borrow().services().ssh_manager.clone();
+                    if !still_wanted {
+                        if let Some(ssh) = ssh_manager {
+                            let _ = ssh.remove_session(session.id());
+                        }
+                        return;
+                    }
+                    match result {
+                        Ok(()) => {
+                            let browser = ctx
+                                .controller
+                                .borrow()
+                                .sftp_context_for_connected(Arc::clone(&session));
+                            match browser {
+                                Ok(browser) => attach(win, ctx, browser, true),
+                                Err(err) => toast(win, &err.to_string(), 2),
+                            }
+                        }
+                        Err(err) => {
+                            ctx.state.borrow_mut().connecting = None;
+                            if let Some(ssh) = ssh_manager {
+                                let _ = ssh.remove_session(session.id());
+                            }
+                            render_session(win, &ctx.state.borrow());
+                            toast(
+                                win,
+                                &format!("SFTP connection to {label} failed: {err}"),
+                                2,
+                            );
+                        }
+                    }
+                });
+            },
+        );
+        Ok(())
+    }) else {
+        return Err(app_core::AppError::ServiceUnavailable("SFTP manager"));
+    };
+    res
 }
 
 // ---------------------------------------------------------------------------
@@ -1101,6 +1200,29 @@ pub fn install(window: &MainWindow, controller: Rc<RefCell<AppController>>) {
         render_targets(&win, &ctx.controller.borrow());
         let ui = win.global::<SftpUi>();
         ui.set_picker_open(!ui.get_picker_open());
+    });
+    bind!(on_quick_connect, |win, ctx| {
+        let first_key = ctx
+            .controller
+            .borrow()
+            .list_keys()
+            .ok()
+            .and_then(|k| k.into_iter().find(|m| m.has_private_key))
+            .map(|m| m.id.0)
+            .unwrap_or_default();
+        let default_proxy = win.global::<SftpUi>().get_proxy_command();
+        win.set_connect_sftp_mode(true);
+        win.set_connect_label("".into());
+        win.set_connect_hostname("".into());
+        win.set_connect_port("22".into());
+        win.set_connect_username("".into());
+        win.set_connect_auth_mode(0);
+        win.set_connect_key_id(first_key.into());
+        win.set_connect_password("".into());
+        win.set_connect_key_passphrase("".into());
+        win.set_connect_proxy_command(default_proxy);
+        win.set_connect_error("".into());
+        win.set_connect_ssh_modal_open(true);
     });
     bind!(
         on_connect_target,

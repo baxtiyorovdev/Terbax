@@ -124,6 +124,7 @@ export component AddServerPage inherits Flickable {
     in-out property <string> tags-csv: "";
     in-out property <string> notes: "";
     in-out property <bool> favorite: false;
+    in-out property <string> proxy-command: "";
     in-out property <string> form-error: "";
 
     callback cancelled();
@@ -141,6 +142,7 @@ export component AddServerPage inherits Flickable {
     property <string> command: "ssh"
         + (root.port != "" && root.port != "22" ? " -p " + root.port : "")
         + (root.auth-method == 2 ? " -A" : "")
+        + (root.proxy-command != "" ? " -o ProxyCommand=\"" + root.proxy-command + "\"" : "")
         + " " + (root.username != "" ? root.username : "user") + "@" + (root.hostname != "" ? root.hostname : "host");
 
     content-height: body.preferred-height;
@@ -368,6 +370,15 @@ export component AddServerPage inherits Flickable {
                                 monospace: true;
                                 touch-friendly: root.compact;
                             }
+                        }
+
+                        AppTextInput {
+                            label: "ProxyCommand (optional)";
+                            text <=> root.proxy-command;
+                            placeholder: "e.g. cloudflared access ssh --hostname %h";
+                            helper: "Used for both SSH and SFTP connections. Tokens: %h (host), %p (port), %r (user), %%";
+                            monospace: true;
+                            touch-friendly: root.compact;
                         }
                     }
                 }

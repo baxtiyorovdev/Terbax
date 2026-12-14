@@ -11,6 +11,7 @@ use crate::forwarding::{
 };
 use crate::jump::{JumpHost, hop_label, validate_chain};
 use crate::known_hosts::{HostKeyInfo, HostKeySecurityWarning, HostKeyVerifier};
+use crate::proxy::{normalize_proxy_command, spawn_proxy_command, validate_proxy_command};
 use russh::client::{self, AuthResult, DisconnectReason, Handle, Msg};
 use russh::keys::PrivateKeyWithHashAlg;
 use russh::keys::ssh_key::{Algorithm, PublicKey};
@@ -173,6 +174,9 @@ pub struct ConnectionConfig {
     pub reconnect_policy: ReconnectPolicy,
     /// ProxyJump chain traversed in order before reaching the target (empty = direct).
     pub jump_hosts: Vec<JumpHost>,
+    /// Optional OpenSSH-style `ProxyCommand` whose stdin/stdout serve as the SSH transport
+    /// instead of a direct TCP socket. Supports `%h`, `%p`, `%r`, and `%%` tokens.
+    pub proxy_command: Option<String>,
     /// Transport compression preference (applies to every hop).
     pub compression: CompressionPreference,
     /// Terminal type (`TERM`) requested for interactive PTYs.
@@ -198,6 +202,7 @@ impl ConnectionConfig {
             initial_terminal_size: TerminalSize::default(),
             reconnect_policy: ReconnectPolicy::default(),
             jump_hosts: Vec::new(),
+            proxy_command: None,
             compression: CompressionPreference::default(),
             terminal_type: DEFAULT_TERMINAL_TYPE.to_owned(),
             environment: Vec::new(),
@@ -208,6 +213,13 @@ impl ConnectionConfig {
     #[must_use]
     pub fn with_jump_hosts(mut self, jump_hosts: Vec<JumpHost>) -> Self {
         self.jump_hosts = jump_hosts;
+        self
+    }
+
+    /// Routes the connection through an OpenSSH-style `ProxyCommand` (`None` or empty = direct TCP).
+    #[must_use]
+    pub fn with_proxy_command(mut self, proxy_command: Option<String>) -> Self {
+        self.proxy_command = normalize_proxy_command(proxy_command);
         self
     }
 
@@ -303,6 +315,14 @@ impl ConnectionConfig {
         }
         validate_terminal_type(&self.terminal_type)?;
         validate_environment(&self.environment)?;
+        if let Some(cmd) = &self.proxy_command {
+            validate_proxy_command(cmd)?;
+            if !self.jump_hosts.is_empty() {
+                return Err(SshError::InvalidTarget(
+                    "proxy_command cannot be combined with jump_hosts on the same host; configure proxy_command on the first jump host instead".to_owned(),
+                ));
+            }
+        }
         validate_chain(&self.jump_hosts, &self.hostname, self.port)?;
         Ok(())
     }
@@ -374,6 +394,8 @@ pub struct SessionInfo {
     pub server_host_key: Option<HostKeyInfo>,
     /// ProxyJump chain used to reach this host (empty for direct connections).
     pub jump_hosts: Vec<JumpHost>,
+    /// Configured `ProxyCommand` for this session, if any.
+    pub proxy_command: Option<String>,
     /// Number of currently active port forwards.
     pub active_forwards: usize,
 }
@@ -1187,6 +1209,7 @@ impl SshSession {
             last_error: self.last_error(),
             server_host_key: self.server_host_key(),
             jump_hosts: self.config.jump_hosts.clone(),
+            proxy_command: self.config.proxy_command.clone(),
             active_forwards: self
                 .forwards
                 .list()
@@ -1691,6 +1714,26 @@ impl SshSession {
                         return Err(prev_hop.wrap(err));
                     }
                 }
+            } else if let Some(proxy_cmd) = self.first_hop_proxy_command(&hop) {
+                if cancel.is_cancelled() {
+                    Err(SshError::Cancelled)
+                } else {
+                    match spawn_proxy_command(proxy_cmd, &hop.hostname, hop.port, &hop.username) {
+                        Ok((stream, stderr_buf)) => {
+                            let res = self
+                                .handshake_and_authenticate(
+                                    stream,
+                                    &hop,
+                                    cancel,
+                                    deadline,
+                                    timeout_secs,
+                                )
+                                .await;
+                            res.map_err(|err| enrich_proxy_error(err, &stderr_buf))
+                        }
+                        Err(err) => Err(err),
+                    }
+                }
             } else {
                 match self
                     .dial_tcp(&hop.hostname, hop.port, cancel, deadline, timeout_secs)
@@ -1720,6 +1763,17 @@ impl SshSession {
             }
         }
         Err(SshError::NotConnected)
+    }
+
+    fn first_hop_proxy_command(&self, hop: &HopEndpoint) -> Option<&str> {
+        if hop.is_jump() {
+            self.config
+                .jump_hosts
+                .get(hop.index)
+                .and_then(|j| j.proxy_command.as_deref())
+        } else {
+            self.config.proxy_command.as_deref()
+        }
     }
 
     fn hop_endpoint(&self, index: usize) -> HopEndpoint {
@@ -2094,6 +2148,23 @@ const fn is_retryable_reconnect_error(err: &SshError) -> bool {
             | SshError::ServerDisconnected { .. }
             | SshError::NetworkInterruption(_)
     )
+}
+
+/// Enriches transport-level handshake failures with any stderr emitted by the `ProxyCommand`
+/// process while preserving security, auth, and cancellation errors untouched.
+fn enrich_proxy_error(err: SshError, stderr: &crate::proxy::ProxyStderrBuffer) -> SshError {
+    match &err {
+        SshError::NetworkInterruption(_)
+        | SshError::ServerDisconnected { .. }
+        | SshError::ProtocolError(_) => {
+            if let Some(detail) = stderr.snippet() {
+                SshError::ProxyCommandFailed(format!("{err} (proxy stderr: {detail})"))
+            } else {
+                err
+            }
+        }
+        _ => err,
+    }
 }
 
 impl fmt::Debug for SshSession {

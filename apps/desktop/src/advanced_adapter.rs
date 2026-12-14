@@ -490,6 +490,7 @@ fn select_host(window: &MainWindow, ctx: &Ctx, host_id: Option<HostId>) {
     ui.set_terminal_type(profile.terminal_type.clone().into());
     ui.set_compression(profile.compression);
     ui.set_environment(format_environment(&profile.environment).into());
+    ui.set_proxy_command(profile.proxy_command.clone().unwrap_or_default().into());
     ctx.state.borrow_mut().jump_chain = profile.jump_host_ids.clone();
     render_jump_chain(window, ctx);
     render_rules(window, &profile);
@@ -593,6 +594,9 @@ fn save_profile(window: &MainWindow, ctx: &Ctx, reset: bool) {
             }
         };
         profile.jump_host_ids = ctx.state.borrow().jump_chain.clone();
+        profile.proxy_command = ssh_core::normalize_proxy_command(Some(
+            ui.get_proxy_command().to_string(),
+        ));
     }
     match ctrl.save_connection_profile(profile) {
         Ok(_) => {

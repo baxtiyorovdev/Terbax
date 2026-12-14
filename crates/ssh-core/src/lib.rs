@@ -23,6 +23,7 @@ mod forwarding;
 mod jump;
 mod known_hosts;
 mod manager;
+mod proxy;
 mod runtime;
 mod session;
 
@@ -45,6 +46,9 @@ pub use known_hosts::{
     format_host_pattern,
 };
 pub use manager::SshConnectionManager;
+pub use proxy::{
+    MAX_PROXY_COMMAND_LEN, expand_proxy_command, normalize_proxy_command, validate_proxy_command,
+};
 pub use runtime::SharedRuntime;
 pub use session::{
     CommandOutput, CompressionPreference, ConnectionConfig, ConnectionState,
@@ -121,6 +125,8 @@ pub struct ConnectionRequest {
     pub initial_terminal_size: TerminalSize,
     /// Optional connection timeout override.
     pub connect_timeout: Option<Duration>,
+    /// Optional OpenSSH-style `ProxyCommand` used as transport instead of direct TCP.
+    pub proxy_command: Option<String>,
 }
 
 /// High-level non-blocking service interface for managing SSH connections.

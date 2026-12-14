@@ -324,6 +324,7 @@ pub fn prepare_add_server_form(
     window.set_server_form_tags("".into());
     window.set_server_form_notes("".into());
     window.set_server_form_favorite(false);
+    window.set_server_form_proxy_command("".into());
     window.set_server_form_error("".into());
     window.set_hosts_subview(2);
 }
@@ -338,6 +339,11 @@ pub fn prepare_edit_server_form(
         return false;
     };
     let has_saved_pw = controller.has_host_password(&host.id);
+    let proxy_command = controller
+        .get_connection_profile(&host.id)
+        .ok()
+        .and_then(|p| p.proxy_command)
+        .unwrap_or_default();
 
     window.set_server_form_editing_id(host.id.0.clone().into());
     window.set_server_form_name(host.name.into());
@@ -353,6 +359,7 @@ pub fn prepare_edit_server_form(
     window.set_server_form_tags(format_tags_csv(&host.tags).into());
     window.set_server_form_notes(host.notes.into());
     window.set_server_form_favorite(host.favorite);
+    window.set_server_form_proxy_command(proxy_command.into());
     window.set_server_form_error("".into());
     window.set_hosts_subview(2);
     true
@@ -402,6 +409,7 @@ pub fn take_server_form_input(window: &MainWindow) -> (Option<HostId>, ServerFor
         tags: parse_tags_input(&tags_raw),
         notes: window.get_server_form_notes().to_string(),
         favorite: window.get_server_form_favorite(),
+        proxy_command: window.get_server_form_proxy_command().to_string(),
     };
 
     (editing_id, input)
@@ -916,6 +924,11 @@ fn host_to_ui(
     let status = statuses.get(&host.id).cloned().unwrap_or_default();
     let has_saved_password = host.authentication_method == AuthenticationMethod::Password
         && controller.has_host_password(&host.id);
+    let proxy_command = controller
+        .get_connection_profile(&host.id)
+        .ok()
+        .and_then(|p| p.proxy_command)
+        .unwrap_or_default();
 
     HostItem {
         id: host.id.0.clone().into(),
@@ -940,6 +953,7 @@ fn host_to_ui(
         updated_at: crate::format_unix_date(host.updated_at).into(),
         notes: host.notes.clone().into(),
         favorite: host.favorite,
+        proxy_command: proxy_command.into(),
     }
 }
 

@@ -53,6 +53,7 @@ export global ProfileUi {
     in-out property <string> terminal-type: "";
     in-out property <bool> compression: false;
     in-out property <string> environment: "";
+    in-out property <string> proxy-command: "";
     in property <[ProfileHostItem]> jump-chain: [];
     in property <string> profile-error: "";
     in property <string> profile-notice: "";
@@ -671,6 +672,15 @@ export component ConnectionProfilePage inherits Rectangle {
                             placeholder: "LANG=en_US.UTF-8";
                             helper: "One NAME=value per line. Servers only accept names allowed by AcceptEnv. Do not put secrets here.";
                             box-height: 72px;
+                        }
+
+                        AppTextInput {
+                            label: "ProxyCommand (optional)";
+                            text <=> ProfileUi.proxy-command;
+                            placeholder: "e.g. cloudflared access ssh --hostname %h";
+                            helper: "Used for both SSH and SFTP connections. Tokens: %h (host), %p (port), %r (user), %%. Cannot be combined with jump hosts on the same server.";
+                            monospace: true;
+                            touch-friendly: root.compact;
                         }
 
                         VerticalLayout {

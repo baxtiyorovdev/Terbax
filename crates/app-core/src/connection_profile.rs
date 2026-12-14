@@ -14,7 +14,8 @@
 use crate::{AppController, AppError};
 use ssh_core::{
     AuthCredentials, CompressionPreference, ConnectionConfig, ForwardId, ForwardKind, ForwardSpec,
-    ForwardStatus, JumpHost, SessionId, SshSession, validate_environment, validate_terminal_type,
+    ForwardStatus, JumpHost, SessionId, SshSession, normalize_proxy_command, validate_environment,
+    validate_proxy_command, validate_terminal_type,
 };
 use ssh_keys::KeyId as SshKeyId;
 use std::sync::Arc;
@@ -186,6 +187,7 @@ pub fn apply_profile_options(
                 .map(|v| (v.name.clone(), v.value.clone()))
                 .collect(),
         )
+        .with_proxy_command(profile.proxy_command.clone())
 }
 
 /// Effective authentication method after applying the profile preference.
@@ -240,11 +242,15 @@ impl AppController {
     /// environment, and forwarding rules with the same rules `ssh-core` enforces.
     pub fn save_connection_profile(
         &self,
-        profile: ConnectionProfile,
+        mut profile: ConnectionProfile,
     ) -> Result<ConnectionProfile, AppError> {
+        profile.proxy_command = normalize_proxy_command(profile.proxy_command);
         profile.validate()?;
         self.require_host(&profile.host_id)?;
         validate_terminal_type(&profile.terminal_type)?;
+        if let Some(cmd) = &profile.proxy_command {
+            validate_proxy_command(cmd)?;
+        }
         validate_environment(
             &profile
                 .environment
@@ -339,7 +345,8 @@ impl AppController {
                     jump_host.port,
                     jump_host.username.clone(),
                 )
-                .with_host_id(jump_host.id.clone()),
+                .with_host_id(jump_host.id.clone())
+                .with_proxy_command(jump_profile.proxy_command.clone()),
             );
         }
         config = config.with_jump_hosts(jumps);

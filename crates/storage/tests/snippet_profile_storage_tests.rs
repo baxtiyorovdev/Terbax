@@ -218,6 +218,7 @@ fn full_profile(host_id: &str, jump: &str) -> ConnectionProfile {
             },
         ],
         jump_host_ids: vec![HostId(jump.to_owned())],
+        proxy_command: None,
         updated_at: 0,
     }
 }
@@ -333,5 +334,48 @@ fn migration_v4_to_v5_preserves_hosts_and_adds_tables() {
     latest
         .save_connection_profile(ConnectionProfile::new(HostId("legacy".to_owned())))
         .unwrap();
+    assert!(latest.verify_integrity().unwrap().ok);
+}
+
+#[test]
+fn connection_profile_proxy_command_round_trip_validation_and_v5_upgrade() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("v5_upgrade.db");
+    {
+        let v5 = SqliteStorage::open_at_version(&path, 5).unwrap();
+        assert_eq!(v5.schema_version().unwrap(), 5);
+        v5.create_host(host("proxied")).unwrap();
+        v5.create_host(host("bastion")).unwrap();
+    }
+
+    let latest = SqliteStorage::open(&path).unwrap();
+    assert_eq!(latest.schema_version().unwrap(), LATEST_SCHEMA_VERSION);
+    const { assert!(LATEST_SCHEMA_VERSION >= 6) };
+
+    // Valid proxy_command persists and round-trips.
+    let mut profile = ConnectionProfile::new(HostId("proxied".to_owned()));
+    profile.proxy_command = Some("cloudflared access ssh --hostname %h --port %p".to_owned());
+    assert!(!profile.is_default());
+    latest.save_connection_profile(profile).unwrap();
+
+    let loaded = latest
+        .get_connection_profile(&HostId("proxied".to_owned()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        loaded.proxy_command.as_deref(),
+        Some("cloudflared access ssh --hostname %h --port %p")
+    );
+
+    // Invalid token and jump-host combination are rejected.
+    let mut bad_token = ConnectionProfile::new(HostId("proxied".to_owned()));
+    bad_token.proxy_command = Some("nc %z %p".to_owned());
+    assert!(latest.save_connection_profile(bad_token).is_err());
+
+    let mut conflict = ConnectionProfile::new(HostId("proxied".to_owned()));
+    conflict.proxy_command = Some("nc %h %p".to_owned());
+    conflict.jump_host_ids = vec![HostId("bastion".to_owned())];
+    assert!(latest.save_connection_profile(conflict).is_err());
+
     assert!(latest.verify_integrity().unwrap().ok);
 }

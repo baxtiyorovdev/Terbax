@@ -1577,6 +1577,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|k| k.into_iter().find(|m| m.has_private_key))
                     .map(|m| m.id.0)
                     .unwrap_or_default();
+                win.set_connect_sftp_mode(false);
                 win.set_connect_label("".into());
                 win.set_connect_hostname("".into());
                 win.set_connect_port("22".into());
@@ -1585,6 +1586,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 win.set_connect_key_id(first_key.into());
                 win.set_connect_password("".into());
                 win.set_connect_key_passphrase("".into());
+                win.set_connect_proxy_command("".into());
                 win.set_connect_error("".into());
                 win.set_connect_ssh_modal_open(true);
             }
@@ -1597,10 +1599,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let server_state = Rc::clone(&server_state);
         let notifier = Arc::clone(&terminal_notifier);
         window.on_submit_connect_ssh(
-            move |label, hostname, port, username, auth_mode, password, key_id, key_passphrase| {
+            move |label,
+                  hostname,
+                  port,
+                  username,
+                  auth_mode,
+                  password,
+                  key_id,
+                  key_passphrase,
+                  proxy_command| {
                 let Some(win) = window_weak.upgrade() else {
                     return;
                 };
+                let sftp_mode = win.get_connect_sftp_mode();
                 let pass_str = password.to_string();
                 let key_pass_str = key_passphrase.to_string();
                 win.set_connect_password("".into());
@@ -1623,6 +1634,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return;
                     }
                 };
+                let proxy_cmd = ssh_core::normalize_proxy_command(Some(proxy_command.to_string()));
+                if let Some(cmd) = &proxy_cmd
+                    && let Err(err) = ssh_core::validate_proxy_command(cmd)
+                {
+                    win.set_connect_error(err.to_string().into());
+                    return;
+                }
 
                 let credentials = if auth_mode == 1 {
                     let kid = key_id.trim();
@@ -1655,14 +1673,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     label.trim().to_owned()
                 };
 
+                if sftp_mode {
+                    let sftp_res = sftp_adapter::connect_endpoint(
+                        &win,
+                        tab_label.clone(),
+                        host_trimmed.to_owned(),
+                        parsed_port,
+                        user_trimmed.to_owned(),
+                        credentials,
+                        proxy_cmd,
+                    );
+                    match sftp_res {
+                        Ok(()) => {
+                            win.set_connect_error("".into());
+                            win.set_connect_sftp_mode(false);
+                            win.set_connect_proxy_command("".into());
+                            win.set_connect_ssh_modal_open(false);
+                            let snapshot = {
+                                let mut ctrl = controller.borrow_mut();
+                                ctrl.select_section_by_index(4);
+                                ctrl.snapshot()
+                            };
+                            if let Ok(snap) = snapshot {
+                                apply_snapshot(&win, &snap);
+                            }
+                            show_toast(&win, &format!("Connecting SFTP to {tab_label}"), 0);
+                        }
+                        Err(err) => {
+                            win.set_connect_error(err.to_string().into());
+                        }
+                    }
+                    return;
+                }
+
                 let size = terminal_adapter.borrow().viewport_size();
-                let open_result = controller.borrow().open_endpoint_terminal_tab(
+                let open_result = controller.borrow().open_endpoint_terminal_tab_with_proxy(
                     &mut terminal_adapter.borrow_mut().manager,
                     tab_label.clone(),
                     host_trimmed.to_owned(),
                     parsed_port,
                     user_trimmed.to_owned(),
                     credentials,
+                    proxy_cmd,
                     size,
                     Some(Arc::clone(&notifier)),
                 );
@@ -1670,6 +1722,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 match open_result {
                     Ok(_) => {
                         win.set_connect_error("".into());
+                        win.set_connect_proxy_command("".into());
                         win.set_connect_ssh_modal_open(false);
                         let snapshot = {
                             let mut ctrl = controller.borrow_mut();

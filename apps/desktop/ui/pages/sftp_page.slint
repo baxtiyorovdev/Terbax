@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { SftpEntry, SftpCrumb, SftpTargetItem, TransferItem } from "../models.slint";
 import { AppButton } from "../components/button.slint";
+import { AppTextInput } from "../components/text_input.slint";
 import { IconButton } from "../components/icon_button.slint";
 import { Icon } from "../components/icon.slint";
 import { Card, Chip, Segmented, LinkText } from "../components/ui_kit.slint";
@@ -16,6 +17,8 @@ export global SftpUi {
     in property <string> status-detail: "";
     in-out property <bool> picker-open: false;
     in property <[SftpTargetItem]> targets: [];
+    // Optional ProxyCommand override applied when connecting to a saved host via SFTP.
+    in-out property <string> proxy-command: "";
 
     // Remote pane
     in property <string> remote-path: "";
@@ -58,6 +61,7 @@ export global SftpUi {
     in property <bool> confirm-destructive: true;
 
     callback open-picker();
+    callback quick-connect();
     callback connect-target(int, string);
     callback disconnect();
 
@@ -232,6 +236,8 @@ component FilePane inherits Rectangle {
             spacing: 6px;
 
             HorizontalLayout {
+                spacing: 8px;
+
                 Text {
                     text: "Open SFTP on";
                     color: Theme.text-primary;
@@ -239,6 +245,14 @@ component FilePane inherits Rectangle {
                     font-weight: 600;
                     horizontal-stretch: 1;
                     vertical-alignment: center;
+                }
+
+                AppButton {
+                    label: "Quick Connect";
+                    icon: "bolt";
+                    variant: "secondary";
+                    size: "sm";
+                    clicked => { SftpUi.quick-connect(); }
                 }
 
                 if SftpUi.connected : IconButton {
@@ -250,9 +264,18 @@ component FilePane inherits Rectangle {
             }
 
             Text {
-                text: "Reuse a live SSH session or connect a saved host.";
+                text: "Reuse a live SSH session, connect a saved host, or use Quick Connect.";
                 color: Theme.text-secondary;
                 font-size: Theme.font-sm;
+            }
+
+            AppTextInput {
+                label: "ProxyCommand override (optional)";
+                text <=> SftpUi.proxy-command;
+                placeholder: "Leave blank to use each server's saved ProxyCommand";
+                helper: "Applies when opening a new SFTP connection to a saved host. Tokens: %h, %p, %r, %%";
+                monospace: true;
+                touch-friendly: root.compact;
             }
 
             if SftpUi.targets.length == 0 : Text {

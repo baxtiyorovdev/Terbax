@@ -214,6 +214,7 @@ export component ServerDetailsPage inherits Flickable {
                     DetailRow { label: "Hostname"; value: root.host.hostname; monospace: true; }
                     DetailRow { label: "SSH Port"; value: root.host.port; monospace: true; }
                     DetailRow { label: "Username"; value: root.host.username; monospace: true; }
+                    if root.host.proxy-command != "" : DetailRow { label: "ProxyCommand"; value: root.host.proxy-command; monospace: true; }
                     DetailRow { label: "Group"; value: root.host.group; }
                     DetailRow { label: "Active Sessions"; value: root.host.active-sessions; monospace: true; }
                 }
@@ -277,6 +278,7 @@ export component ServerDetailsPage inherits Flickable {
                     DetailRow { label: "Hostname"; value: root.host.hostname; monospace: true; }
                     DetailRow { label: "Port"; value: root.host.port; monospace: true; }
                     DetailRow { label: "Username"; value: root.host.username; monospace: true; }
+                    if root.host.proxy-command != "" : DetailRow { label: "ProxyCommand"; value: root.host.proxy-command; monospace: true; }
                     DetailRow { label: "Group"; value: root.host.group; }
                     DetailRow { label: "Auth"; value: root.host.auth-type; }
                     DetailRow { label: "Last Connected"; value: root.host.last-connected; }

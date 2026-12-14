@@ -8,6 +8,7 @@ import { Segmented, RadioDot } from "ui_kit.slint";
 // Quick-connect / interactive SSH session dialog supporting password and managed SSH keys.
 export component ConnectSshDialog inherits Modal {
     in property <[SshKeyItem]> available-keys: [];
+    in-out property <bool> sftp-mode: false;
     in-out property <string> label: "";
     in-out property <string> hostname: "";
     in-out property <string> port: "22";
@@ -17,9 +18,10 @@ export component ConnectSshDialog inherits Modal {
     in-out property <string> password: "";
     in-out property <string> selected-key-id: "";
     in-out property <string> key-passphrase: "";
+    in-out property <string> proxy-command: "";
     in-out property <string> error-message: "";
 
-    callback connect-submitted(string, string, string, string, int, string, string, string);
+    callback connect-submitted(string, string, string, string, int, string, string, string, string);
 
     function submit() {
         root.connect-submitted(
@@ -31,13 +33,14 @@ export component ConnectSshDialog inherits Modal {
             root.password,
             root.selected-key-id,
             root.key-passphrase,
+            root.proxy-command,
         );
     }
 
-    title: "Quick Connect";
-    subtitle: "Connect without saving a host";
-    icon: "bolt";
-    max-dialog-width: 480px;
+    title: root.sftp-mode ? "Quick Connect SFTP" : "Quick Connect";
+    subtitle: root.sftp-mode ? "Open SFTP without saving a host" : "Connect without saving a host";
+    icon: root.sftp-mode ? "sftp" : "bolt";
+    max-dialog-width: 500px;
 
     HorizontalLayout {
         spacing: 10px;
@@ -83,6 +86,16 @@ export component ConnectSshDialog inherits Modal {
             placeholder: "Production API";
             touch-friendly: root.compact;
         }
+    }
+
+    AppTextInput {
+        label: "ProxyCommand (optional)";
+        text <=> root.proxy-command;
+        placeholder: "cloudflared access ssh --hostname %h";
+        helper: "Optional local proxy command. Tokens: %h (host), %p (port), %r (user), %%";
+        monospace: true;
+        touch-friendly: root.compact;
+        accepted => { root.submit(); }
     }
 
     VerticalLayout {

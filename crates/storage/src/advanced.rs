@@ -26,6 +26,8 @@ pub const MAX_FORWARDING_RULES: usize = 32;
 pub const MAX_PROFILE_JUMP_HOSTS: usize = 4;
 /// Maximum number of environment variables per connection profile.
 pub const MAX_PROFILE_ENV_VARS: usize = 32;
+/// Maximum `ProxyCommand` length (bytes).
+pub const MAX_PROXY_COMMAND_LEN: usize = 2048;
 
 fn invalid(field: &'static str, reason: impl Into<String>) -> StorageError {
     StorageError::InvalidRecord {
@@ -397,6 +399,8 @@ pub struct ConnectionProfile {
     pub forwarding_rules: Vec<ForwardingRule>,
     /// Ordered jump host chain referencing other saved hosts (first hop first).
     pub jump_host_ids: Vec<HostId>,
+    /// Optional OpenSSH-style `ProxyCommand` (mutually exclusive with `jump_host_ids`).
+    pub proxy_command: Option<String>,
     /// Last modification timestamp (UTC Unix epoch seconds).
     pub updated_at: i64,
 }
@@ -419,6 +423,7 @@ impl ConnectionProfile {
             compression: false,
             forwarding_rules: Vec::new(),
             jump_host_ids: Vec::new(),
+            proxy_command: None,
             updated_at: 0,
         }
     }
@@ -534,6 +539,55 @@ impl ConnectionProfile {
                 return Err(invalid(
                     "jump_host_ids",
                     "the same jump host appears more than once",
+                ));
+            }
+        }
+        if let Some(raw_cmd) = &self.proxy_command {
+            let cmd = raw_cmd.trim();
+            if cmd.is_empty() {
+                return Err(invalid(
+                    "proxy_command",
+                    "proxy command must not be empty when specified",
+                ));
+            }
+            if cmd.len() > MAX_PROXY_COMMAND_LEN {
+                return Err(invalid(
+                    "proxy_command",
+                    format!("proxy command must be at most {MAX_PROXY_COMMAND_LEN} bytes"),
+                ));
+            }
+            if cmd.chars().any(|c| c.is_control() && c != '\t') {
+                return Err(invalid(
+                    "proxy_command",
+                    "proxy command must be a single line without control characters",
+                ));
+            }
+            let mut chars = cmd.chars();
+            while let Some(ch) = chars.next() {
+                if ch == '%' {
+                    match chars.next() {
+                        Some('%' | 'h' | 'p' | 'r') => {}
+                        Some(other) => {
+                            return Err(invalid(
+                                "proxy_command",
+                                format!(
+                                    "unsupported proxy command token `%{other}` (use %h, %p, %r, or %%)"
+                                ),
+                            ));
+                        }
+                        None => {
+                            return Err(invalid(
+                                "proxy_command",
+                                "dangling `%` at end of proxy command (use `%%` for a literal `%`)",
+                            ));
+                        }
+                    }
+                }
+            }
+            if !self.jump_host_ids.is_empty() {
+                return Err(invalid(
+                    "proxy_command",
+                    "proxy command cannot be combined with jump hosts on the same server",
                 ));
             }
         }

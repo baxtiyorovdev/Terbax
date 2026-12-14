@@ -150,6 +150,7 @@ export component MainWindow inherits Window {
     in-out property <string> server-form-tags: "";
     in-out property <string> server-form-notes: "";
     in-out property <bool> server-form-favorite: false;
+    in-out property <string> server-form-proxy-command: "";
     in-out property <string> server-form-error: "";
 
     // Groups view models (100% real SQLite groups)
@@ -223,6 +224,7 @@ export component MainWindow inherits Window {
 
     // Quick Connect & Host Key Verification modal state
     in-out property <bool> connect-ssh-modal-open: false;
+    in-out property <bool> connect-sftp-mode: false;
     in-out property <string> connect-label: "";
     in-out property <string> connect-hostname: "";
     in-out property <string> connect-port: "22";
@@ -231,6 +233,7 @@ export component MainWindow inherits Window {
     in-out property <string> connect-password: "";
     in-out property <string> connect-key-id: "";
     in-out property <string> connect-key-passphrase: "";
+    in-out property <string> connect-proxy-command: "";
     in-out property <string> connect-error: "";
 
     in-out property <bool> host-key-modal-open: false;
@@ -368,7 +371,7 @@ export component MainWindow inherits Window {
     callback terminal-font-size-changed(int);
     callback terminal-font-size-delta(int);
     callback terminal-scrollback-limit-changed(int);
-    callback submit-connect-ssh(string, string, string, string, int, string, string, string);
+    callback submit-connect-ssh(string, string, string, string, int, string, string, string, string);
     callback host-key-decision(int);
 
     callback confirm-dialog-accepted();
@@ -718,6 +721,7 @@ export component MainWindow inherits Window {
                         tags-csv <=> root.server-form-tags;
                         notes <=> root.server-form-notes;
                         favorite <=> root.server-form-favorite;
+                        proxy-command <=> root.server-form-proxy-command;
                         form-error <=> root.server-form-error;
                         cancelled => {
                             root.server-form-password = "";
@@ -1075,13 +1079,14 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Quick-Connect Interactive SSH Terminal Dialog
+    // Quick-Connect Interactive SSH / SFTP Dialog
     ConnectSshDialog {
         x: 0px;
         y: 0px;
         width: 100%;
         height: 100%;
         open: root.connect-ssh-modal-open;
+        sftp-mode <=> root.connect-sftp-mode;
         compact: root.is-compact;
         available-keys: root.ssh-keys;
         label <=> root.connect-label;
@@ -1092,15 +1097,18 @@ export component MainWindow inherits Window {
         password <=> root.connect-password;
         selected-key-id <=> root.connect-key-id;
         key-passphrase <=> root.connect-key-passphrase;
+        proxy-command <=> root.connect-proxy-command;
         error-message <=> root.connect-error;
         closed => {
             root.connect-password = "";
             root.connect-key-passphrase = "";
+            root.connect-proxy-command = "";
+            root.connect-sftp-mode = false;
             root.connect-error = "";
             root.connect-ssh-modal-open = false;
         }
-        connect-submitted(lbl, host, port, user, auth-mode, pass, key-id, key-pass) => {
-            root.submit-connect-ssh(lbl, host, port, user, auth-mode, pass, key-id, key-pass);
+        connect-submitted(lbl, host, port, user, auth-mode, pass, key-id, key-pass, proxy-cmd) => {
+            root.submit-connect-ssh(lbl, host, port, user, auth-mode, pass, key-id, key-pass, proxy-cmd);
         }
     }
 

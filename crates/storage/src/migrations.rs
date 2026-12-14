@@ -4,7 +4,7 @@ use crate::{AppSettings, StorageError, now_unix_timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// Latest schema version supported by this build of `storage`.
-pub const LATEST_SCHEMA_VERSION: u32 = 5;
+pub const LATEST_SCHEMA_VERSION: u32 = 6;
 
 /// A single forward SQLite schema migration.
 #[derive(Debug, Clone, Copy)]
@@ -144,6 +144,13 @@ pub const MIGRATIONS: &[Migration] = &[
                 jump_host_ids_json      TEXT NOT NULL DEFAULT '[]',
                 updated_at              INTEGER NOT NULL CHECK(updated_at >= 0)
             );
+        "#,
+    },
+    Migration {
+        version: 6,
+        name: "006_connection_profile_proxy_command",
+        sql: r#"
+            ALTER TABLE connection_profiles ADD COLUMN proxy_command TEXT;
         "#,
     },
 ];

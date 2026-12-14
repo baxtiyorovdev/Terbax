@@ -426,6 +426,9 @@ impl SshEngine for SshConnectionManager {
         if let Some(timeout) = request.connect_timeout {
             config = config.with_connect_timeout(timeout);
         }
+        if request.proxy_command.is_some() {
+            config = config.with_proxy_command(request.proxy_command);
+        }
 
         let credentials = match request.auth {
             AuthMethod::PublicKey { key_id, passphrase } => {

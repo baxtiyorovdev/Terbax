@@ -10,7 +10,10 @@
 use crate::{AppController, AppError, TerminalSessionManager, TerminalSessionStatus};
 use crypto::SecretBytes;
 use platform::PlatformError;
-use ssh_core::{AuthCredentials, ConnectionConfig, SshError, SshSession};
+use ssh_core::{
+    AuthCredentials, ConnectionConfig, SshError, SshSession, normalize_proxy_command,
+    validate_proxy_command,
+};
 use ssh_keys::KeyId as SshKeyId;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -86,6 +89,8 @@ pub struct ServerFormInput {
     pub notes: String,
     /// Whether the server is marked as favorite.
     pub favorite: bool,
+    /// Optional OpenSSH-style `ProxyCommand` saved in the host's connection profile.
+    pub proxy_command: String,
 }
 
 impl Default for ServerFormInput {
@@ -103,6 +108,7 @@ impl Default for ServerFormInput {
             tags: Vec::new(),
             notes: String::new(),
             favorite: false,
+            proxy_command: String::new(),
         }
     }
 }
@@ -134,6 +140,8 @@ pub struct ValidatedServerForm {
     pub notes: String,
     /// Favorite flag.
     pub favorite: bool,
+    /// Validated optional `ProxyCommand`.
+    pub proxy_command: Option<String>,
 }
 
 /// Reason credentials must be requested interactively before connecting.
@@ -393,7 +401,16 @@ pub fn classify_ssh_error(err: &SshError) -> ConnectionErrorDetails {
             kind: ConnectionFailureKind::Configuration,
             title: "Invalid Server Configuration".to_owned(),
             message: detail.clone(),
-            hint: "Edit the server entry to fix the hostname, port, or username.".to_owned(),
+            hint: "Edit the server entry to fix the hostname, port, username, or ProxyCommand."
+                .to_owned(),
+            can_retry_credentials: false,
+        },
+        SshError::ProxyCommandFailed(detail) => ConnectionErrorDetails {
+            kind: ConnectionFailureKind::Network,
+            title: "ProxyCommand Failed".to_owned(),
+            message: detail.clone(),
+            hint: "Verify the ProxyCommand binary is installed, reachable on PATH, and uses valid %h, %p, or %r tokens."
+                .to_owned(),
             can_retry_credentials: false,
         },
         other => ConnectionErrorDetails {
@@ -649,6 +666,11 @@ impl AppController {
             }
         }
 
+        let proxy_command = normalize_proxy_command(Some(input.proxy_command));
+        if let Some(cmd) = &proxy_command {
+            validate_proxy_command(cmd)?;
+        }
+
         Ok(ValidatedServerForm {
             name,
             hostname,
@@ -662,6 +684,7 @@ impl AppController {
             tags: tags_set.into_iter().collect(),
             notes: input.notes.trim().to_owned(),
             favorite: input.favorite,
+            proxy_command,
         })
     }
 
@@ -698,6 +721,16 @@ impl AppController {
             return Err(err);
         }
 
+        if let Some(proxy_command) = valid.proxy_command {
+            let mut profile = storage::ConnectionProfile::new(host_id.clone());
+            profile.proxy_command = Some(proxy_command);
+            if let Err(err) = self.save_connection_profile(profile) {
+                let _ = self.delete_host_password(&host_id);
+                let _ = self.services.hosts.delete_host(&host_id);
+                return Err(err);
+            }
+        }
+
         Ok(created)
     }
 
@@ -717,6 +750,14 @@ impl AppController {
                 })?;
 
         let valid = self.validate_server_form(input)?;
+        let mut profile = self.get_connection_profile(host_id)?;
+        let proxy_changed = profile.proxy_command != valid.proxy_command;
+        if proxy_changed {
+            profile.proxy_command = valid.proxy_command;
+            // Validate profile before persisting host changes (e.g. jump_hosts conflict).
+            profile.validate()?;
+        }
+
         let updated = SshHost {
             id: existing.id.clone(),
             name: valid.name,
@@ -744,6 +785,9 @@ impl AppController {
         }
 
         let saved = self.services.hosts.update_host(updated)?;
+        if proxy_changed {
+            self.save_connection_profile(profile)?;
+        }
         Ok(saved)
     }
 
@@ -801,7 +845,15 @@ impl AppController {
             updated_at: now,
         };
 
-        Ok(self.services.hosts.create_host(cloned)?)
+        let created = self.services.hosts.create_host(cloned)?;
+        if let Ok(orig_profile) = self.get_connection_profile(host_id)
+            && !orig_profile.is_default()
+        {
+            let mut copy_profile = orig_profile;
+            copy_profile.host_id = created.id.clone();
+            let _ = self.save_connection_profile(copy_profile);
+        }
+        Ok(created)
     }
 
     /// Marks or unmarks a saved host as a favorite.
