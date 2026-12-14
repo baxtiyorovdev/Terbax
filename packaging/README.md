@@ -16,8 +16,8 @@ GitHub Actions (`.github/workflows/release.yml`) automatically builds and publis
 | --- | --- | --- |
 | Windows | `x64`, `arm64` | `.zip` (portable), `.msi` (WiX v5 installer) |
 | macOS | `arm64` (Apple Silicon), `x64` (Intel) | `.dmg` (disk image), `.tar.gz` (`Terbax.app` bundle) |
-| Linux | `x64` (`amd64`), `arm64` | `.tar.gz` (portable), `.deb` (Debian/Ubuntu package), `.AppImage` |
-| All | — | `SHA256SUMS.txt` |
+| Linux | `x64` (`amd64`), `arm64` | `.tar.gz` (portable + `install-desktop.sh`), `.deb` (Debian/Ubuntu package), `.AppImage`, optional `.asc` GPG signatures |
+| All | — | `SHA256SUMS.txt`, optional `SHA256SUMS.txt.asc` & `terbax-release-key.asc` |
 
 ### Mobile (auto-activates when app shells are added)
 
@@ -30,3 +30,97 @@ GitHub Actions (`.github/workflows/release.yml`) automatically builds and publis
     - `ANDROID_KEY_PASSWORD`
 - **iOS (`build-ios`)**: activates automatically once `apps/ios` (`Cargo.toml`, `project.yml`, or `*.xcodeproj`) exists.
   - Builds an unsigned `.ipa` (or `.xcarchive.tar.gz` fallback) ready for signing/distribution.
+
+---
+
+## Application Icons & Logos
+
+All platform icons are derived from `apps/desktop/assets/icons/` (`app-icon.svg` and `terbax-{16,32,48,64,128,256,512,1024}.png`).
+
+### Windows
+
+- `apps/desktop/assets/icons/terbax.ico` contains multi-resolution PNG frames (`16`, `32`, `48`, `64`, `128`, `256` px).
+- `apps/desktop/build.rs` embeds `terbax.ico` and Windows PE version metadata (`ProductName`, `FileDescription`, `CompanyName`, etc.) directly into `terbax.exe` via `winresource`.
+- `packaging/windows/terbax.wxs` uses `terbax.ico` for the MSI Add/Remove Programs entry, Start Menu shortcut, and Desktop shortcut.
+- If the PNG icon assets are updated, regenerate `terbax.ico` on Windows with:
+  ```powershell
+  ./packaging/windows/make_ico.ps1 -IconsDir apps/desktop/assets/icons -OutputPath apps/desktop/assets/icons/terbax.ico
+  ```
+
+### Linux
+
+- `apps/desktop/src/main.rs` sets `slint::set_xdg_app_id("terbax")` so Wayland and X11 docks/taskbars match `terbax.desktop` (`StartupWMClass=terbax`).
+- `.deb` packages install icons into `/usr/share/icons/hicolor/{16..512}x{16..512}/apps/terbax.png`, `/usr/share/icons/hicolor/scalable/apps/terbax.svg`, and `/usr/share/pixmaps/terbax.png`, plus `DEBIAN/postinst` & `DEBIAN/postrm` hooks to refresh `gtk-update-icon-cache` and `update-desktop-database`.
+- `.AppImage` bundles `terbax.png`, `.DirIcon`, all `hicolor` PNG sizes, and the scalable SVG.
+- Portable `.tar.gz` archives include `icons/`, `terbax.desktop`, and `install-desktop.sh` so users can register the app launcher entry and icon locally:
+  ```sh
+  ./install-desktop.sh
+  ```
+
+---
+
+## Code Signing & Certificates
+
+Signing is **optional and secret-driven**: releases build normally without secrets, and automatically sign Windows and Linux artifacts once the corresponding GitHub Actions secrets are configured. Never commit `.pfx`, `.p12`, `.key`, or private `.asc` files to git (ignored in `.gitignore`).
+
+### Windows (Authenticode `.exe` & `.msi`)
+
+#### GitHub Actions Secrets
+
+| Secret | Required | Description |
+| --- | --- | --- |
+| `WINDOWS_CERT_PFX_BASE64` | Yes (to enable signing) | Single-line Base64-encoded PKCS#12 (`.pfx`) code-signing certificate |
+| `WINDOWS_CERT_PASSWORD` | Yes (when PFX is set) | Password protecting the `.pfx` file |
+| `WINDOWS_TIMESTAMP_URL` | Optional | RFC 3161 TSA URL (defaults to `http://timestamp.digicert.com`, falls back to `http://timestamp.sectigo.com`) |
+
+When configured, `build-windows` signs `terbax.exe` (before bundling into `.zip` and `.msi`) and the final `.msi` installer with SHA-256 + RFC 3161 timestamping via `packaging/windows/sign.ps1`.
+
+#### Generating a Self-Signed Certificate (Dev / Internal Use)
+
+- **On Windows (PowerShell):**
+  ```powershell
+  ./packaging/windows/generate_cert.ps1
+  ```
+- **On Linux / macOS (OpenSSL):**
+  ```sh
+  ./packaging/windows/generate_cert.sh
+  ```
+
+Both scripts output `packaging/certs/windows/terbax-codesign.pfx` (private key for GitHub Secrets) and `terbax-codesign.cer` (public certificate). For public distribution without Windows SmartScreen warnings, use a CA-issued Authenticode certificate (or Azure Trusted Signing / OV/EV certificate).
+
+#### Verifying a Windows Signature
+
+```powershell
+Get-AuthenticodeSignature .\terbax.exe | Format-List Status, SignerCertificate, TimeStamperCertificate
+```
+
+### Linux (GPG Artifact & Checksum Signing)
+
+#### GitHub Actions Secrets
+
+| Secret | Required | Description |
+| --- | --- | --- |
+| `LINUX_GPG_PRIVATE_KEY` | Yes (to enable signing) | ASCII-armored (or Base64-encoded) GPG private key block |
+| `LINUX_GPG_PASSPHRASE` | Optional | Passphrase protecting the GPG private key |
+
+When configured:
+- `build-linux` creates detached SHA-512 ASCII-armored signatures (`.asc`) for `.tar.gz`, `.deb`, and `.AppImage` via `packaging/linux/sign_artifacts.sh`.
+- `publish-release` signs `SHA256SUMS.txt` (`SHA256SUMS.txt.asc`) and publishes the matching public key as `terbax-release-key.asc`.
+
+#### Generating a Dedicated GPG Release Key
+
+```sh
+./packaging/linux/generate_gpg_key.sh
+```
+
+This creates an Ed25519 signing key in an isolated temporary `GNUPGHOME` and writes `packaging/certs/linux/terbax-release-public.asc` and `terbax-release-private.asc`. Paste the contents of `terbax-release-private.asc` into `LINUX_GPG_PRIVATE_KEY` and your passphrase into `LINUX_GPG_PASSPHRASE`.
+
+#### Verifying Linux Signatures
+
+```sh
+gpg --import terbax-release-key.asc
+gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+sha256sum -c --ignore-missing SHA256SUMS.txt
+# Or verify an individual Linux package directly:
+gpg --verify terbax-v0.1.0-linux-amd64.deb.asc terbax-v0.1.0-linux-amd64.deb
+```

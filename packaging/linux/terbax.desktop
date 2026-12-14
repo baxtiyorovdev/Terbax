@@ -8,4 +8,5 @@ Icon=terbax
 Terminal=false
 Categories=Network;System;TerminalEmulator;
 Keywords=ssh;sftp;terminal;server;remote;
+StartupNotify=true
 StartupWMClass=terbax

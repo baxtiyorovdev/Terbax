@@ -171,6 +171,35 @@ jobs:
         shell: pwsh
         run: cargo build --release --locked --target ${{ matrix.target }} -p terbax-desktop
 
+      - name: Sign terbax.exe (Authenticode)
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          if (-not $env:WINDOWS_CERT_PFX_BASE64) {
+            Write-Host "WINDOWS_CERT_PFX_BASE64 is not set; skipping Authenticode signing for terbax.exe."
+            exit 0
+          }
+          if (-not $env:WINDOWS_CERT_PASSWORD) {
+            throw "WINDOWS_CERT_PASSWORD must be set when WINDOWS_CERT_PFX_BASE64 is configured."
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "terbax-codesign-$env:TARGET.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64.Trim()))
+            $tsUrl = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
+            ./packaging/windows/sign.ps1 `
+              -Files @("target/$env:TARGET/release/terbax.exe") `
+              -PfxPath $pfxPath `
+              -Password $env:WINDOWS_CERT_PASSWORD `
+              -TimestampUrl $tsUrl
+          }
+          finally {
+            Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Package portable ZIP
         shell: pwsh
         env:
@@ -184,9 +213,12 @@ jobs:
           Copy-Item "README.md" "$stageDir/README.md" -Force
           Compress-Archive -Path "$stageDir/*" -DestinationPath "dist/terbax-$env:TAG-windows-$env:ARCH.zip" -Force
 
-      - name: Generate Windows .ico icon
+      - name: Ensure Windows .ico icon
         shell: pwsh
-        run: ./packaging/windows/make_ico.ps1 -IconsDir apps/desktop/assets/icons -OutputPath target/dist/terbax.ico
+        run: |
+          if (-not (Test-Path -LiteralPath "apps/desktop/assets/icons/terbax.ico")) {
+            ./packaging/windows/make_ico.ps1 -IconsDir apps/desktop/assets/icons -OutputPath apps/desktop/assets/icons/terbax.ico
+          }
 
       - name: Setup .NET for WiX v5
         uses: actions/setup-dotnet@v4
@@ -208,13 +240,40 @@ jobs:
           MSI_VERSION: ${{ needs.prepare.outputs.msi_version }}
         run: |
           $binPath = (Resolve-Path "target/$env:TARGET/release/terbax.exe").Path
-          $iconPath = (Resolve-Path "target/dist/terbax.ico").Path
+          $iconPath = (Resolve-Path "apps/desktop/assets/icons/terbax.ico").Path
           wix build packaging/windows/terbax.wxs `
             -arch $env:ARCH `
             -d "Version=$env:MSI_VERSION" `
             -d "BinPath=$binPath" `
             -d "IconPath=$iconPath" `
             -out "dist/terbax-$env:TAG-windows-$env:ARCH.msi"
+
+      - name: Sign MSI installer (Authenticode)
+        shell: pwsh
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ARCH: ${{ matrix.arch }}
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          if (-not $env:WINDOWS_CERT_PFX_BASE64) {
+            Write-Host "WINDOWS_CERT_PFX_BASE64 is not set; skipping Authenticode signing for MSI."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "terbax-codesign-msi-$env:ARCH.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64.Trim()))
+            $tsUrl = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
+            ./packaging/windows/sign.ps1 `
+              -Files @("dist/terbax-$env:TAG-windows-$env:ARCH.msi") `
+              -PfxPath $pfxPath `
+              -Password $env:WINDOWS_CERT_PASSWORD `
+              -TimestampUrl $tsUrl
+          }
+          finally {
+            Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
@@ -405,17 +464,28 @@ jobs:
 
           # 1. Portable tar.gz archive
           TAR_ROOT="target/dist/tar/terbax-${TAG}-linux-${ARCH}"
-          mkdir -p "${TAR_ROOT}"
+          mkdir -p "${TAR_ROOT}/icons"
           cp "${BIN}" "${TAR_ROOT}/terbax"
           chmod 0755 "${TAR_ROOT}/terbax"
           tr -d '\r' < packaging/linux/terbax.desktop > "${TAR_ROOT}/terbax.desktop"
+          tr -d '\r' < packaging/linux/install-desktop.sh > "${TAR_ROOT}/install-desktop.sh"
+          chmod 0755 "${TAR_ROOT}/install-desktop.sh"
           cp apps/desktop/assets/icons/terbax-256.png "${TAR_ROOT}/terbax.png"
+          for sz in 16 32 48 64 128 256 512; do
+            cp "apps/desktop/assets/icons/terbax-${sz}.png" "${TAR_ROOT}/icons/terbax-${sz}.png"
+          done
+          cp apps/desktop/assets/icons/app-icon.svg "${TAR_ROOT}/icons/terbax.svg"
           cp README.md "${TAR_ROOT}/README.md"
           tar -C target/dist/tar -czf "dist/terbax-${TAG}-linux-${ARCH}.tar.gz" "terbax-${TAG}-linux-${ARCH}"
 
           # 2. Debian / Ubuntu .deb package
           DEB_ROOT="target/dist/deb"
-          mkdir -p "${DEB_ROOT}/DEBIAN" "${DEB_ROOT}/usr/bin" "${DEB_ROOT}/usr/share/applications"
+          mkdir -p \
+            "${DEB_ROOT}/DEBIAN" \
+            "${DEB_ROOT}/usr/bin" \
+            "${DEB_ROOT}/usr/share/applications" \
+            "${DEB_ROOT}/usr/share/icons/hicolor/scalable/apps" \
+            "${DEB_ROOT}/usr/share/pixmaps"
           cp "${BIN}" "${DEB_ROOT}/usr/bin/terbax"
           chmod 0755 "${DEB_ROOT}/usr/bin/terbax"
           tr -d '\r' < packaging/linux/terbax.desktop > "${DEB_ROOT}/usr/share/applications/terbax.desktop"
@@ -427,6 +497,14 @@ jobs:
             cp "apps/desktop/assets/icons/terbax-${sz}.png" "${icon_dir}/terbax.png"
             chmod 0644 "${icon_dir}/terbax.png"
           done
+          cp apps/desktop/assets/icons/app-icon.svg "${DEB_ROOT}/usr/share/icons/hicolor/scalable/apps/terbax.svg"
+          chmod 0644 "${DEB_ROOT}/usr/share/icons/hicolor/scalable/apps/terbax.svg"
+          cp apps/desktop/assets/icons/terbax-256.png "${DEB_ROOT}/usr/share/pixmaps/terbax.png"
+          chmod 0644 "${DEB_ROOT}/usr/share/pixmaps/terbax.png"
+
+          tr -d '\r' < packaging/linux/debian/postinst > "${DEB_ROOT}/DEBIAN/postinst"
+          tr -d '\r' < packaging/linux/debian/postrm > "${DEB_ROOT}/DEBIAN/postrm"
+          chmod 0755 "${DEB_ROOT}/DEBIAN/postinst" "${DEB_ROOT}/DEBIAN/postrm"
 
           INSTALLED_SIZE=$(du -sk "${DEB_ROOT}/usr" | awk '{print $1}')
           cat <<EOF > "${DEB_ROOT}/DEBIAN/control"
@@ -448,7 +526,10 @@ jobs:
 
           # 3. Linux AppImage
           APPDIR="target/dist/Terbax.AppDir"
-          mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
+          mkdir -p \
+            "${APPDIR}/usr/bin" \
+            "${APPDIR}/usr/share/applications" \
+            "${APPDIR}/usr/share/icons/hicolor/scalable/apps"
           cp "${BIN}" "${APPDIR}/usr/bin/terbax"
           chmod 0755 "${APPDIR}/usr/bin/terbax"
           tr -d '\r' < packaging/linux/AppRun > "${APPDIR}/AppRun"
@@ -457,7 +538,12 @@ jobs:
           cp "${APPDIR}/terbax.desktop" "${APPDIR}/usr/share/applications/terbax.desktop"
           cp apps/desktop/assets/icons/terbax-256.png "${APPDIR}/terbax.png"
           cp apps/desktop/assets/icons/terbax-256.png "${APPDIR}/.DirIcon"
-          cp apps/desktop/assets/icons/terbax-256.png "${APPDIR}/usr/share/icons/hicolor/256x256/apps/terbax.png"
+          for sz in 16 32 48 64 128 256 512; do
+            icon_dir="${APPDIR}/usr/share/icons/hicolor/${sz}x${sz}/apps"
+            mkdir -p "${icon_dir}"
+            cp "apps/desktop/assets/icons/terbax-${sz}.png" "${icon_dir}/terbax.png"
+          done
+          cp apps/desktop/assets/icons/app-icon.svg "${APPDIR}/usr/share/icons/hicolor/scalable/apps/terbax.svg"
 
           TOOLS_DIR="target/dist/appimage-tools"
           mkdir -p "${TOOLS_DIR}"
@@ -472,6 +558,25 @@ jobs:
             --no-appstream \
             --runtime-file "${TOOLS_DIR}/runtime-${APPIMAGE_ARCH}" \
             "${APPDIR}" \
+            "dist/terbax-${TAG}-linux-${ARCH}.AppImage"
+
+      - name: Sign Linux release artifacts (GPG)
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ARCH: ${{ matrix.arch }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${LINUX_GPG_PRIVATE_KEY:-}" ]; then
+            echo "LINUX_GPG_PRIVATE_KEY is not set; skipping GPG signing for Linux artifacts."
+            exit 0
+          fi
+          bash packaging/linux/sign_artifacts.sh \
+            "dist/terbax-${TAG}-linux-${ARCH}.tar.gz" \
+            "dist/terbax-${TAG}-linux-${DEB_ARCH}.deb" \
             "dist/terbax-${TAG}-linux-${ARCH}.AppImage"
 
       - name: Upload Linux release artifacts
@@ -662,6 +767,9 @@ jobs:
       )
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -673,9 +781,26 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          rm -f SHA256SUMS.txt
-          sha256sum * | sort -k2 > SHA256SUMS.txt
+          rm -f SHA256SUMS.txt SHA256SUMS.txt.asc terbax-release-key.asc
+          find . -maxdepth 1 -type f ! -name "*.asc" ! -name "SHA256SUMS.txt" -printf '%f\n' \
+            | sort \
+            | xargs -r sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Sign SHA256SUMS.txt and export GPG public key
+        shell: bash
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${LINUX_GPG_PRIVATE_KEY:-}" ]; then
+            echo "LINUX_GPG_PRIVATE_KEY is not set; skipping SHA256SUMS.txt GPG signing."
+            exit 0
+          fi
+          bash packaging/linux/sign_artifacts.sh \
+            --export-pubkey release-assets/terbax-release-key.asc \
+            release-assets/SHA256SUMS.txt
 
       - name: Build release notes
         shell: bash
@@ -709,8 +834,16 @@ jobs:
             echo "### Verification"
             echo "Verify downloaded files with \`SHA256SUMS.txt\`:"
             echo '```sh'
-            echo "sha256sum -c SHA256SUMS.txt"
+            echo "sha256sum -c --ignore-missing SHA256SUMS.txt"
             echo '```'
+            if [ -f "release-assets/SHA256SUMS.txt.asc" ]; then
+              echo ""
+              echo "Verify GPG signatures (Linux artifacts & checksums):"
+              echo '```sh'
+              echo "gpg --import terbax-release-key.asc"
+              echo "gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt"
+              echo '```'
+            fi
           } > release-notes.md
 
       - name: Publish GitHub Release
