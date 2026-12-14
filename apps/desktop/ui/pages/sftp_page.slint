@@ -2,7 +2,8 @@ import { Theme } from "../theme.slint";
 import { SftpEntry, SftpCrumb, SftpTargetItem, TransferItem } from "../models.slint";
 import { AppButton } from "../components/button.slint";
 import { IconButton } from "../components/icon_button.slint";
-import { StatusIndicator } from "../components/status_indicator.slint";
+import { Icon } from "../components/icon.slint";
+import { Card, Chip, Segmented, LinkText } from "../components/ui_kit.slint";
 
 // Bridge between the Rust SFTP adapter and the declarative file manager UI.
 // Rust pushes immutable view models into these properties and handles the callbacks;
@@ -91,42 +92,51 @@ export global SftpUi {
     callback clear-finished();
 }
 
-component FileIcon inherits Rectangle {
-    in property <string> label;
+// File glyph: folder in accent, files tinted by kind.
+component FileIcon {
+    in property <bool> is-dir: false;
     in property <int> tone: 1;
 
-    pure function tone-color(t: int) -> color {
-        if t == 0 { return Theme.accent-text; }
-        if t == 2 { return #a78bfa; }
-        if t == 3 { return #f472b6; }
-        if t == 4 { return #f59e0b; }
-        if t == 5 { return Theme.status-error; }
-        if t == 6 { return Theme.status-online; }
-        if t == 7 { return #2dd4bf; }
-        return Theme.text-muted;
+    pure function glyph() -> string {
+        if root.is-dir { return "folder"; }
+        if root.tone == 4 { return "archive"; }
+        if root.tone == 5 { return "key"; }
+        if root.tone == 7 { return "link"; }
+        if root.tone == 2 { return "code"; }
+        return "file";
     }
 
-    width: 30px;
-    height: 18px;
-    border-radius: Theme.radius-xs;
-    background: root.tone == 0 ? Theme.accent-soft : Theme.bg-surface-elevated;
-    border-width: 1px;
-    border-color: Theme.border-subtle;
-
-    Text {
-        text: root.label;
-        color: root.tone-color(root.tone);
-        font-size: 9px;
-        font-family: "Consolas";
-        font-weight: 700;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    pure function tint() -> color {
+        if root.is-dir { return Theme.accent; }
+        if root.tone == 6 { return Theme.status-online; }
+        if root.tone == 5 { return Theme.status-error; }
+        if root.tone == 7 { return Theme.group-testing; }
+        return Theme.text-secondary;
     }
+
+    width: 16px;
+    height: 16px;
+
+    Icon {
+        name: root.glyph();
+        size: 15px;
+        color: root.tint();
+    }
+}
+
+component HeaderCell inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-2xs;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    vertical-alignment: center;
 }
 
 component FilePane inherits Rectangle {
     in property <string> title;
+    in property <string> subtitle: "";
     in property <bool> remote: false;
+    in property <bool> live: false;
     in-out property <string> path-input;
     in property <[SftpCrumb]> crumbs: [];
     in property <[SftpEntry]> entries: [];
@@ -136,6 +146,9 @@ component FilePane inherits Rectangle {
     in property <bool> compact: false;
     in property <bool> enabled: true;
     in property <string> empty-text: "This folder is empty";
+    in property <string> side-note: "";
+    in property <bool> show-targets: false;
+    property <bool> editing-path: false;
 
     callback select(string);
     callback activate(string);
@@ -143,59 +156,245 @@ component FilePane inherits Rectangle {
     callback up();
     callback refresh();
     callback home();
+    callback switch-host();
 
     background: Theme.bg-surface;
     border-width: 1px;
-    border-color: Theme.border-subtle;
-    border-radius: Theme.radius-md;
+    border-color: root.live ? Theme.accent : Theme.border-subtle;
+    border-radius: Theme.radius-xl;
     clip: true;
 
     VerticalLayout {
         spacing: 0px;
 
-        // Title + navigation toolbar
+        // Pane header
         HorizontalLayout {
-            padding: Theme.space-sm;
-            spacing: Theme.space-xs;
+            height: root.remote ? 46px : 38px;
+            padding-left: 14px;
+            padding-right: 10px;
+            spacing: 10px;
+
+            if !root.remote : Icon {
+                y: (parent.height - self.height) / 2;
+                name: "monitor";
+                size: 15px;
+                color: Theme.text-secondary;
+            }
+
+            if root.remote : Rectangle {
+                width: 7px;
+                height: 7px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 3.5px;
+                background: root.live ? Theme.status-online : Theme.status-offline;
+            }
 
             Text {
                 text: root.title;
-                color: Theme.text-muted;
-                font-size: Theme.font-2xs;
-                font-weight: 700;
+                color: Theme.text-primary;
+                font-size: Theme.font-md;
+                font-weight: 600;
                 vertical-alignment: center;
-                min-width: 54px;
             }
 
-            IconButton {
-                glyph: "↑";
-                subtle: true;
-                touch-friendly: root.compact;
-                clicked => { root.up(); }
-            }
-
-            IconButton {
-                glyph: "⌂";
-                subtle: true;
-                touch-friendly: root.compact;
-                clicked => { root.home(); }
-            }
-
-            IconButton {
-                glyph: "⟳";
-                subtle: true;
-                touch-friendly: root.compact;
-                clicked => { root.refresh(); }
-            }
-
-            // Editable path field (Enter navigates; relative paths resolve from the current folder)
-            Rectangle {
+            Text {
                 horizontal-stretch: 1;
-                height: root.compact ? Theme.touch-target-min : Theme.control-height-sm;
+                text: root.subtitle;
+                color: Theme.text-secondary;
+                font-family: root.remote ? Theme.font-mono : Theme.font-ui;
+                font-size: root.remote ? Theme.font-sm : Theme.font-md;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if !root.remote : Text {
+                text: root.entries.length + " items" + (root.selected != "" ? " · 1 selected" : "");
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+
+            if root.remote : AppButton {
+                label: root.live ? "Switch host" : "Connect";
+                icon: root.live ? "chevron-down" : "";
+                variant: root.live ? "secondary" : "primary";
+                size: "sm";
+                y: (parent.height - self.height) / 2;
+                clicked => { root.switch-host(); }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border-subtle; }
+
+        if root.show-targets : VerticalLayout {
+            vertical-stretch: 1;
+            padding: 12px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                Text {
+                    text: "Open SFTP on";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-subheading;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+
+                if SftpUi.connected : IconButton {
+                    icon: "close";
+                    subtle: true;
+                    small: true;
+                    clicked => { SftpUi.picker-open = false; }
+                }
+            }
+
+            Text {
+                text: "Reuse a live SSH session or connect a saved host.";
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+            }
+
+            if SftpUi.targets.length == 0 : Text {
+                text: "No saved hosts or live sessions. Add a server on the Hosts page first.";
+                color: Theme.text-secondary;
+                font-size: Theme.font-md;
+                wrap: word-wrap;
+            }
+
+            Flickable {
+                vertical-stretch: 1;
+                max-height: 100000px;
+                content-height: target-list.preferred-height;
+
+                target-list := VerticalLayout {
+                    width: parent.width;
+                    spacing: 2px;
+
+                    for target in SftpUi.targets : Rectangle {
+                        height: root.compact ? 46px : 36px;
+                        border-radius: Theme.radius-md;
+                        background: target-touch.has-hover ? Theme.bg-elevated : transparent;
+
+                        target-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { SftpUi.connect-target(target.kind, target.id); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+
+                            Rectangle {
+                                width: 7px;
+                                height: 7px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 3.5px;
+                                background: target.kind == 0 ? Theme.status-online : Theme.status-offline;
+                            }
+
+                            Text {
+                                text: target.label;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-md;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: target.detail;
+                                color: Theme.text-secondary;
+                                font-family: Theme.font-mono;
+                                font-size: Theme.font-xs;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            if target.kind == 0 : Chip {
+                                y: (parent.height - self.height) / 2;
+                                text: "Live";
+                                success: true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !root.show-targets : VerticalLayout {
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        // Breadcrumb / editable path row
+        HorizontalLayout {
+            height: 34px;
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 4px;
+
+            if !root.editing-path : HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                alignment: start;
+
+                for crumb[i] in root.crumbs : HorizontalLayout {
+                    spacing: 2px;
+
+                    if i > 1 : Text {
+                        text: "/";
+                        color: Theme.text-muted;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        border-radius: Theme.radius-xs;
+                        background: crumb-touch.has-hover ? Theme.bg-hover : transparent;
+                        min-width: crumb-text.preferred-width + 8px;
+
+                        crumb-text := Text {
+                            text: crumb.label;
+                            color: i == root.crumbs.length - 1 ? Theme.text-primary : Theme.text-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+
+                        crumb-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.navigate(crumb.path); }
+                        }
+                    }
+                }
+
+                // Click the empty area to type a path
+                Rectangle {
+                    horizontal-stretch: 1;
+                    TouchArea {
+                        mouse-cursor: text;
+                        clicked => {
+                            if root.enabled {
+                                root.editing-path = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.editing-path : Rectangle {
+                horizontal-stretch: 1;
+                height: 26px;
+                y: 4px;
                 border-radius: Theme.radius-sm;
                 background: Theme.bg-input;
                 border-width: 1px;
-                border-color: path-field.has-focus ? Theme.border-focus : Theme.border-subtle;
+                border-color: Theme.border-focus;
                 clip: true;
 
                 path-field := TextInput {
@@ -204,83 +403,64 @@ component FilePane inherits Rectangle {
                     height: parent.height;
                     text <=> root.path-input;
                     color: Theme.text-primary;
-                    font-size: Theme.font-xs;
-                    font-family: "Consolas";
+                    font-size: Theme.font-sm;
+                    font-family: Theme.font-mono;
                     vertical-alignment: center;
                     single-line: true;
                     enabled: root.enabled;
-                    accepted => { root.navigate(self.text); }
-                }
-            }
-        }
-
-        // Breadcrumb navigation
-        HorizontalLayout {
-            padding-left: Theme.space-sm;
-            padding-right: Theme.space-sm;
-            padding-bottom: 6px;
-            spacing: 2px;
-            alignment: start;
-
-            for crumb[i] in root.crumbs : HorizontalLayout {
-                spacing: 2px;
-
-                if i > 1 : Text {
-                    text: "/";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                }
-
-                Rectangle {
-                    border-radius: Theme.radius-xs;
-                    background: crumb-touch.has-hover ? Theme.bg-hover : transparent;
-                    min-width: crumb-text.preferred-width + 8px;
-                    height: 20px;
-
-                    crumb-text := Text {
-                        text: crumb.label;
-                        color: i == root.crumbs.length - 1 ? Theme.text-primary : Theme.accent-text;
-                        font-size: Theme.font-xs;
-                        font-weight: i == root.crumbs.length - 1 ? 700 : 500;
-                        vertical-alignment: center;
-                        horizontal-alignment: center;
-                        overflow: elide;
+                    init => { self.focus(); self.select-all(); }
+                    accepted => {
+                        root.editing-path = false;
+                        root.navigate(self.text);
                     }
-
-                    crumb-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.navigate(crumb.path); }
+                    key-pressed(ev) => {
+                        if ev.text == Key.Escape {
+                            root.editing-path = false;
+                            return accept;
+                        }
+                        reject
                     }
                 }
             }
+
+            if root.side-note != "" && !root.editing-path && !root.compact : Text {
+                text: root.side-note;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+
+            IconButton { icon: "arrow-up"; subtle: true; small: true; y: 3px; touch-friendly: root.compact; clicked => { root.up(); } }
+            IconButton { icon: "home"; subtle: true; small: true; y: 3px; touch-friendly: root.compact; clicked => { root.home(); } }
         }
 
         Rectangle { height: 1px; background: Theme.border-subtle; }
 
         // Column headers (desktop)
         if !root.compact : HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            height: 22px;
-            spacing: Theme.space-md;
+            height: 32px;
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 12px;
 
-            Text { text: "NAME"; color: Theme.text-muted; font-size: Theme.font-2xs; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
-            Text { text: "PERMISSIONS"; color: Theme.text-muted; font-size: Theme.font-2xs; font-weight: 700; width: 76px; vertical-alignment: center; }
-            Text { text: "SIZE"; color: Theme.text-muted; font-size: Theme.font-2xs; font-weight: 700; width: 64px; horizontal-alignment: right; vertical-alignment: center; }
-            Text { text: "MODIFIED"; color: Theme.text-muted; font-size: Theme.font-2xs; font-weight: 700; width: 108px; horizontal-alignment: right; vertical-alignment: center; }
+            HeaderCell { text: "NAME"; horizontal-stretch: 1; }
+            HeaderCell { text: "SIZE"; width: 64px; horizontal-alignment: right; }
+            HeaderCell { text: "MODIFIED"; width: 104px; }
+            HeaderCell { text: "PERMISSIONS"; width: 84px; }
         }
+
+        if !root.compact : Rectangle { height: 1px; background: Theme.border-subtle; }
 
         if root.error-text != "" : Rectangle {
             background: Theme.status-error-soft;
-            height: err-text.preferred-height + 12px;
+            height: err-text.preferred-height + 14px;
 
             err-text := Text {
-                x: 12px;
-                width: parent.width - 24px;
+                x: 14px;
+                width: parent.width - 28px;
                 text: root.error-text;
                 color: Theme.status-error;
-                font-size: Theme.font-xs;
+                font-size: Theme.font-sm;
                 wrap: word-wrap;
                 vertical-alignment: center;
             }
@@ -290,36 +470,41 @@ component FilePane inherits Rectangle {
         Flickable {
             vertical-stretch: 1;
             min-height: 120px;
+            max-height: 100000px;
             content-height: rows.preferred-height;
 
             rows := VerticalLayout {
                 width: parent.width;
-                padding: 4px;
-                spacing: 1px;
+                spacing: 0px;
 
                 if root.loading : Text {
                     text: "Loading…";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-sm;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-md;
                     horizontal-alignment: center;
-                    height: 40px;
+                    height: 56px;
                     vertical-alignment: center;
                 }
 
                 if !root.loading && root.entries.length == 0 && root.error-text == "" : Text {
                     text: root.empty-text;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-sm;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-md;
                     horizontal-alignment: center;
-                    height: 40px;
+                    height: 72px;
                     vertical-alignment: center;
                 }
 
                 for entry in root.entries : Rectangle {
-                    height: root.compact ? 44px : 30px;
-                    border-radius: Theme.radius-xs;
-                    background: root.selected == entry.name ? Theme.bg-active
-                        : (entry-touch.has-hover ? Theme.bg-hover : transparent);
+                    height: root.compact ? 48px : 37px;
+                    background: root.selected == entry.name ? Theme.bg-elevated
+                        : (entry-touch.has-hover ? #ffffff06 : transparent);
+
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.border-subtle;
+                    }
 
                     entry-touch := TouchArea {
                         mouse-cursor: pointer;
@@ -335,17 +520,17 @@ component FilePane inherits Rectangle {
                     }
 
                     HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        spacing: Theme.space-md;
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 12px;
 
                         HorizontalLayout {
                             horizontal-stretch: 1;
-                            spacing: 8px;
+                            spacing: 9px;
 
                             FileIcon {
                                 y: (parent.height - self.height) / 2;
-                                label: entry.icon;
+                                is-dir: entry.is-dir;
                                 tone: entry.icon-tone;
                             }
 
@@ -356,35 +541,25 @@ component FilePane inherits Rectangle {
                                 Text {
                                     text: entry.name;
                                     color: Theme.text-primary;
-                                    font-size: Theme.font-sm;
-                                    font-weight: entry.is-dir ? 600 : 400;
+                                    font-size: Theme.font-md;
+                                    font-weight: root.selected == entry.name ? 600 : 400;
                                     font-italic: entry.is-link;
                                     overflow: elide;
                                 }
 
                                 if root.compact : Text {
                                     text: entry.type-label + " · " + entry.size + " · " + entry.modified;
-                                    color: Theme.text-muted;
-                                    font-size: Theme.font-2xs;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-xs;
                                     overflow: elide;
                                 }
                             }
                         }
 
                         if !root.compact : Text {
-                            text: entry.permissions;
-                            color: Theme.text-muted;
-                            font-size: Theme.font-2xs;
-                            font-family: "Consolas";
-                            width: 76px;
-                            vertical-alignment: center;
-                        }
-
-                        if !root.compact : Text {
-                            text: entry.size;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-xs;
-                            font-family: "Consolas";
+                            text: entry.is-dir ? "—" : entry.size;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-md;
                             width: 64px;
                             horizontal-alignment: right;
                             vertical-alignment: center;
@@ -392,15 +567,25 @@ component FilePane inherits Rectangle {
 
                         if !root.compact : Text {
                             text: entry.modified;
-                            color: Theme.text-muted;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-md;
+                            width: 104px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        if !root.compact : Text {
+                            text: entry.permissions;
+                            color: Theme.text-secondary;
                             font-size: Theme.font-xs;
-                            width: 108px;
-                            horizontal-alignment: right;
+                            font-family: Theme.font-mono;
+                            width: 84px;
                             vertical-alignment: center;
                         }
                     }
                 }
             }
+        }
         }
     }
 }
@@ -410,84 +595,92 @@ component TransferRow inherits Rectangle {
     in property <bool> compact: false;
 
     height: root.compact ? 52px : 40px;
-    border-radius: Theme.radius-xs;
-    background: Theme.bg-surface-elevated;
 
-    VerticalLayout {
-        padding-left: 8px;
-        padding-right: 4px;
-        padding-top: 4px;
-        padding-bottom: 4px;
-        spacing: 3px;
+    HorizontalLayout {
+        spacing: 12px;
 
-        HorizontalLayout {
-            spacing: 8px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            size: 15px;
+            stroke: 2;
+            name: root.item.failed ? "warning" : (root.item.active ? (root.item.direction == "↑" ? "arrow-up" : "arrow-down") : "check");
+            color: root.item.failed ? Theme.status-error : (root.item.active ? (root.item.direction == "↑" ? Theme.accent : Theme.text-primary) : Theme.status-online);
+        }
 
-            Text {
-                text: root.item.direction;
-                color: Theme.accent-text;
-                font-size: Theme.font-xs;
-                font-weight: 700;
-                vertical-alignment: center;
-                width: 14px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: root.item.name;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-md;
+                    font-weight: 600;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.item.direction == "↑" ? "→ remote" : "→ local";
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: root.item.active ? root.item.progress : (root.item.failed ? root.item.status : root.item.status + " · " + root.item.progress);
+                    color: root.item.failed ? Theme.status-error : (root.item.active ? Theme.text-secondary : Theme.status-online);
+                    font-size: Theme.font-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: 320px;
+                }
             }
 
-            Text {
-                text: root.item.name;
-                color: Theme.text-primary;
-                font-size: Theme.font-xs;
-                font-family: "Consolas";
-                overflow: elide;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
-            }
+            if root.item.active : Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.bg-elevated;
 
-            Text {
-                text: root.item.progress;
-                color: Theme.text-secondary;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-
-            Text {
-                text: root.item.status;
-                color: root.item.failed ? Theme.status-error
-                    : root.item.active ? Theme.status-connecting : Theme.text-muted;
-                font-size: Theme.font-xs;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
-                max-width: 220px;
-            }
-
-            IconButton {
-                glyph: root.item.active ? "■" : "×";
-                subtle: true;
-                touch-friendly: root.compact;
-                clicked => {
-                    if root.item.active {
-                        SftpUi.cancel-transfer(root.item.id);
-                    } else {
-                        SftpUi.dismiss-transfer(root.item.id);
-                    }
+                Rectangle {
+                    x: 0px;
+                    height: parent.height;
+                    width: parent.width * clamp(root.item.fraction, 0, 1);
+                    border-radius: 2px;
+                    background: root.item.direction == "↑" ? Theme.accent : Theme.text-primary;
                 }
             }
         }
 
-        // Progress bar
-        Rectangle {
-            height: 3px;
-            border-radius: 2px;
-            background: Theme.border-subtle;
+        if root.item.active : Text {
+            width: 40px;
+            text: Math.round(clamp(root.item.fraction, 0, 1) * 100) + "%";
+            color: Theme.text-primary;
+            font-size: Theme.font-md;
+            font-weight: 600;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
 
-            Rectangle {
-                x: 0px;
-                height: parent.height;
-                width: parent.width * clamp(root.item.fraction, 0, 1);
-                border-radius: 2px;
-                background: root.item.failed ? Theme.status-error
-                    : root.item.active ? Theme.accent : Theme.status-online;
+        IconButton {
+            icon: root.item.active ? "close" : "trash";
+            subtle: true;
+            small: true;
+            y: (parent.height - self.height) / 2;
+            touch-friendly: root.compact;
+            clicked => {
+                if root.item.active {
+                    SftpUi.cancel-transfer(root.item.id);
+                } else {
+                    SftpUi.dismiss-transfer(root.item.id);
+                }
             }
         }
     }
@@ -498,238 +691,117 @@ export component SftpPage inherits VerticalLayout {
 
     // On mobile/compact: 0 = Remote, 1 = Local
     in-out property <int> mobile-pane: 0;
+    // Desktop: 0 = dual pane, 1 = remote only
+    in-out property <int> view-mode: 0;
 
-    padding: root.compact ? Theme.space-md : Theme.space-lg;
-    spacing: Theme.space-md;
-
-    // Header strip: session status + session picker
-    HorizontalLayout {
-        spacing: Theme.space-sm;
-
-        StatusIndicator {
-            status: SftpUi.status;
-            pill: true;
-            y: (parent.height - self.height) / 2;
-        }
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 1px;
-
-            Text {
-                text: "SFTP File Manager";
-                color: Theme.text-primary;
-                font-size: Theme.font-md;
-                font-weight: 700;
-            }
-
-            Text {
-                text: SftpUi.status-detail != "" ? SftpUi.host-label + " — " + SftpUi.status-detail : SftpUi.host-label;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                font-family: "Consolas";
-                overflow: elide;
-            }
-        }
-
-        AppButton {
-            label: SftpUi.connected ? "Switch" : "Connect";
-            glyph: "⇄";
-            variant: SftpUi.connected ? "secondary" : "primary";
-            size: "sm";
-            touch-friendly: root.compact;
-            clicked => { SftpUi.open-picker(); }
-        }
-
-        if SftpUi.connected : AppButton {
-            label: "Close";
-            variant: "ghost";
-            size: "sm";
-            touch-friendly: root.compact;
-            clicked => { SftpUi.disconnect(); }
-        }
-    }
-
-    // Session picker (reuse live SSH sessions first, then saved hosts)
-    if SftpUi.picker-open : Rectangle {
-        background: Theme.bg-surface;
-        border-width: 1px;
-        border-color: Theme.border-strong;
-        border-radius: Theme.radius-md;
-
-        VerticalLayout {
-            padding: Theme.space-sm;
-            spacing: 4px;
-
-            HorizontalLayout {
-                Text {
-                    text: "OPEN SFTP ON";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-2xs;
-                    font-weight: 700;
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
-                }
-
-                IconButton {
-                    glyph: "×";
-                    subtle: true;
-                    clicked => { SftpUi.picker-open = false; }
-                }
-            }
-
-            if SftpUi.targets.length == 0 : Text {
-                text: "No saved hosts or live sessions. Add a server on the Hosts page first.";
-                color: Theme.text-muted;
-                font-size: Theme.font-sm;
-                wrap: word-wrap;
-            }
-
-            for target in SftpUi.targets : Rectangle {
-                height: root.compact ? 46px : 34px;
-                border-radius: Theme.radius-xs;
-                background: target-touch.has-hover ? Theme.bg-hover : transparent;
-
-                target-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { SftpUi.connect-target(target.kind, target.id); }
-                }
-
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    spacing: Theme.space-sm;
-
-                    Rectangle {
-                        width: 54px;
-                        height: 18px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: Theme.radius-xs;
-                        background: target.kind == 0 ? Theme.status-online-soft : Theme.bg-surface-elevated;
-
-                        Text {
-                            text: target.kind == 0 ? "LIVE" : "HOST";
-                            color: target.kind == 0 ? Theme.status-online : Theme.text-muted;
-                            font-size: 9px;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                    }
-
-                    Text {
-                        text: target.label;
-                        color: Theme.text-primary;
-                        font-size: Theme.font-sm;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-
-                    Text {
-                        horizontal-stretch: 1;
-                        text: target.detail;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-            }
-        }
-    }
+    padding: root.compact ? Theme.space-md : 24px;
+    spacing: 14px;
 
     // Action toolbar
     HorizontalLayout {
-        spacing: Theme.space-xs;
-        alignment: start;
+        spacing: 8px;
 
         AppButton {
-            label: root.compact ? "Upload" : "Upload →";
-            glyph: "↑";
+            label: "Upload";
+            icon: "upload";
             variant: "primary";
-            size: "sm";
             disabled: !SftpUi.connected || SftpUi.local-selected == "";
             touch-friendly: root.compact;
             clicked => { SftpUi.upload(); }
         }
 
         AppButton {
-            label: root.compact ? "Download" : "← Download";
-            glyph: "↓";
+            label: "Download";
+            icon: "download";
             variant: "secondary";
-            size: "sm";
             disabled: !SftpUi.connected || SftpUi.remote-selected == "";
             touch-friendly: root.compact;
             clicked => { SftpUi.download(); }
         }
 
         AppButton {
-            label: "New Folder";
-            glyph: "+";
+            label: "New folder";
+            icon: "folder-plus";
             variant: "secondary";
-            size: "sm";
             disabled: !SftpUi.connected;
             touch-friendly: root.compact;
             clicked => { SftpUi.new-folder(); }
         }
 
-        AppButton {
-            label: "Rename";
-            variant: "ghost";
-            size: "sm";
-            disabled: !SftpUi.connected || SftpUi.remote-selected == "";
+        IconButton {
+            icon: "refresh";
             touch-friendly: root.compact;
+            clicked => {
+                SftpUi.local-refresh();
+                if SftpUi.connected {
+                    SftpUi.remote-refresh();
+                }
+            }
+        }
+
+        if !root.compact : Rectangle {
+            width: 1px;
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+            background: Theme.border-subtle;
+        }
+
+        if !root.compact : AppButton {
+            label: "Rename";
+            icon: "edit";
+            variant: "ghost";
+            disabled: !SftpUi.connected || SftpUi.remote-selected == "";
             clicked => { SftpUi.rename(); }
         }
 
         if !root.compact : AppButton {
             label: "Permissions";
+            icon: "lock";
             variant: "ghost";
-            size: "sm";
             disabled: !SftpUi.connected || SftpUi.remote-selected == "";
             clicked => { SftpUi.chmod(); }
         }
 
         AppButton {
             label: "Delete";
-            variant: "danger";
-            size: "sm";
+            icon: "trash";
+            variant: "danger-ghost";
             disabled: !SftpUi.connected || SftpUi.remote-selected == "";
             touch-friendly: root.compact;
             clicked => { SftpUi.delete(); }
         }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        if SftpUi.connected && !root.compact : AppButton {
+            label: "Disconnect";
+            icon: "close";
+            variant: "ghost";
+            clicked => { SftpUi.disconnect(); }
+        }
+
+        if !root.compact : Segmented {
+            options: ["Dual pane", "Remote only"];
+            selected <=> root.view-mode;
+        }
     }
 
     // Mobile pane toggle
-    if root.compact : HorizontalLayout {
-        spacing: Theme.space-xs;
-
-        AppButton {
-            horizontal-stretch: 1;
-            label: "Remote";
-            variant: root.mobile-pane == 0 ? "primary" : "secondary";
-            touch-friendly: true;
-            clicked => { root.mobile-pane = 0; }
-        }
-
-        AppButton {
-            horizontal-stretch: 1;
-            label: "Local";
-            variant: root.mobile-pane == 1 ? "primary" : "secondary";
-            touch-friendly: true;
-            clicked => { root.mobile-pane = 1; }
-        }
+    if root.compact : Segmented {
+        options: ["Remote", "Local"];
+        selected <=> root.mobile-pane;
+        stretch: true;
     }
 
     // Dual-pane desktop view
     if !root.compact : HorizontalLayout {
         vertical-stretch: 1;
-        spacing: Theme.space-md;
+        spacing: 14px;
 
-        FilePane {
+        if root.view-mode == 0 : FilePane {
             horizontal-stretch: 1;
-            title: "LOCAL";
+            title: "Local";
+            subtitle: "workstation";
             path-input <=> SftpUi.local-path-input;
             crumbs: SftpUi.local-crumbs;
             entries: SftpUi.local-entries;
@@ -745,9 +817,12 @@ export component SftpPage inherits VerticalLayout {
 
         FilePane {
             horizontal-stretch: 1;
-            title: "REMOTE";
+            title: SftpUi.connected ? SftpUi.host-label : "Remote";
+            subtitle: SftpUi.connected ? SftpUi.status-detail : (SftpUi.status-detail != "" ? SftpUi.status-detail : "Not connected");
             remote: true;
+            live: SftpUi.connected;
             enabled: SftpUi.connected;
+            side-note: SftpUi.connected ? "Double-click to open" : "";
             path-input <=> SftpUi.remote-path-input;
             crumbs: SftpUi.remote-crumbs;
             entries: SftpUi.remote-entries;
@@ -761,14 +836,18 @@ export component SftpPage inherits VerticalLayout {
             up => { SftpUi.remote-up(); }
             refresh => { SftpUi.remote-refresh(); }
             home => { SftpUi.remote-home(); }
+            show-targets: SftpUi.picker-open;
+            switch-host => { SftpUi.open-picker(); }
         }
     }
 
     // Single-pane mobile view
     if root.compact && root.mobile-pane == 0 : FilePane {
         vertical-stretch: 1;
-        title: "REMOTE";
+        title: SftpUi.connected ? SftpUi.host-label : "Remote";
+        subtitle: SftpUi.status-detail;
         remote: true;
+        live: SftpUi.connected;
         compact: true;
         enabled: SftpUi.connected;
         path-input <=> SftpUi.remote-path-input;
@@ -784,11 +863,13 @@ export component SftpPage inherits VerticalLayout {
         up => { SftpUi.remote-up(); }
         refresh => { SftpUi.remote-refresh(); }
         home => { SftpUi.remote-home(); }
+        switch-host => { SftpUi.open-picker(); }
     }
 
     if root.compact && root.mobile-pane == 1 : FilePane {
         vertical-stretch: 1;
-        title: "LOCAL";
+        title: "Local";
+        subtitle: "device";
         compact: true;
         path-input <=> SftpUi.local-path-input;
         crumbs: SftpUi.local-crumbs;
@@ -804,28 +885,36 @@ export component SftpPage inherits VerticalLayout {
     }
 
     // Transfer queue
-    Rectangle {
-        background: Theme.bg-surface;
-        border-width: 1px;
-        border-color: Theme.border-subtle;
-        border-radius: Theme.radius-md;
-
-        VerticalLayout {
-            padding: Theme.space-sm;
+    Card {
+        height: transfer-layout.preferred-height;
+        transfer-layout := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 12px;
+            padding-bottom: 12px;
             spacing: 4px;
 
             HorizontalLayout {
+                spacing: 10px;
+
                 Text {
-                    text: "TRANSFERS";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-2xs;
-                    font-weight: 700;
+                    text: "Transfers";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-subheading;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                Text {
                     horizontal-stretch: 1;
+                    text: SftpUi.transfers.length == 0 ? "Queue empty" : SftpUi.transfers.length + " in queue";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
                     vertical-alignment: center;
                 }
 
                 if SftpUi.has-finished-transfers : AppButton {
-                    label: "Clear finished";
+                    label: "Clear completed";
                     variant: "ghost";
                     size: "sm";
                     clicked => { SftpUi.clear-finished(); }
@@ -834,18 +923,18 @@ export component SftpPage inherits VerticalLayout {
 
             if SftpUi.transfers.length == 0 : Text {
                 text: "No transfers yet. Select a local file and Upload, or a remote file and Download.";
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
                 wrap: word-wrap;
             }
 
             Flickable {
-                height: min(SftpUi.transfers.length * (root.compact ? 56px : 44px), root.compact ? 168px : 176px);
+                height: min(SftpUi.transfers.length * (root.compact ? 52px : 40px), root.compact ? 168px : 160px);
                 content-height: transfer-rows.preferred-height;
 
                 transfer-rows := VerticalLayout {
                     width: parent.width;
-                    spacing: 4px;
+                    spacing: 0px;
 
                     for item in SftpUi.transfers : TransferRow {
                         item: item;

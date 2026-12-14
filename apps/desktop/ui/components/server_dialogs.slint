@@ -45,7 +45,7 @@ export component ConnectingBanner inherits Rectangle {
                     text: root.server-name + (root.endpoint != "" ? " (" + root.endpoint + ")" : "");
                     color: Theme.text-primary;
                     font-size: Theme.font-xs;
-                    font-family: "Consolas";
+                    font-family: Theme.font-mono;
                     font-weight: 600;
                     vertical-alignment: center;
                     overflow: elide;
@@ -125,7 +125,7 @@ export component ConnectionFailureDialog inherits Modal {
                     text: root.endpoint;
                     color: Theme.text-primary;
                     font-size: Theme.font-xs;
-                    font-family: "Consolas";
+                    font-family: Theme.font-mono;
                     vertical-alignment: center;
                     overflow: elide;
                 }

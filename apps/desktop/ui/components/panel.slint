@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
 
 // Surface card with a small uppercase heading, used by the Snippets and
 // Connection Profile pages.
@@ -9,17 +10,17 @@ export component PanelCard inherits Rectangle {
     background: Theme.bg-surface;
     border-width: 1px;
     border-color: Theme.border-subtle;
-    border-radius: Theme.radius-md;
+    border-radius: Theme.radius-lg;
 
     VerticalLayout {
-        padding: Theme.space-lg;
+        padding: 18px;
         spacing: Theme.space-md;
 
         Text {
             text: root.heading;
-            color: Theme.text-muted;
-            font-size: Theme.font-2xs;
-            font-weight: 700;
+            color: Theme.text-primary;
+            font-size: Theme.font-subheading;
+            font-weight: 600;
         }
 
         if root.description != "" : Text {
@@ -40,11 +41,11 @@ export component PanelChip inherits Rectangle {
     callback clicked();
 
     height: 30px;
-    min-width: chip-text.preferred-width + 20px;
-    border-radius: Theme.radius-sm;
-    background: root.active ? Theme.accent-soft : (touch.has-hover ? Theme.bg-hover : Theme.bg-input);
+    min-width: chip-text.preferred-width + 24px;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.bg-surface-elevated : (touch.has-hover ? Theme.bg-hover : transparent);
     border-width: 1px;
-    border-color: root.active ? Theme.border-focus : Theme.border-subtle;
+    border-color: root.active ? Theme.border-strong : Theme.border-subtle;
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -53,9 +54,9 @@ export component PanelChip inherits Rectangle {
 
     chip-text := Text {
         text: root.label;
-        color: root.active ? Theme.accent-text : Theme.text-secondary;
-        font-size: Theme.font-xs;
-        font-weight: 600;
+        color: root.active ? Theme.text-primary : Theme.text-secondary;
+        font-size: Theme.font-sm;
+        font-weight: root.active ? 600 : 500;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -84,17 +85,17 @@ export component PanelCheck inherits Rectangle {
             height: 16px;
             y: 2px;
             border-radius: Theme.radius-xs;
-            border-width: 1px;
-            border-color: root.checked ? (root.danger ? Theme.status-error : Theme.border-focus) : Theme.border-strong;
-            background: root.checked ? (root.danger ? Theme.status-error-soft : Theme.accent-soft) : Theme.bg-input;
+            border-width: root.checked ? 0px : 1px;
+            border-color: Theme.border-strong;
+            background: root.checked ? (root.danger ? Theme.status-error : Theme.accent) : Theme.bg-input;
 
-            Text {
-                text: root.checked ? "✓" : "";
-                color: root.danger ? Theme.status-error : Theme.accent-text;
-                font-size: Theme.font-2xs;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            if root.checked : Icon {
+                x: 2px;
+                y: 2px;
+                name: "check";
+                size: 12px;
+                stroke: 3;
+                color: Theme.text-on-accent;
             }
         }
 
@@ -104,7 +105,7 @@ export component PanelCheck inherits Rectangle {
             Text {
                 text: root.label;
                 color: root.danger && root.checked ? Theme.status-error : Theme.text-primary;
-                font-size: Theme.font-sm;
+                font-size: Theme.font-md;
                 wrap: word-wrap;
             }
 

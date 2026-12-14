@@ -12,39 +12,38 @@ export component AppMultilineInput inherits VerticalLayout {
     in property <length> box-height: 96px;
     callback edited(string);
 
-    spacing: 4px;
+    spacing: 6px;
 
     if root.label != "" : Text {
         text: root.label;
         color: Theme.text-secondary;
-        font-size: Theme.font-xs;
-        font-weight: 600;
+        font-size: Theme.font-md;
     }
 
     Rectangle {
         height: root.box-height;
-        border-radius: Theme.radius-sm;
-        background: root.read-only ? Theme.bg-surface-elevated : Theme.bg-input;
+        border-radius: Theme.radius-md;
+        background: root.read-only ? Theme.bg-surface : Theme.bg-input;
         border-width: 1px;
         border-color: root.error-text != "" ? Theme.status-error
             : (editor.has-focus ? Theme.border-focus : Theme.border-subtle);
         clip: true;
 
         Flickable {
-            x: 8px;
-            y: 6px;
-            width: parent.width - 16px;
-            height: parent.height - 12px;
-            content-height: Math.max(parent.height - 12px, editor.preferred-height);
+            x: 12px;
+            y: 9px;
+            width: parent.width - 24px;
+            height: parent.height - 18px;
+            content-height: Math.max(parent.height - 18px, editor.preferred-height);
 
             if root.text == "" && root.placeholder != "" : Text {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
                 text: root.placeholder;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                font-family: root.monospace ? "Consolas" : "";
+                color: Theme.text-faint;
+                font-size: Theme.font-md;
+                font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
                 wrap: word-wrap;
             }
 
@@ -57,8 +56,8 @@ export component AppMultilineInput inherits VerticalLayout {
                 color: Theme.text-primary;
                 selection-background-color: Theme.accent-soft;
                 selection-foreground-color: Theme.text-primary;
-                font-size: Theme.font-xs;
-                font-family: root.monospace ? "Consolas" : "";
+                font-size: Theme.font-md;
+                font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
                 single-line: false;
                 wrap: word-wrap;
                 read-only: root.read-only;
@@ -78,6 +77,6 @@ export component AppMultilineInput inherits VerticalLayout {
     if root.error-text == "" && root.helper != "" : Text {
         text: root.helper;
         color: Theme.text-muted;
-        font-size: Theme.font-xs;
+        font-size: Theme.font-sm;
     }
 }

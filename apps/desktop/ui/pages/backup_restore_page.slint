@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { AppButton } from "../components/button.slint";
+import { Icon } from "../components/icon.slint";
 import { AppTextInput } from "../components/text_input.slint";
 
 // One selectable row in an export or import list.
@@ -83,12 +84,12 @@ component Chip inherits Rectangle {
     in property <bool> active;
     callback clicked();
 
-    height: 30px;
-    min-width: chip-text.preferred-width + 20px;
-    border-radius: Theme.radius-sm;
-    background: root.active ? Theme.accent-soft : (touch.has-hover ? Theme.bg-hover : Theme.bg-input);
+    height: 32px;
+    min-width: chip-text.preferred-width + 24px;
+    border-radius: Theme.radius-md;
+    background: root.active ? #F2C94C14 : (touch.has-hover ? Theme.bg-elevated : Theme.bg-input);
     border-width: 1px;
-    border-color: root.active ? Theme.border-focus : Theme.border-subtle;
+    border-color: root.active ? Theme.accent : Theme.border-subtle;
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -97,9 +98,9 @@ component Chip inherits Rectangle {
 
     chip-text := Text {
         text: root.label;
-        color: root.active ? Theme.accent-text : Theme.text-secondary;
-        font-size: Theme.font-xs;
-        font-weight: 600;
+        color: root.active ? Theme.text-primary : Theme.text-secondary;
+        font-size: Theme.font-sm;
+        font-weight: root.active ? 600 : 400;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -130,18 +131,18 @@ component CheckOption inherits Rectangle {
             width: 16px;
             height: 16px;
             y: 2px;
-            border-radius: Theme.radius-xs;
-            border-width: 1px;
-            border-color: root.checked ? (root.danger ? Theme.status-error : Theme.border-focus) : Theme.border-strong;
-            background: root.checked ? (root.danger ? Theme.status-error-soft : Theme.accent-soft) : Theme.bg-input;
+            border-radius: 4px;
+            border-width: root.checked ? 0px : 1px;
+            border-color: Theme.border-strong;
+            background: root.checked ? (root.danger ? Theme.status-error : Theme.accent) : #F5F5F5;
 
-            Text {
-                text: root.checked ? "✓" : "";
-                color: root.danger ? Theme.status-error : Theme.accent-text;
-                font-size: Theme.font-2xs;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            if root.checked : Icon {
+                x: 2px;
+                y: 2px;
+                name: "check";
+                size: 12px;
+                stroke: 3;
+                color: Theme.text-on-accent;
             }
         }
 
@@ -151,7 +152,7 @@ component CheckOption inherits Rectangle {
             Text {
                 text: root.label;
                 color: root.danger && root.checked ? Theme.status-error : Theme.text-primary;
-                font-size: Theme.font-sm;
+                font-size: Theme.font-md;
                 wrap: word-wrap;
             }
 
@@ -171,8 +172,10 @@ component PickRow inherits Rectangle {
     callback resolution-clicked();
 
     min-height: 40px;
-    border-radius: Theme.radius-sm;
-    background: touch.has-hover ? Theme.bg-hover : transparent;
+    border-radius: Theme.radius-md;
+    background: touch.has-hover ? Theme.bg-elevated : Theme.bg-input;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -190,18 +193,18 @@ component PickRow inherits Rectangle {
             width: 16px;
             height: 16px;
             y: (parent.height - self.height) / 2;
-            border-radius: Theme.radius-xs;
-            border-width: 1px;
-            border-color: root.item.selected ? Theme.border-focus : Theme.border-strong;
-            background: root.item.selected ? Theme.accent-soft : Theme.bg-input;
+            border-radius: 4px;
+            border-width: root.item.selected ? 0px : 1px;
+            border-color: Theme.border-strong;
+            background: root.item.selected ? Theme.accent : #F5F5F5;
 
-            Text {
-                text: root.item.selected ? "✓" : "";
-                color: Theme.accent-text;
-                font-size: Theme.font-2xs;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            if root.item.selected : Icon {
+                x: 2px;
+                y: 2px;
+                name: "check";
+                size: 12px;
+                stroke: 3;
+                color: Theme.text-on-accent;
             }
         }
 
@@ -213,8 +216,8 @@ component PickRow inherits Rectangle {
             Text {
                 text: root.item.title;
                 color: Theme.text-primary;
-                font-size: Theme.font-sm;
-                font-weight: 600;
+                font-size: Theme.font-md;
+                font-weight: 500;
                 overflow: elide;
             }
 
@@ -278,28 +281,34 @@ component PickRow inherits Rectangle {
 component Card inherits Rectangle {
     in property <string> heading;
     in property <string> description: "";
+    in property <bool> highlighted: false;
 
+    height: card-body.preferred-height;
     background: Theme.bg-surface;
     border-width: 1px;
-    border-color: Theme.border-subtle;
-    border-radius: Theme.radius-md;
+    border-color: root.highlighted ? Theme.accent : Theme.border-subtle;
+    border-radius: Theme.radius-xl;
 
-    VerticalLayout {
-        padding: Theme.space-lg;
-        spacing: Theme.space-md;
+    card-body := VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
 
-        Text {
-            text: root.heading;
-            color: Theme.text-muted;
-            font-size: Theme.font-2xs;
-            font-weight: 700;
-        }
+        VerticalLayout {
+            spacing: 3px;
 
-        if root.description != "" : Text {
-            text: root.description;
-            color: Theme.text-secondary;
-            font-size: Theme.font-sm;
-            wrap: word-wrap;
+            Text {
+                text: root.heading;
+                color: Theme.text-primary;
+                font-size: 16px;
+                font-weight: 600;
+            }
+
+            if root.description != "" : Text {
+                text: root.description;
+                color: Theme.text-secondary;
+                font-size: Theme.font-md;
+                wrap: word-wrap;
+            }
         }
 
         @children
@@ -317,8 +326,7 @@ component SectionHeader inherits HorizontalLayout {
         horizontal-stretch: 1;
         text: root.title;
         color: Theme.text-secondary;
-        font-size: Theme.font-xs;
-        font-weight: 700;
+        font-size: Theme.font-md;
         vertical-alignment: center;
     }
 
@@ -343,20 +351,20 @@ component Message inherits Rectangle {
     in property <int> kind: 1;
 
     visible: root.text != "";
-    height: root.text == "" ? 0px : msg.preferred-height + 16px;
-    border-radius: Theme.radius-sm;
+    height: root.text == "" ? 0px : msg.preferred-height + 20px;
+    border-radius: Theme.radius-md;
     background: root.kind == 3 ? Theme.status-error-soft
         : root.kind == 2 ? Theme.status-connecting-soft
         : Theme.status-online-soft;
 
     msg := Text {
-        x: 10px;
-        width: parent.width - 20px;
+        x: 12px;
+        width: parent.width - 24px;
         text: root.text;
         color: root.kind == 3 ? Theme.status-error
             : root.kind == 2 ? Theme.status-connecting
             : Theme.status-online;
-        font-size: Theme.font-xs;
+        font-size: Theme.font-sm;
         wrap: word-wrap;
         vertical-alignment: center;
     }
@@ -364,6 +372,8 @@ component Message inherits Rectangle {
 
 export component BackupRestorePage inherits Flickable {
     in property <bool> compact: false;
+    property <bool> wide: !root.compact && root.width >= 1120px;
+    property <length> gap: 16px;
 
     callback back-clicked();
 
@@ -371,42 +381,64 @@ export component BackupRestorePage inherits Flickable {
 
     body := VerticalLayout {
         width: parent.width;
-        padding: root.compact ? Theme.space-md : Theme.space-lg;
-        spacing: Theme.space-lg;
+        padding: root.compact ? Theme.space-md : 28px;
+        spacing: 16px;
 
-        HorizontalLayout {
-            alignment: space-between;
+        // Local-first notice
+        Rectangle {
+            height: notice-row.preferred-height;
+            border-radius: Theme.radius-xl;
+            background: Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
 
-            VerticalLayout {
-                spacing: 2px;
+            notice-row := HorizontalLayout {
+                padding: 16px;
+                padding-left: 18px;
+                spacing: 14px;
+
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    name: "monitor";
+                    size: 16px;
+                    color: Theme.accent;
+                }
 
                 Text {
-                    text: "Backup & Restore";
+                    horizontal-stretch: 1;
+                    text: "Your data stays on this device. Terbax has no account and no cloud sync — an .sshx backup is how you move hosts, keys and snippets to another machine.";
                     color: Theme.text-primary;
-                    font-size: Theme.font-lg;
-                    font-weight: 700;
-                }
-
-                Text {
-                    text: "Move servers, groups, keys and settings between devices with offline .sshx files. No account or internet connection needed.";
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.font-md;
                     wrap: word-wrap;
+                    vertical-alignment: center;
                 }
-            }
 
-            AppButton {
-                label: "← Settings";
-                variant: "ghost";
-                size: "sm";
-                touch-friendly: root.compact;
-                clicked => { root.back-clicked(); }
+                AppButton {
+                    y: (parent.height - self.height) / 2;
+                    label: "Settings";
+                    icon: "arrow-left";
+                    variant: "ghost";
+                    size: "sm";
+                    touch-friendly: root.compact;
+                    clicked => { root.back-clicked(); }
+                }
             }
         }
 
+        cols := Rectangle {
+            height: root.wide ? Math.max(left-col.preferred-height, right-col.preferred-height) : left-col.preferred-height + root.gap + right-col.preferred-height;
+
+            left-col := VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: root.wide ? (parent.width - root.gap) / 2 : parent.width;
+                height: self.preferred-height;
+                spacing: 16px;
+
         // ================================================================ EXPORT
         Card {
-            heading: "EXPORT BACKUP";
+            heading: "Export backup";
+            description: "Create an encrypted .sshx file you can store anywhere.";
 
             HorizontalLayout {
                 spacing: Theme.space-xs;
@@ -415,6 +447,12 @@ export component BackupRestorePage inherits Flickable {
                 Chip { label: "Full backup"; active: BackupUi.export-mode == 0; clicked => { BackupUi.export-mode = 0; } }
                 Chip { label: "All servers"; active: BackupUi.export-mode == 1; clicked => { BackupUi.export-mode = 1; } }
                 Chip { label: "Selected servers"; active: BackupUi.export-mode == 2; clicked => { BackupUi.export-mode = 2; BackupUi.refresh-export-lists(); } }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: start;
+
                 Chip { label: "Server groups"; active: BackupUi.export-mode == 3; clicked => { BackupUi.export-mode = 3; BackupUi.refresh-export-lists(); } }
                 Chip { label: "SSH keys"; active: BackupUi.export-mode == 4; clicked => { BackupUi.export-mode = 4; } }
                 Chip { label: "Settings"; active: BackupUi.export-mode == 5; clicked => { BackupUi.export-mode = 5; } }
@@ -558,9 +596,18 @@ export component BackupRestorePage inherits Flickable {
             }
         }
 
+            }
+
+            right-col := VerticalLayout {
+                x: root.wide ? left-col.width + root.gap : 0px;
+                y: root.wide ? 0px : left-col.height + root.gap;
+                width: left-col.width;
+                height: self.preferred-height;
+                spacing: 16px;
+
         // ================================================================ IMPORT
         Card {
-            heading: "IMPORT / RESTORE BACKUP";
+            heading: "Import .sshx";
             description: "Open a .sshx file to preview its contents. Nothing changes until you press Restore; existing data is never replaced without confirmation.";
 
             AppTextInput {
@@ -767,6 +814,8 @@ export component BackupRestorePage inherits Flickable {
                     clicked => { BackupUi.restore-clicked(false); }
                 }
             }
+        }
+        }
         }
     }
 }

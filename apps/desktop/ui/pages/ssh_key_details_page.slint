@@ -23,7 +23,7 @@ component KeyDetailRow inherits HorizontalLayout {
         text: root.value;
         color: Theme.text-primary;
         font-size: Theme.font-sm;
-        font-family: root.monospace ? "Consolas" : "";
+        font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
         font-weight: 500;
         vertical-alignment: center;
         horizontal-alignment: right;
@@ -177,7 +177,7 @@ export component SshKeyDetailsPage inherits Flickable {
                             color: Theme.text-primary;
                             font-size: Theme.font-xl;
                             font-weight: 700;
-                            font-family: "Consolas";
+                            font-family: Theme.font-mono;
                             overflow: elide;
                         }
 
@@ -284,7 +284,7 @@ export component SshKeyDetailsPage inherits Flickable {
                             text: root.key.fingerprint;
                             color: Theme.accent-text;
                             font-size: Theme.font-md;
-                            font-family: "Consolas";
+                            font-family: Theme.font-mono;
                             font-weight: 600;
                             wrap: word-wrap;
                         }
@@ -400,7 +400,7 @@ export component SshKeyDetailsPage inherits Flickable {
                             text: root.key.public-key;
                             color: Theme.text-secondary;
                             font-size: Theme.font-xs;
-                            font-family: "Consolas";
+                            font-family: Theme.font-mono;
                             wrap: word-wrap;
                         }
                     }
@@ -463,7 +463,7 @@ export component SshKeyDetailsPage inherits Flickable {
                                     text: link.endpoint;
                                     color: Theme.text-muted;
                                     font-size: Theme.font-xs;
-                                    font-family: "Consolas";
+                                    font-family: Theme.font-mono;
                                     overflow: elide;
                                 }
                             }

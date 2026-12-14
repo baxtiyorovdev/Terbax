@@ -1,31 +1,33 @@
 import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
 
-// Dedicated server/resource search input with clear control and optional shortcut badge.
+// Search field with magnifier icon, clear control and optional keyboard shortcut chip.
 export component SearchInput inherits Rectangle {
     in-out property <string> query: "";
-    in property <string> placeholder: "Search hosts, IPs, groups, tags...";
+    in property <string> placeholder: "Search hosts, keys, snippets";
     in property <string> shortcut-hint: "";
     in property <bool> touch-friendly: false;
+    in property <bool> tall: false;
     callback edited(string);
     callback cleared();
 
-    height: root.touch-friendly ? Theme.touch-target-min : Theme.control-height-md;
-    border-radius: Theme.radius-sm;
-    background: Theme.bg-input;
+    height: root.touch-friendly ? Theme.touch-target-min : (root.tall ? Theme.control-height-lg : Theme.control-height-md);
+    border-radius: Theme.radius-md;
+    background: Theme.bg-surface;
     border-width: 1px;
     border-color: search-field.has-focus ? Theme.border-focus : Theme.border-subtle;
 
     HorizontalLayout {
-        padding-left: 10px;
+        padding-left: 12px;
         padding-right: 8px;
-        spacing: 8px;
+        spacing: 10px;
 
-        Text {
-            text: "/";
-            color: search-field.has-focus ? Theme.accent-text : Theme.text-muted;
-            font-size: Theme.font-sm;
-            font-weight: 700;
-            vertical-alignment: center;
+        Icon {
+            name: "search";
+            size: 14px;
+            stroke: 2;
+            color: search-field.has-focus ? Theme.accent : Theme.text-secondary;
+            y: (parent.height - self.height) / 2;
         }
 
         Rectangle {
@@ -37,7 +39,7 @@ export component SearchInput inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 text: root.placeholder;
-                color: Theme.text-muted;
+                color: Theme.text-secondary;
                 font-size: Theme.font-md;
                 vertical-alignment: center;
                 overflow: elide;
@@ -76,20 +78,20 @@ export component SearchInput inherits Rectangle {
                 }
             }
 
-            Text {
-                text: "×";
+            Icon {
+                x: 4px;
+                y: 4px;
+                name: "close";
+                size: 12px;
+                stroke: 2.2;
                 color: Theme.text-secondary;
-                font-size: Theme.font-md;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
             }
         }
 
         if root.query == "" && root.shortcut-hint != "" : Rectangle {
             height: 20px;
             y: (parent.height - self.height) / 2;
-            border-radius: Theme.radius-xs;
+            border-radius: Theme.radius-sm;
             background: Theme.bg-surface-elevated;
             border-width: 1px;
             border-color: Theme.border-subtle;
@@ -100,9 +102,9 @@ export component SearchInput inherits Rectangle {
 
                 Text {
                     text: root.shortcut-hint;
-                    color: Theme.text-muted;
+                    color: Theme.text-secondary;
                     font-size: Theme.font-2xs;
-                    font-weight: 600;
+                    font-weight: 500;
                     vertical-alignment: center;
                 }
             }

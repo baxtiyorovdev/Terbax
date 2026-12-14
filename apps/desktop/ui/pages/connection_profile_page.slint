@@ -2,7 +2,11 @@ import { Theme } from "../theme.slint";
 import { AppButton } from "../components/button.slint";
 import { AppTextInput } from "../components/text_input.slint";
 import { AppMultilineInput } from "../components/multiline_input.slint";
-import { PanelCard, PanelChip, PanelCheck, PanelNotice } from "../components/panel.slint";
+import { PanelChip, PanelCheck, PanelNotice } from "../components/panel.slint";
+import { IconButton } from "../components/icon_button.slint";
+import { Modal } from "../components/modal.slint";
+import { Icon } from "../components/icon.slint";
+import { Card, CardTitle, Chip, Overline, SideListItem, Segmented, ToggleLabel, LinkText, IconTile } from "../components/ui_kit.slint";
 
 // A saved server that can be selected or used as a jump host.
 export struct ProfileHostItem {
@@ -15,6 +19,10 @@ export struct ProfileHostItem {
 export struct ForwardRuleRow {
     id: string,
     label: string,
+    // 0 local (-L), 1 remote (-R), 2 dynamic SOCKS5 (-D)
+    kind: int,
+    listen: string,
+    destination: string,
     summary: string,
     auto-start: bool,
     public-bind: bool,
@@ -82,142 +90,151 @@ export global ProfileUi {
     callback refresh-forwards();
 }
 
-component HostPickRow inherits Rectangle {
-    in property <ProfileHostItem> item;
-    in property <bool> selected;
-    callback clicked();
-
-    min-height: 40px;
-    border-radius: Theme.radius-sm;
-    background: root.selected ? Theme.bg-active : (touch.has-hover ? Theme.bg-hover : transparent);
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-
-    VerticalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        alignment: center;
-        spacing: 1px;
-
-        Text {
-            text: root.item.name;
-            color: Theme.text-primary;
-            font-size: Theme.font-sm;
-            font-weight: 600;
-            overflow: elide;
-        }
-        Text {
-            text: root.item.endpoint;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            overflow: elide;
-        }
-    }
+component HeaderCell inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-2xs;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    vertical-alignment: center;
 }
 
-component ListLine inherits Rectangle {
+// Tunnel type summary card (Local / Remote / Dynamic).
+component TypeCard inherits Rectangle {
+    in property <string> icon;
     in property <string> title;
-    in property <string> detail;
-    in property <color> title-color: Theme.text-primary;
+    in property <string> flag;
+    in property <string> description;
+    in property <string> action;
+    in property <bool> enabled: true;
+    callback create();
 
-    min-height: 38px;
-    border-radius: Theme.radius-sm;
-    background: Theme.bg-surface-elevated;
+    height: type-layout.preferred-height;
+    background: Theme.bg-surface;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    border-radius: Theme.radius-xl;
 
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 6px;
-        padding-top: 4px;
-        padding-bottom: 4px;
-        spacing: Theme.space-xs;
+    type-layout := VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
 
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            spacing: 1px;
+        HorizontalLayout {
+            spacing: 10px;
+
+            IconTile {
+                icon: root.icon;
+                solid: false;
+                size: 30px;
+            }
 
             Text {
+                horizontal-stretch: 1;
                 text: root.title;
-                color: root.title-color;
-                font-size: Theme.font-sm;
+                color: Theme.text-primary;
+                font-size: Theme.font-subheading;
                 font-weight: 600;
-                overflow: elide;
+                vertical-alignment: center;
             }
-            if root.detail != "" : Text {
-                text: root.detail;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                overflow: elide;
+
+            Text {
+                text: root.flag;
+                color: Theme.text-secondary;
+                font-family: Theme.font-mono;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
             }
         }
 
-        @children
+        Text {
+            text: root.description;
+            color: Theme.text-secondary;
+            font-size: Theme.font-md;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            alignment: start;
+
+            AppButton {
+                label: root.action;
+                icon: "plus";
+                variant: "secondary";
+                size: "sm";
+                disabled: !root.enabled;
+                clicked => { if root.enabled { root.create(); } }
+            }
+        }
     }
 }
 
 export component ConnectionProfilePage inherits Rectangle {
     in property <bool> compact: false;
+    property <bool> rule-modal-open: false;
+
+    function open-rule(kind: int) {
+        ProfileUi.rule-kind = kind;
+        root.rule-modal-open = true;
+    }
 
     HorizontalLayout {
         spacing: 0px;
 
         // ---- Server picker ----
         if !root.compact : Rectangle {
-            width: 230px;
-            background: Theme.bg-sidebar;
+            width: 212px;
+
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: Theme.border-subtle;
+            }
 
             Flickable {
+                width: parent.width - 1px;
                 content-height: picker.preferred-height;
 
                 picker := VerticalLayout {
                     width: parent.width;
-                    padding: Theme.space-sm;
+                    padding: 12px;
+                    padding-top: 20px;
                     spacing: 2px;
 
-                    Text {
-                        text: "SERVERS";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-2xs;
-                        font-weight: 700;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-bottom: 8px;
+                        Overline { text: "SERVERS"; }
                     }
 
                     if ProfileUi.hosts.length == 0 : Text {
                         text: "Add a server first.";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-sm;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-md;
                     }
 
-                    for host in ProfileUi.hosts : HostPickRow {
-                        item: host;
-                        selected: host.id == ProfileUi.selected-host-id;
+                    for host in ProfileUi.hosts : SideListItem {
+                        label: host.name;
+                        icon: "server";
+                        active: host.id == ProfileUi.selected-host-id;
                         clicked => { ProfileUi.select-host(host.id); }
                     }
                 }
             }
         }
 
-        // ---- Editor ----
+        // ---- Main column ----
         Flickable {
             horizontal-stretch: 1;
+            max-height: 100000px;
             content-height: body.preferred-height;
 
             body := VerticalLayout {
                 width: parent.width;
-                padding: root.compact ? Theme.space-md : Theme.space-lg;
-                spacing: Theme.space-md;
-
-                Text {
-                    text: ProfileUi.selected-host-id == "" ? "Connection Profiles" : "Connection Profile: " + ProfileUi.selected-host-name;
-                    color: Theme.text-primary;
-                    font-size: Theme.font-lg;
-                    font-weight: 700;
-                }
+                padding: root.compact ? Theme.space-md : 24px;
+                spacing: 16px;
+                alignment: start;
 
                 if root.compact : HorizontalLayout {
-                    spacing: Theme.space-xs;
+                    spacing: 6px;
                     alignment: start;
 
                     for host in ProfileUi.hosts : PanelChip {
@@ -227,311 +244,663 @@ export component ConnectionProfilePage inherits Rectangle {
                     }
                 }
 
-                if ProfileUi.selected-host-id == "" : Text {
-                    text: "Choose a server to set its connection options, jump hosts and port forwarding rules. Empty fields use the application defaults.";
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-sm;
-                    wrap: word-wrap;
+                // Tunnel types
+                HorizontalLayout {
+                    spacing: 14px;
+
+                    TypeCard {
+                        horizontal-stretch: 1;
+                        icon: "arrow-right";
+                        title: "Local";
+                        flag: "ssh -L";
+                        description: "Reach a remote service on a port of this machine.";
+                        action: "New local rule";
+                        enabled: ProfileUi.selected-host-id != "";
+                        create => { root.open-rule(0); }
+                    }
+
+                    TypeCard {
+                        horizontal-stretch: 1;
+                        icon: "arrow-left";
+                        title: "Remote";
+                        flag: "ssh -R";
+                        description: "Publish a local service on a port of the server.";
+                        action: "New remote rule";
+                        enabled: ProfileUi.selected-host-id != "";
+                        create => { root.open-rule(1); }
+                    }
+
+                    TypeCard {
+                        horizontal-stretch: 1;
+                        icon: "globe";
+                        title: "Dynamic SOCKS5";
+                        flag: "ssh -D";
+                        description: "Route apps through the server as a proxy.";
+                        action: "New SOCKS proxy";
+                        enabled: ProfileUi.selected-host-id != "";
+                        create => { root.open-rule(2); }
+                    }
                 }
 
-                if ProfileUi.selected-host-id != "" : PanelCard {
-                    heading: "CONNECTION OPTIONS";
-                    description: "Leave a field empty to use the default from Settings. Changes apply to the next connection.";
+                if ProfileUi.selected-host-id == "" : Card {
+                    height: 140px;
 
-                    HorizontalLayout {
-                        spacing: Theme.space-sm;
-
-                        AppTextInput {
-                            horizontal-stretch: 1;
-                            label: "Connection timeout (s)";
-                            text <=> ProfileUi.connect-timeout;
-                            placeholder: "Default";
-                            helper: "1–300";
-                            touch-friendly: root.compact;
-                        }
-                        AppTextInput {
-                            horizontal-stretch: 1;
-                            label: "Keepalive interval (s)";
-                            text <=> ProfileUi.keepalive;
-                            placeholder: "Default";
-                            helper: "0 disables, max 3600";
-                            touch-friendly: root.compact;
-                        }
-                        AppTextInput {
-                            horizontal-stretch: 1;
-                            label: "Terminal type";
-                            text <=> ProfileUi.terminal-type;
-                            placeholder: "xterm-256color";
-                            helper: "Sent with the PTY request";
-                            touch-friendly: root.compact;
-                        }
-                    }
-
-                    Text {
-                        text: "Preferred authentication";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        font-weight: 600;
-                    }
-                    HorizontalLayout {
-                        spacing: Theme.space-xs;
-                        alignment: start;
-
-                        PanelChip { label: "Server setting"; active: ProfileUi.preferred-auth == 0; clicked => { ProfileUi.preferred-auth = 0; } }
-                        PanelChip { label: "SSH key"; active: ProfileUi.preferred-auth == 1; clicked => { ProfileUi.preferred-auth = 1; } }
-                        PanelChip { label: "Password"; active: ProfileUi.preferred-auth == 2; clicked => { ProfileUi.preferred-auth = 2; } }
-                        PanelChip { label: "SSH agent"; active: ProfileUi.preferred-auth == 3; clicked => { ProfileUi.preferred-auth = 3; } }
-                    }
-
-                    PanelCheck {
-                        label: "Enable compression";
-                        detail: "Helps on slow links; costs CPU on fast ones.";
-                        checked <=> ProfileUi.compression;
-                    }
-
-                    AppMultilineInput {
-                        label: "Environment variables";
-                        text <=> ProfileUi.environment;
-                        placeholder: "LANG=en_US.UTF-8";
-                        helper: "One NAME=value per line. Servers only accept names allowed by their AcceptEnv setting. Do not put secrets here.";
-                        box-height: 72px;
-                    }
-
-                    Text {
-                        text: "Jump hosts (connected in order, then this server)";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        font-weight: 600;
-                    }
-
-                    if ProfileUi.jump-chain.length == 0 : Text {
-                        text: "Direct connection. Add a saved server below to connect through it. Jump hosts must have a saved password or an SSH key without a passphrase.";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        wrap: word-wrap;
-                    }
-
-                    for hop[idx] in ProfileUi.jump-chain : ListLine {
-                        title: (idx + 1) + ". " + hop.name;
-                        detail: hop.endpoint;
-
-                        if idx > 0 : AppButton {
-                            label: "↑";
-                            size: "sm";
-                            variant: "ghost";
-                            clicked => { ProfileUi.move-jump-up(idx); }
-                        }
-                        AppButton {
-                            label: "Remove";
-                            size: "sm";
-                            variant: "ghost";
-                            clicked => { ProfileUi.remove-jump(idx); }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: Theme.space-xs;
-                        alignment: start;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
 
                         Text {
-                            text: "Add jump host:";
-                            color: Theme.text-muted;
-                            font-size: Theme.font-xs;
+                            text: "Choose a server";
+                            color: Theme.text-primary;
+                            font-size: Theme.font-subheading;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: "Pick a server on the left to manage its tunnels, jump hosts and connection options.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-md;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                // Saved rules table
+                if ProfileUi.selected-host-id != "" : Card {
+                    height: rules-layout.preferred-height;
+
+                    rules-layout := VerticalLayout {
+                        HorizontalLayout {
+                            height: 44px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 10px;
+
+                            Text {
+                                text: "Forwarding rules";
+                                color: Theme.text-primary;
+                                font-size: Theme.font-subheading;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: ProfileUi.selected-host-name + " · " + ProfileUi.rules.length + (ProfileUi.rules.length == 1 ? " rule" : " rules");
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-sm;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                        HorizontalLayout {
+                            height: 36px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+
+                            HeaderCell { text: "RULE"; horizontal-stretch: 3; preferred-width: 0px; min-width: 0px; }
+                            HeaderCell { text: "TYPE"; width: 86px; }
+                            HeaderCell { text: "LISTEN"; horizontal-stretch: 3; preferred-width: 0px; min-width: 0px; }
+                            HeaderCell { text: "DESTINATION"; horizontal-stretch: 3; preferred-width: 0px; min-width: 0px; }
+                            HeaderCell { text: "START"; width: 70px; }
+                            HeaderCell { text: "ACTIONS"; width: 104px; horizontal-alignment: right; }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                        if ProfileUi.rules.length == 0 : Text {
+                            height: 64px;
+                            text: "No forwarding rules yet. Create one from the cards above.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-md;
+                            horizontal-alignment: center;
                             vertical-alignment: center;
                         }
-                        for host in ProfileUi.hosts : PanelChip {
-                            visible: host.id != ProfileUi.selected-host-id;
-                            width: host.id != ProfileUi.selected-host-id ? self.min-width : 0px;
-                            label: "+ " + host.name;
-                            active: false;
-                            clicked => { ProfileUi.add-jump(host.id); }
-                        }
-                    }
 
-                    if ProfileUi.profile-error != "" : PanelNotice { text: ProfileUi.profile-error; kind: 2; }
-                    if ProfileUi.profile-notice != "" : PanelNotice { text: ProfileUi.profile-notice; kind: 1; }
+                        for rule[i] in ProfileUi.rules : Rectangle {
+                            height: 52px;
+                            background: row-touch.has-hover ? #ffffff05 : transparent;
 
-                    HorizontalLayout {
-                        spacing: Theme.space-xs;
-                        alignment: end;
+                            row-touch := TouchArea {}
 
-                        AppButton {
-                            label: "Reset to defaults";
-                            variant: "ghost";
-                            touch-friendly: root.compact;
-                            clicked => { ProfileUi.reset-profile(); }
-                        }
-                        AppButton {
-                            label: "Save profile";
-                            variant: "primary";
-                            touch-friendly: root.compact;
-                            clicked => { ProfileUi.save-profile(); }
-                        }
-                    }
-                }
+                            if i > 0 : Rectangle {
+                                y: 0px;
+                                height: 1px;
+                                background: Theme.border-subtle;
+                            }
 
-                if ProfileUi.selected-host-id != "" : PanelCard {
-                    heading: "PORT FORWARDING RULES";
-                    description: "Rules are saved with this server. They start only when you press Start, or after connecting if you marked them auto-start. Listeners bind to 127.0.0.1 unless you allow other interfaces.";
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 12px;
 
-                    if ProfileUi.rules.length == 0 : Text {
-                        text: "No forwarding rules.";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-sm;
-                    }
+                                HorizontalLayout {
+                                    horizontal-stretch: 3;
+                                    preferred-width: 0px;
+                                    min-width: 0px;
+                                    spacing: 8px;
 
-                    for rule in ProfileUi.rules : ListLine {
-                        title: (rule.label != "" ? rule.label + " · " : "") + rule.summary;
-                        title-color: rule.public-bind ? Theme.status-error : Theme.text-primary;
-                        detail: (rule.auto-start ? "Starts after connecting" : "Manual start")
-                            + (rule.public-bind ? " · Reachable from other devices" : "");
+                                    Rectangle {
+                                        width: 7px;
+                                        height: 7px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 3.5px;
+                                        background: rule.public-bind ? Theme.status-error : (rule.auto-start ? Theme.status-online : Theme.status-offline);
+                                    }
 
-                        AppButton {
-                            label: "Start";
-                            size: "sm";
-                            disabled: !ProfileUi.has-session;
-                            clicked => { if ProfileUi.has-session { ProfileUi.start-rule(rule.id); } }
-                        }
-                        AppButton {
-                            label: "Delete";
-                            size: "sm";
-                            variant: "ghost";
-                            clicked => { ProfileUi.delete-rule(rule.id); }
-                        }
-                    }
+                                    Text {
+                                        text: rule.label != "" ? rule.label : "Untitled rule";
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-md;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
 
-                    Rectangle { height: 1px; background: Theme.border-subtle; }
+                                HorizontalLayout {
+                                    width: 86px;
+                                    alignment: start;
 
-                    HorizontalLayout {
-                        spacing: Theme.space-xs;
-                        alignment: start;
+                                    Chip {
+                                        y: (parent.height - self.height) / 2;
+                                        text: rule.kind == 0 ? "LOCAL" : (rule.kind == 1 ? "REMOTE" : "DYNAMIC");
+                                        accent: rule.kind != 1;
+                                    }
+                                }
 
-                        PanelChip { label: "Local (-L)"; active: ProfileUi.rule-kind == 0; clicked => { ProfileUi.rule-kind = 0; } }
-                        PanelChip { label: "Remote (-R)"; active: ProfileUi.rule-kind == 1; clicked => { ProfileUi.rule-kind = 1; } }
-                        PanelChip { label: "Dynamic SOCKS5 (-D)"; active: ProfileUi.rule-kind == 2; clicked => { ProfileUi.rule-kind = 2; } }
-                    }
+                                Text {
+                                    horizontal-stretch: 3;
+                                    preferred-width: 0px;
+                                    min-width: 0px;
+                                    text: rule.listen;
+                                    color: rule.public-bind ? Theme.status-error : Theme.text-primary;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
 
-                    Text {
-                        text: ProfileUi.rule-kind == 0 ? "Listens on this computer and connects to the destination from the server."
-                            : ProfileUi.rule-kind == 1 ? "Asks the server to listen and connects back to the destination from this computer."
-                            : "Runs a SOCKS5 proxy on this computer; connections go out from the server. It has no password, so keep it on 127.0.0.1.";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        wrap: word-wrap;
-                    }
+                                Text {
+                                    horizontal-stretch: 3;
+                                    preferred-width: 0px;
+                                    min-width: 0px;
+                                    text: rule.destination;
+                                    color: rule.kind == 2 ? Theme.text-secondary : Theme.text-primary;
+                                    font-family: rule.kind == 2 ? Theme.font-ui : Theme.font-mono;
+                                    font-size: rule.kind == 2 ? Theme.font-md : Theme.font-sm;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
 
-                    HorizontalLayout {
-                        spacing: Theme.space-sm;
+                                Text {
+                                    width: 70px;
+                                    text: rule.auto-start ? "Auto" : "Manual";
+                                    color: rule.auto-start ? Theme.status-online : Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                }
 
-                        AppTextInput {
-                            horizontal-stretch: 2;
-                            label: "Label";
-                            text <=> ProfileUi.rule-label;
-                            placeholder: "Optional";
-                            helper: "Shown in the rule list";
-                            touch-friendly: root.compact;
-                        }
-                        AppTextInput {
-                            horizontal-stretch: 2;
-                            label: ProfileUi.rule-kind == 1 ? "Server listen address" : "Listen address";
-                            text <=> ProfileUi.rule-bind-address;
-                            placeholder: "127.0.0.1";
-                            helper: "Loopback unless allowed below";
-                            touch-friendly: root.compact;
-                        }
-                        AppTextInput {
-                            horizontal-stretch: 1;
-                            label: "Listen port";
-                            text <=> ProfileUi.rule-bind-port;
-                            placeholder: "8080";
-                            helper: ProfileUi.rule-kind == 1 ? "On the server" : "0 picks a free port";
-                            touch-friendly: root.compact;
-                        }
-                    }
+                                HorizontalLayout {
+                                    width: 104px;
+                                    spacing: 6px;
+                                    alignment: end;
 
-                    if ProfileUi.rule-kind != 2 : HorizontalLayout {
-                        spacing: Theme.space-sm;
+                                    AppButton {
+                                        label: "Start";
+                                        icon: "play";
+                                        variant: "secondary";
+                                        size: "sm";
+                                        y: (parent.height - self.height) / 2;
+                                        disabled: !ProfileUi.has-session;
+                                        clicked => { if ProfileUi.has-session { ProfileUi.start-rule(rule.id); } }
+                                    }
 
-                        AppTextInput {
-                            horizontal-stretch: 3;
-                            label: "Destination host";
-                            text <=> ProfileUi.rule-target-host;
-                            placeholder: ProfileUi.rule-kind == 0 ? "localhost (as seen by the server)" : "localhost (as seen by this computer)";
-                            touch-friendly: root.compact;
-                        }
-                        AppTextInput {
-                            horizontal-stretch: 1;
-                            label: "Destination port";
-                            text <=> ProfileUi.rule-target-port;
-                            placeholder: "5432";
-                            touch-friendly: root.compact;
-                        }
-                    }
-
-                    PanelCheck {
-                        label: "Start automatically after connecting";
-                        checked <=> ProfileUi.rule-auto-start;
-                    }
-                    PanelCheck {
-                        label: "Allow listening on non-loopback addresses";
-                        detail: "Other devices on your network could use this forward. Leave off unless you need it.";
-                        danger: true;
-                        checked <=> ProfileUi.rule-allow-public;
-                    }
-
-                    if ProfileUi.rule-error != "" : PanelNotice { text: ProfileUi.rule-error; kind: 2; }
-
-                    HorizontalLayout {
-                        alignment: end;
-
-                        AppButton {
-                            label: "Add rule";
-                            variant: "primary";
-                            touch-friendly: root.compact;
-                            clicked => { ProfileUi.add-rule(); }
+                                    IconButton {
+                                        icon: "trash";
+                                        small: true;
+                                        danger: true;
+                                        y: (parent.height - self.height) / 2;
+                                        clicked => { ProfileUi.delete-rule(rule.id); }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
-                if ProfileUi.selected-host-id != "" : PanelCard {
-                    heading: "ACTIVE FORWARDS";
-                    description: ProfileUi.has-session
-                        ? "Live session: " + ProfileUi.session-label
-                        : "No connected terminal for this server. Connect to it to start forwards.";
+                // Active tunnels on the live session
+                if ProfileUi.selected-host-id != "" : Card {
+                    height: active-layout.preferred-height;
 
-                    for fwd in ProfileUi.forwards : ListLine {
-                        title: fwd.summary;
-                        title-color: fwd.state == 2 ? Theme.status-error : Theme.text-primary;
-                        detail: fwd.state-label + " · " + fwd.stats;
+                    active-layout := VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
 
-                        if fwd.state == 0 : AppButton {
-                            label: "Stop";
-                            size: "sm";
-                            variant: "danger";
-                            clicked => { ProfileUi.stop-forward(fwd.id); }
+                        HorizontalLayout {
+                            spacing: 10px;
+
+                            Text {
+                                text: "Active tunnels";
+                                color: Theme.text-primary;
+                                font-size: Theme.font-subheading;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 6px;
+
+                                Rectangle {
+                                    width: 7px;
+                                    height: 7px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 3.5px;
+                                    background: ProfileUi.has-session ? Theme.status-online : Theme.status-offline;
+                                }
+
+                                Text {
+                                    text: ProfileUi.has-session ? "Live session · " + ProfileUi.session-label : "Not connected — open a terminal to this server to start tunnels";
+                                    color: ProfileUi.has-session ? Theme.status-online : Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            AppButton {
+                                label: "Refresh";
+                                icon: "refresh";
+                                variant: "secondary";
+                                size: "sm";
+                                disabled: !ProfileUi.has-session;
+                                clicked => { ProfileUi.refresh-forwards(); }
+                            }
+                        }
+
+                        if ProfileUi.has-session && ProfileUi.forwards.length == 0 : Text {
+                            text: "No tunnels running on this session.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-md;
+                        }
+
+                        for fwd in ProfileUi.forwards : Rectangle {
+                            height: 44px;
+                            border-radius: Theme.radius-md;
+                            background: Theme.bg-input;
+                            border-width: 1px;
+                            border-color: fwd.state == 2 ? #EF444466 : Theme.border-subtle;
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 6px;
+                                spacing: 10px;
+
+                                Rectangle {
+                                    width: 7px;
+                                    height: 7px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 3.5px;
+                                    background: fwd.state == 0 ? Theme.status-online : (fwd.state == 2 ? Theme.status-error : Theme.status-offline);
+                                }
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: fwd.summary;
+                                    color: Theme.text-primary;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: fwd.state-label + (fwd.stats != "" ? " · " + fwd.stats : "");
+                                    color: fwd.state == 2 ? Theme.status-error : Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    max-width: 320px;
+                                }
+
+                                if fwd.state == 0 : AppButton {
+                                    label: "Stop";
+                                    variant: "danger-ghost";
+                                    size: "sm";
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { ProfileUi.stop-forward(fwd.id); }
+                                }
+                            }
+                        }
+
+                        if ProfileUi.forward-notice != "" : PanelNotice {
+                            text: ProfileUi.forward-notice;
+                            kind: ProfileUi.forward-notice-kind;
                         }
                     }
+                }
 
-                    if ProfileUi.has-session && ProfileUi.forwards.length == 0 : Text {
-                        text: "No forwards running on this session.";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-sm;
-                    }
+                // Connection options
+                if ProfileUi.selected-host-id != "" : Card {
+                    height: options-layout.preferred-height;
 
-                    if ProfileUi.forward-notice != "" : PanelNotice {
-                        text: ProfileUi.forward-notice;
-                        kind: ProfileUi.forward-notice-kind;
-                    }
+                    options-layout := VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
 
-                    HorizontalLayout {
-                        alignment: end;
+                        VerticalLayout {
+                            spacing: 3px;
 
-                        AppButton {
-                            label: "Refresh status";
-                            size: "sm";
-                            disabled: !ProfileUi.has-session;
-                            clicked => { ProfileUi.refresh-forwards(); }
+                            Text {
+                                text: "Connection options";
+                                color: Theme.text-primary;
+                                font-size: Theme.font-subheading;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                text: "Empty fields use the defaults from Settings. Changes apply to the next connection.";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-sm;
+                                wrap: word-wrap;
+                            }
                         }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            AppTextInput {
+                                horizontal-stretch: 1;
+                                label: "Connection timeout (s)";
+                                text <=> ProfileUi.connect-timeout;
+                                placeholder: "Default";
+                                monospace: true;
+                                touch-friendly: root.compact;
+                            }
+                            AppTextInput {
+                                horizontal-stretch: 1;
+                                label: "Keepalive interval (s)";
+                                text <=> ProfileUi.keepalive;
+                                placeholder: "Default";
+                                monospace: true;
+                                touch-friendly: root.compact;
+                            }
+                            AppTextInput {
+                                horizontal-stretch: 1;
+                                label: "Terminal type";
+                                text <=> ProfileUi.terminal-type;
+                                placeholder: "xterm-256color";
+                                monospace: true;
+                                touch-friendly: root.compact;
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: "Preferred authentication";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-md;
+                            }
+
+                            HorizontalLayout {
+                                alignment: start;
+
+                                Segmented {
+                                    options: ["Server setting", "SSH key", "Password", "SSH agent"];
+                                    selected <=> ProfileUi.preferred-auth;
+                                }
+                            }
+                        }
+
+                        ToggleLabel {
+                            label: "Enable compression — helps on slow links";
+                            checked <=> ProfileUi.compression;
+                        }
+
+                        AppMultilineInput {
+                            label: "Environment variables";
+                            text <=> ProfileUi.environment;
+                            placeholder: "LANG=en_US.UTF-8";
+                            helper: "One NAME=value per line. Servers only accept names allowed by AcceptEnv. Do not put secrets here.";
+                            box-height: 72px;
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: "Jump hosts — connected in order, then this server";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-md;
+                            }
+
+                            if ProfileUi.jump-chain.length == 0 : Text {
+                                text: "Direct connection. Jump hosts need a saved password or an SSH key without a passphrase.";
+                                color: Theme.text-muted;
+                                font-size: Theme.font-sm;
+                                wrap: word-wrap;
+                            }
+
+                            for hop[idx] in ProfileUi.jump-chain : Rectangle {
+                                height: 40px;
+                                border-radius: Theme.radius-md;
+                                background: Theme.bg-input;
+                                border-width: 1px;
+                                border-color: Theme.border-subtle;
+
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 6px;
+                                    spacing: 10px;
+
+                                    Text {
+                                        text: (idx + 1) + ".";
+                                        color: Theme.accent;
+                                        font-family: Theme.font-mono;
+                                        font-size: Theme.font-sm;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: hop.name;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-md;
+                                        font-weight: 500;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: hop.endpoint;
+                                        color: Theme.text-secondary;
+                                        font-family: Theme.font-mono;
+                                        font-size: Theme.font-xs;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    if idx > 0 : IconButton {
+                                        icon: "arrow-up";
+                                        small: true;
+                                        subtle: true;
+                                        y: (parent.height - self.height) / 2;
+                                        clicked => { ProfileUi.move-jump-up(idx); }
+                                    }
+
+                                    IconButton {
+                                        icon: "close";
+                                        small: true;
+                                        subtle: true;
+                                        y: (parent.height - self.height) / 2;
+                                        clicked => { ProfileUi.remove-jump(idx); }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+
+                                Text {
+                                    text: "Add:";
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                }
+
+                                for host in ProfileUi.hosts : PanelChip {
+                                    visible: host.id != ProfileUi.selected-host-id;
+                                    width: host.id != ProfileUi.selected-host-id ? self.min-width : 0px;
+                                    label: "+ " + host.name;
+                                    active: false;
+                                    clicked => { ProfileUi.add-jump(host.id); }
+                                }
+                            }
+                        }
+
+                        if ProfileUi.profile-error != "" : PanelNotice { text: ProfileUi.profile-error; kind: 2; }
+                        if ProfileUi.profile-notice != "" : PanelNotice { text: ProfileUi.profile-notice; kind: 1; }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+
+                            AppButton {
+                                label: "Reset to defaults";
+                                variant: "ghost";
+                                touch-friendly: root.compact;
+                                clicked => { ProfileUi.reset-profile(); }
+                            }
+                            AppButton {
+                                label: "Save profile";
+                                variant: "primary";
+                                touch-friendly: root.compact;
+                                clicked => { ProfileUi.save-profile(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // New forwarding rule
+    Modal {
+        width: 100%;
+        height: 100%;
+        open: root.rule-modal-open;
+        title: "New forwarding rule";
+        subtitle: "Saved with " + ProfileUi.selected-host-name;
+        icon: "forward";
+        max-dialog-width: 560px;
+        compact: root.compact;
+        closed => { root.rule-modal-open = false; }
+
+        Segmented {
+            options: ["Local  -L", "Remote  -R", "Dynamic  -D"];
+            selected <=> ProfileUi.rule-kind;
+            accent: true;
+            stretch: true;
+        }
+
+        Text {
+            text: ProfileUi.rule-kind == 0 ? "Listens on this computer and connects to the destination from the server."
+                : ProfileUi.rule-kind == 1 ? "Asks the server to listen and connects back to the destination from this computer."
+                : "Runs a SOCKS5 proxy on this computer; connections go out from the server. It has no password, so keep it on 127.0.0.1.";
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        AppTextInput {
+            label: "Label";
+            text <=> ProfileUi.rule-label;
+            placeholder: "Postgres tunnel";
+            touch-friendly: root.compact;
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+
+            AppTextInput {
+                horizontal-stretch: 3;
+                label: ProfileUi.rule-kind == 1 ? "Server listen address" : "Listen address";
+                text <=> ProfileUi.rule-bind-address;
+                placeholder: "127.0.0.1";
+                monospace: true;
+                touch-friendly: root.compact;
+            }
+            AppTextInput {
+                horizontal-stretch: 1;
+                label: "Port";
+                text <=> ProfileUi.rule-bind-port;
+                placeholder: "5433";
+                monospace: true;
+                touch-friendly: root.compact;
+            }
+        }
+
+        if ProfileUi.rule-kind != 2 : HorizontalLayout {
+            spacing: 10px;
+
+            AppTextInput {
+                horizontal-stretch: 3;
+                label: ProfileUi.rule-kind == 0 ? "Destination (as seen by the server)" : "Destination (as seen by this computer)";
+                text <=> ProfileUi.rule-target-host;
+                placeholder: "localhost";
+                monospace: true;
+                touch-friendly: root.compact;
+            }
+            AppTextInput {
+                horizontal-stretch: 1;
+                label: "Port";
+                text <=> ProfileUi.rule-target-port;
+                placeholder: "5432";
+                monospace: true;
+                touch-friendly: root.compact;
+            }
+        }
+
+        ToggleLabel {
+            label: "Start automatically after connecting";
+            checked <=> ProfileUi.rule-auto-start;
+        }
+
+        PanelCheck {
+            label: "Allow listening on non-loopback addresses";
+            detail: "Other devices on your network could use this tunnel. Leave off unless you need it.";
+            danger: true;
+            checked <=> ProfileUi.rule-allow-public;
+        }
+
+        if ProfileUi.rule-error != "" : PanelNotice { text: ProfileUi.rule-error; kind: 2; }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+
+            AppButton {
+                label: "Cancel";
+                variant: "ghost";
+                size: "lg";
+                clicked => { root.rule-modal-open = false; }
+            }
+            AppButton {
+                label: "Add rule";
+                variant: "primary";
+                size: "lg";
+                clicked => {
+                    ProfileUi.add-rule();
+                    if ProfileUi.rule-error == "" {
+                        root.rule-modal-open = false;
                     }
                 }
             }

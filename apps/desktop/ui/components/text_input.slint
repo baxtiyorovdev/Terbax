@@ -1,12 +1,14 @@
 import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
 
-// Reusable labeled text input with clean border focus state and optional helper/error text.
+// Labeled text input: 36px control, 8px radius, #0B0B0C field, yellow focus ring.
 export component AppTextInput inherits VerticalLayout {
     in property <string> label: "";
     in-out property <string> text: "";
     in property <string> placeholder: "";
     in property <string> helper: "";
     in property <string> error-text: "";
+    in property <string> icon: "";
     in property <bool> read-only: false;
     in property <bool> password: false;
     in property <bool> monospace: false;
@@ -14,26 +16,45 @@ export component AppTextInput inherits VerticalLayout {
     callback edited(string);
     callback accepted(string);
 
-    spacing: 4px;
+    spacing: 6px;
 
     if root.label != "" : Text {
         text: root.label;
         color: Theme.text-secondary;
-        font-size: Theme.font-xs;
-        font-weight: 600;
+        font-size: Theme.font-md;
+        font-weight: 400;
     }
 
     Rectangle {
-        height: root.touch-friendly ? Theme.touch-target-min : Theme.control-height-md;
-        border-radius: Theme.radius-sm;
-        background: root.read-only ? Theme.bg-surface-elevated : Theme.bg-input;
+        height: root.touch-friendly ? Theme.touch-target-min : Theme.control-height-lg;
+        border-radius: Theme.radius-md;
+        background: root.read-only ? Theme.bg-surface : Theme.bg-input;
         border-width: 1px;
         border-color: root.error-text != "" ? Theme.status-error
             : (field.has-focus ? Theme.border-focus : Theme.border-subtle);
 
+        // Soft focus halo
+        if field.has-focus && root.error-text == "" : Rectangle {
+            x: -3px;
+            y: -3px;
+            width: parent.width + 6px;
+            height: parent.height + 6px;
+            border-radius: Theme.radius-md + 3px;
+            border-width: 3px;
+            border-color: Theme.accent-soft;
+        }
+
         HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+
+            if root.icon != "" : Icon {
+                name: root.icon;
+                size: 14px;
+                color: Theme.text-secondary;
+                y: (parent.height - self.height) / 2;
+            }
 
             Rectangle {
                 horizontal-stretch: 1;
@@ -44,8 +65,9 @@ export component AppTextInput inherits VerticalLayout {
                     width: parent.width;
                     height: parent.height;
                     text: root.placeholder;
-                    color: Theme.text-muted;
+                    color: Theme.text-faint;
                     font-size: Theme.font-md;
+                    font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -59,7 +81,7 @@ export component AppTextInput inherits VerticalLayout {
                     selection-background-color: Theme.accent-soft;
                     selection-foreground-color: Theme.text-primary;
                     font-size: Theme.font-md;
-                    font-family: root.monospace ? "Consolas" : "";
+                    font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
                     vertical-alignment: center;
                     single-line: true;
                     read-only: root.read-only;
@@ -78,12 +100,14 @@ export component AppTextInput inherits VerticalLayout {
     if root.error-text != "" : Text {
         text: root.error-text;
         color: Theme.status-error;
-        font-size: Theme.font-xs;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
     }
 
     if root.error-text == "" && root.helper != "" : Text {
         text: root.helper;
-        color: Theme.text-muted;
-        font-size: Theme.font-xs;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
     }
 }

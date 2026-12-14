@@ -1,0 +1,152 @@
+import { Theme } from "../theme.slint";
+
+// Line icon set from the Terbax design board (24-unit viewbox, 1.8 stroke, round caps).
+// Use by name: Icon { name: "hosts"; }
+export global Icons {
+    public pure function path(n: string) -> string {
+        if n == "dashboard" { return "M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z"; }
+        if n == "hosts" || n == "server" { return "M5 3h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M5 13h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2z M7 7h.01 M7 17h.01"; }
+        if n == "folder" || n == "groups" { return "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"; }
+        if n == "folder-plus" { return "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M12 11v6 M9 14h6"; }
+        if n == "terminal" { return "M4 17l6-5-6-5 M12 19h8"; }
+        if n == "sftp" || n == "transfer" { return "M7 20V4 M3 8l4-4 4 4 M17 4v16 M13 16l4 4 4-4"; }
+        if n == "key" { return "M15.5 7.5l2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4 M21 2l-9.6 9.6 M13 15.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z"; }
+        if n == "snippets" || n == "code" { return "M16 18l6-6-6-6 M8 6l-6 6 6 6"; }
+        if n == "ports" || n == "forward" { return "M8 3L4 7l4 4 M4 7h16 M16 21l4-4-4-4 M20 17H4"; }
+        if n == "archive" || n == "backup" { return "M21 8v13H3V8 M1 3h22v5H1z M10 12h4"; }
+        if n == "settings" || n == "sliders" { return "M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6"; }
+        if n == "lock" { return "M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V7a4 4 0 0 1 8 0v4"; }
+        if n == "unlock" { return "M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V7a4 4 0 0 1 7.5-2"; }
+        if n == "search" { return "M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z M20 20l-3.5-3.5"; }
+        if n == "bolt" { return "M13 2L4 14h7l-1 8 9-12h-7z"; }
+        if n == "bell" { return "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9 M10.3 21a1.9 1.9 0 0 0 3.4 0"; }
+        if n == "plus" { return "M12 5v14 M5 12h14"; }
+        if n == "star" { return "M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9z"; }
+        if n == "check" { return "M5 12l5 5L20 7"; }
+        if n == "warning" { return "M12 8v5 M12 16.5h.01 M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"; }
+        if n == "shield" { return "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-4"; }
+        if n == "file" { return "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z M14 3v6h6"; }
+        if n == "play" { return "M7 4l13 8-13 8z"; }
+        if n == "copy" { return "M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"; }
+        if n == "chevron-down" { return "M6 9l6 6 6-6"; }
+        if n == "chevron-up" { return "M18 15l-6-6-6 6"; }
+        if n == "chevron-right" { return "M9 6l6 6-6 6"; }
+        if n == "chevron-left" { return "M15 6l-6 6 6 6"; }
+        if n == "upload" { return "M12 15V3 M7 8l5-5 5 5 M5 21h14"; }
+        if n == "download" { return "M12 3v12 M7 10l5 5 5-5 M5 21h14"; }
+        if n == "arrow-up" { return "M12 19V5 M5 12l7-7 7 7"; }
+        if n == "arrow-down" { return "M12 5v14 M5 12l7 7 7-7"; }
+        if n == "arrow-right" { return "M5 12h14 M13 6l6 6-6 6"; }
+        if n == "arrow-left" { return "M19 12H5 M11 6l-6 6 6 6"; }
+        if n == "monitor" { return "M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M8 20h8 M12 16v4"; }
+        if n == "activity" { return "M22 12h-4l-3 9L9 3l-3 9H2"; }
+        if n == "globe" { return "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M3 12h18 M12 3a14 14 0 0 1 0 18 M12 3a14 14 0 0 0 0 18"; }
+        if n == "refresh" { return "M21 12a9 9 0 1 1-3-6.7L21 8 M21 3v5h-5"; }
+        if n == "eye" { return "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"; }
+        if n == "trash" { return "M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14"; }
+        if n == "edit" { return "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"; }
+        if n == "link" { return "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1 M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"; }
+        if n == "info" { return "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M12 11v5 M12 8h.01"; }
+        if n == "database" { return "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6 M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"; }
+        if n == "expand" { return "M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5"; }
+        if n == "columns" { return "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M12 4v16"; }
+        if n == "close" || n == "x" { return "M6 6l12 12 M18 6L6 18"; }
+        if n == "more" { return "M6.2 12a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 0 1 2.4 0z M13.2 12a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 0 1 2.4 0z M20.2 12a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 0 1 2.4 0z"; }
+        if n == "minus" { return "M5 12h14"; }
+        if n == "home" { return "M3 11l9-8 9 8 M5 9v11h14V9"; }
+        if n == "logout" { return "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9"; }
+        if n == "clipboard" { return "M9 3h6v4H9z M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"; }
+        if n == "eraser" { return "M20 20H8l-5-5 10-10 8 8-7 7 M14 6l6 6"; }
+        if n == "type" { return "M4 7V4h16v3 M12 4v16 M9 20h6"; }
+        return "M12 12h.01";
+    }
+}
+
+export component Icon {
+    in property <string> name: "dot";
+    in property <color> color: Theme.text-secondary;
+    in property <length> size: 16px;
+    in property <float> stroke: 1.8;
+    in property <bool> filled: false;
+
+    width: root.size;
+    height: root.size;
+
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: Icons.path(root.name);
+        fill: root.filled || root.name == "more" ? root.color : transparent;
+        stroke: root.color;
+        stroke-width: root.stroke * root.size / 24;
+        stroke-line-cap: round;
+    }
+}
+
+// The Terbax mark: chamfered square, "T" and a terminal cursor block.
+export component LogoMark inherits Rectangle {
+    in property <length> size: 28px;
+    in property <color> mark-color: #F2C94C;
+    in property <color> glyph-color: #0B0B0C;
+
+    width: root.size;
+    height: root.size;
+
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 28;
+        viewbox-height: 28;
+        commands: "M8 0h14l6 6v14a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8z";
+        fill: root.mark-color;
+        stroke-width: 0px;
+    }
+
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 28;
+        viewbox-height: 28;
+        commands: "M7 8h14v3.5h-5.25V20h-3.5v-8.5H7z";
+        fill: root.glyph-color;
+        stroke-width: 0px;
+    }
+
+    Rectangle {
+        x: root.size * 17.5 / 28;
+        y: root.size * 16.5 / 28;
+        width: root.size * 3.5 / 28;
+        height: root.size * 3.5 / 28;
+        border-radius: root.size * 0.75 / 28;
+        background: root.glyph-color;
+    }
+}
+
+// Primary lockup: mark + TERBAX wordmark (Inter Bold, +16% tracking, caps).
+export component LogoLockup inherits HorizontalLayout {
+    in property <length> mark-size: 28px;
+    in property <length> font-size: 15px;
+    in property <color> text-color: Theme.text-primary;
+
+    spacing: root.mark-size * 0.36;
+    alignment: start;
+
+    LogoMark {
+        size: root.mark-size;
+        y: (parent.height - self.height) / 2;
+    }
+
+    Text {
+        text: "TERBAX";
+        color: root.text-color;
+        font-family: Theme.font-ui;
+        font-size: root.font-size;
+        font-weight: 700;
+        letter-spacing: root.font-size * 0.16;
+        vertical-alignment: center;
+    }
+}

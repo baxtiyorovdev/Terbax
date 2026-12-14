@@ -1,9 +1,11 @@
 import { Theme } from "../theme.slint";
 import { AppButton } from "button.slint";
+import { Icon } from "icon.slint";
 
 // Minimalist centered empty state with glyph badge, copy, and optional action button.
 export component EmptyState inherits Rectangle {
     in property <string> glyph: ">_";
+    in property <string> icon: "";
     in property <string> title: "Nothing here yet";
     in property <string> description: "";
     in property <string> action-label: "";
@@ -13,7 +15,7 @@ export component EmptyState inherits Rectangle {
     background: Theme.bg-surface;
     border-width: 1px;
     border-color: Theme.border-subtle;
-    border-radius: Theme.radius-md;
+    border-radius: Theme.radius-lg;
     min-height: 200px;
 
     VerticalLayout {
@@ -25,14 +27,22 @@ export component EmptyState inherits Rectangle {
             width: 44px;
             height: 44px;
             x: (parent.width - self.width) / 2;
-            border-radius: Theme.radius-md;
+            border-radius: 22px;
             background: Theme.bg-surface-elevated;
             border-width: 1px;
             border-color: Theme.border-subtle;
 
-            Text {
+            if root.icon != "" : Icon {
+                x: 13px;
+                y: 13px;
+                name: root.icon;
+                size: 18px;
+                color: Theme.accent;
+            }
+
+            if root.icon == "" : Text {
                 text: root.glyph;
-                color: Theme.accent-text;
+                color: Theme.accent;
                 font-size: Theme.font-md;
                 font-weight: 700;
                 horizontal-alignment: center;

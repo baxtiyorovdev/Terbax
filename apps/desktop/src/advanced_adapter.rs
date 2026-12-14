@@ -18,7 +18,9 @@ use app_core::{
     parse_environment_input,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use ssh_core::{ForwardId, ForwardSpec, ForwardState, ForwardStatus, SharedRuntime, SshSession};
+use ssh_core::{
+    ForwardId, ForwardKind, ForwardSpec, ForwardState, ForwardStatus, SharedRuntime, SshSession,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -615,10 +617,27 @@ fn render_rules(window: &MainWindow, profile: &ConnectionProfile) {
         .iter()
         .map(|rule| {
             let spec = forward_spec_from_rule(rule);
+            let summary = spec.describe();
+            // `describe()` is "<K> <listen> → <destination>" or "D <listen> (SOCKS5)".
+            let body = summary.get(2..).unwrap_or_default();
+            let (listen, destination) = match body.split_once(" → ") {
+                Some((listen, destination)) => (listen.to_owned(), destination.to_owned()),
+                None => (
+                    body.trim_end_matches(" (SOCKS5)").to_owned(),
+                    "Any host (SOCKS5)".to_owned(),
+                ),
+            };
             ForwardRuleRow {
                 id: rule.id.clone().into(),
                 label: rule.label.clone().into(),
-                summary: spec.describe().into(),
+                kind: match spec.kind {
+                    ForwardKind::Local => 0,
+                    ForwardKind::Remote => 1,
+                    ForwardKind::Dynamic => 2,
+                },
+                listen: listen.into(),
+                destination: destination.into(),
+                summary: summary.into(),
                 auto_start: rule.auto_start,
                 public_bind: !spec_is_loopback(&spec),
             }

@@ -3,6 +3,7 @@ import { SshKeyItem } from "../models.slint";
 import { Modal } from "modal.slint";
 import { AppButton } from "button.slint";
 import { AppTextInput } from "text_input.slint";
+import { Segmented, RadioDot } from "ui_kit.slint";
 
 // Quick-connect / interactive SSH session dialog supporting password and managed SSH keys.
 export component ConnectSshDialog inherits Modal {
@@ -20,20 +21,35 @@ export component ConnectSshDialog inherits Modal {
 
     callback connect-submitted(string, string, string, string, int, string, string, string);
 
-    title: "Open SSH Terminal";
-    subtitle: "Connect to a remote SSH server and allocate an interactive PTY";
-    max-dialog-width: 500px;
+    function submit() {
+        root.connect-submitted(
+            root.label,
+            root.hostname,
+            root.port,
+            root.username,
+            root.auth-mode,
+            root.password,
+            root.selected-key-id,
+            root.key-passphrase,
+        );
+    }
+
+    title: "Quick Connect";
+    subtitle: "Connect without saving a host";
+    icon: "bolt";
+    max-dialog-width: 480px;
 
     HorizontalLayout {
-        spacing: Theme.space-sm;
+        spacing: 10px;
 
         AppTextInput {
-            horizontal-stretch: 2;
-            label: "Host / IP Address";
+            horizontal-stretch: 3;
+            label: "Hostname";
             text <=> root.hostname;
-            placeholder: "192.168.1.10 or server.example.com";
+            placeholder: "10.0.0.15 or server.example.com";
             monospace: true;
             touch-friendly: root.compact;
+            accepted => { root.submit(); }
         }
 
         AppTextInput {
@@ -43,24 +59,26 @@ export component ConnectSshDialog inherits Modal {
             placeholder: "22";
             monospace: true;
             touch-friendly: root.compact;
+            accepted => { root.submit(); }
         }
     }
 
     HorizontalLayout {
-        spacing: Theme.space-sm;
+        spacing: 10px;
 
         AppTextInput {
             horizontal-stretch: 1;
             label: "Username";
             text <=> root.username;
-            placeholder: "ubuntu / root / ops";
+            placeholder: "ubuntu";
             monospace: true;
             touch-friendly: root.compact;
+            accepted => { root.submit(); }
         }
 
         AppTextInput {
             horizontal-stretch: 1;
-            label: "Session Label (optional)";
+            label: "Label (optional)";
             text <=> root.label;
             placeholder: "Production API";
             touch-friendly: root.compact;
@@ -68,33 +86,20 @@ export component ConnectSshDialog inherits Modal {
     }
 
     VerticalLayout {
-        spacing: 4px;
+        spacing: 6px;
 
         Text {
             text: "Authentication";
             color: Theme.text-secondary;
-            font-size: Theme.font-xs;
-            font-weight: 600;
+            font-size: Theme.font-md;
         }
 
-        HorizontalLayout {
-            spacing: Theme.space-xs;
-
-            AppButton {
-                label: "Password";
-                variant: root.auth-mode == 0 ? "primary" : "secondary";
-                size: "sm";
-                touch-friendly: root.compact;
-                clicked => { root.auth-mode = 0; }
-            }
-
-            AppButton {
-                label: "Managed SSH Key";
-                variant: root.auth-mode == 1 ? "primary" : "secondary";
-                size: "sm";
-                touch-friendly: root.compact;
-                clicked => { root.auth-mode = 1; }
-            }
+        Segmented {
+            options: ["SSH key", "Password"];
+            selected: root.auth-mode == 1 ? 0 : 1;
+            accent: true;
+            stretch: true;
+            changed(i) => { root.auth-mode = i == 0 ? 1 : 0; }
         }
     }
 
@@ -104,108 +109,129 @@ export component ConnectSshDialog inherits Modal {
         placeholder: "Enter SSH password";
         password: true;
         touch-friendly: root.compact;
-        accepted => {
-            root.connect-submitted(
-                root.label,
-                root.hostname,
-                root.port,
-                root.username,
-                root.auth-mode,
-                root.password,
-                root.selected-key-id,
-                root.key-passphrase,
-            );
-        }
+        accepted => { root.submit(); }
     }
 
     if root.auth-mode == 1 : VerticalLayout {
-        spacing: Theme.space-sm;
+        spacing: 6px;
 
-        if root.available-keys.length == 0 : Text {
-            text: "No managed SSH keys found. Generate or import one in the Keys section.";
-            color: Theme.status-connecting;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
+        Text {
+            text: "SSH key";
+            color: Theme.text-secondary;
+            font-size: Theme.font-md;
         }
 
-        if root.available-keys.length > 0 : VerticalLayout {
-            spacing: 4px;
+        if root.available-keys.length == 0 : Rectangle {
+            height: 40px;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-input;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
 
             Text {
-                text: "Select Private Key";
+                x: 12px;
+                width: parent.width - 24px;
+                text: "No keys in the vault yet. Generate or import one in SSH Keys.";
                 color: Theme.text-secondary;
-                font-size: Theme.font-xs;
-                font-weight: 600;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        for key in root.available-keys : Rectangle {
+            height: 36px;
+            border-radius: Theme.radius-md;
+            background: root.selected-key-id == key.id ? #F2C94C14 : Theme.bg-input;
+            border-width: 1px;
+            border-color: root.selected-key-id == key.id ? Theme.accent : (key-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
+
+            key-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.selected-key-id = key.id; }
             }
 
-            for key in root.available-keys : Rectangle {
-                height: 34px;
-                border-radius: Theme.radius-sm;
-                background: root.selected-key-id == key.id ? Theme.accent-soft : Theme.bg-input;
-                border-width: 1px;
-                border-color: root.selected-key-id == key.id ? Theme.accent : Theme.border-subtle;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 12px;
+                spacing: 10px;
 
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.selected-key-id = key.id; }
+                RadioDot {
+                    checked: root.selected-key-id == key.id;
+                    y: (parent.height - self.height) / 2;
                 }
 
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    alignment: space-between;
+                Text {
+                    horizontal-stretch: 1;
+                    text: key.name;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-md;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
 
-                    Text {
-                        text: key.name + " (" + key.algorithm + ")";
-                        color: Theme.text-primary;
-                        font-size: Theme.font-sm;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-
-                    Text {
-                        text: key.passphrase-protected ? "Passphrase" : "Unlocked";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-2xs;
-                        vertical-alignment: center;
-                    }
+                Text {
+                    horizontal-stretch: 0;
+                    max-width: 150px;
+                    text: key.fingerprint;
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-2xs;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
             }
         }
 
-        AppTextInput {
-            label: "Key Passphrase (if encrypted)";
+        if root.available-keys.length > 0 : AppTextInput {
+            label: "Key passphrase (if encrypted)";
             text <=> root.key-passphrase;
-            placeholder: "Leave blank if key has no passphrase";
+            placeholder: "Leave blank if the key has no passphrase";
             password: true;
             touch-friendly: root.compact;
+            accepted => { root.submit(); }
         }
     }
 
     if root.error-message != "" : Rectangle {
-        border-radius: Theme.radius-sm;
+        border-radius: Theme.radius-md;
         background: Theme.status-error-soft;
         border-width: 1px;
-        border-color: Theme.status-error;
+        border-color: #EF444466;
 
         HorizontalLayout {
-            padding: Theme.space-sm;
+            padding: 10px;
             Text {
                 text: root.error-message;
                 color: Theme.status-error;
-                font-size: Theme.font-xs;
+                font-size: Theme.font-sm;
                 wrap: word-wrap;
             }
         }
     }
 
+    Rectangle {
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+
     HorizontalLayout {
-        alignment: end;
-        spacing: Theme.space-sm;
+        spacing: 10px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: "Enter to connect";
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
 
         AppButton {
             label: "Cancel";
             variant: "ghost";
+            size: "lg";
             touch-friendly: root.compact;
             clicked => { root.closed(); }
         }
@@ -213,19 +239,9 @@ export component ConnectSshDialog inherits Modal {
         AppButton {
             label: "Connect";
             variant: "primary";
+            size: "lg";
             touch-friendly: root.compact;
-            clicked => {
-                root.connect-submitted(
-                    root.label,
-                    root.hostname,
-                    root.port,
-                    root.username,
-                    root.auth-mode,
-                    root.password,
-                    root.selected-key-id,
-                    root.key-passphrase,
-                );
-            }
+            clicked => { root.submit(); }
         }
     }
 }
@@ -271,7 +287,7 @@ export component HostKeyVerifyDialog inherits Modal {
                 text: "Host: " + root.host-pattern + "  ·  Algorithm: " + root.algorithm;
                 color: Theme.text-primary;
                 font-size: Theme.font-xs;
-                font-family: "Consolas";
+                font-family: Theme.font-mono;
                 wrap: word-wrap;
             }
 
@@ -279,7 +295,7 @@ export component HostKeyVerifyDialog inherits Modal {
                 text: "Fingerprint: " + root.fingerprint;
                 color: Theme.text-primary;
                 font-size: Theme.font-xs;
-                font-family: "Consolas";
+                font-family: Theme.font-mono;
                 wrap: word-wrap;
             }
 
@@ -287,7 +303,7 @@ export component HostKeyVerifyDialog inherits Modal {
                 text: "Previously trusted: " + root.expected-fingerprint;
                 color: Theme.text-secondary;
                 font-size: Theme.font-xs;
-                font-family: "Consolas";
+                font-family: Theme.font-mono;
                 wrap: word-wrap;
             }
         }

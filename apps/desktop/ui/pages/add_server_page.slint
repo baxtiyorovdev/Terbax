@@ -3,33 +3,102 @@ import { SshKeyItem, GroupItem } from "../models.slint";
 import { AppButton } from "../components/button.slint";
 import { AppTextInput } from "../components/text_input.slint";
 import { AppMultilineInput } from "../components/multiline_input.slint";
+import { Icon } from "../components/icon.slint";
+import {
+    Card, CardTitle, Overline, MonoText, Divider, Chip, Segmented, Toggle, ToggleLabel, CheckBox, LinkText, Palette,
+} from "../components/ui_kit.slint";
 
-component OptionPill inherits Rectangle {
+component FieldLabel inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-md;
+}
+
+component PopupRow inherits Rectangle {
     in property <string> label;
-    in property <bool> active: false;
-    callback clicked();
+    in property <string> detail: "";
+    in property <bool> selected: false;
+    in property <color> dot: transparent;
+    callback activated();
 
-    height: 30px;
+    height: 34px;
     border-radius: Theme.radius-sm;
-    background: root.active ? Theme.accent-soft : (pill-touch.has-hover ? Theme.bg-hover : Theme.bg-input);
-    border-width: 1px;
-    border-color: root.active ? Theme.border-focus : Theme.border-subtle;
+    background: row-touch.has-hover ? Theme.bg-elevated : transparent;
 
-    pill-touch := TouchArea {
+    row-touch := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => { root.activated(); }
     }
 
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+
+        if root.dot != transparent : Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: root.dot;
+        }
+
         Text {
+            horizontal-stretch: 1;
             text: root.label;
-            color: root.active ? Theme.accent-text : Theme.text-secondary;
-            font-size: Theme.font-xs;
-            font-weight: root.active ? 600 : 500;
+            color: Theme.text-primary;
+            font-size: Theme.font-md;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.detail != "" : Text {
+            text: root.detail;
+            color: Theme.text-secondary;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-2xs;
             vertical-alignment: center;
         }
+
+        if root.selected : Icon {
+            y: (parent.height - self.height) / 2;
+            name: "check";
+            size: 14px;
+            stroke: 2.2;
+            color: Theme.accent;
+        }
+    }
+}
+
+component CheckLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> ok;
+    in property <string> trailing: "";
+    spacing: 10px;
+    height: 24px;
+
+    Icon {
+        y: (parent.height - self.height) / 2;
+        name: root.ok ? "check" : "close";
+        size: 13px;
+        stroke: 2.2;
+        color: root.ok ? Theme.status-online : Theme.text-faint;
+    }
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.label;
+        color: root.ok ? Theme.text-primary : Theme.text-secondary;
+        font-size: Theme.font-md;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    if root.trailing != "" : Text {
+        text: root.trailing;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
     }
 }
 
@@ -59,456 +128,644 @@ export component AddServerPage inherits Flickable {
 
     callback cancelled();
     callback saved();
+    callback delete-requested(string);
+    callback connect-requested(string);
+    callback manage-keys();
+
+    property <bool> two-col: !root.compact && root.width >= 1080px;
+    property <bool> name-ok: root.host-name != "";
+    property <bool> host-ok: root.hostname != "";
+    property <bool> user-ok: root.username != "";
+    property <bool> port-ok: root.port != "";
+    property <string> auth-label: root.auth-method == 0 ? "Password" : root.auth-method == 1 ? "SSH key" : root.auth-method == 2 ? "SSH agent" : "Keyboard-interactive";
+    property <string> command: "ssh"
+        + (root.port != "" && root.port != "22" ? " -p " + root.port : "")
+        + (root.auth-method == 2 ? " -A" : "")
+        + " " + (root.username != "" ? root.username : "user") + "@" + (root.hostname != "" ? root.hostname : "host");
 
     content-height: body.preferred-height;
 
     body := VerticalLayout {
         width: parent.width;
-        padding: root.compact ? Theme.space-md : Theme.space-lg;
-        spacing: Theme.space-lg;
+        padding: root.compact ? 16px : 28px;
+        padding-top: 20px;
+        spacing: 12px;
 
         // Header
         HorizontalLayout {
-            alignment: space-between;
+            spacing: 14px;
+            height: 48px;
+
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 42px;
+                height: 42px;
+                border-radius: 10px;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+
+                Icon {
+                    x: 12px;
+                    y: 12px;
+                    name: "server";
+                    size: 18px;
+                    color: Theme.accent;
+                }
+            }
 
             VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
                 spacing: 2px;
 
                 Text {
-                    text: root.editing-host-id == "" ? "Add Server" : "Edit Server";
+                    text: root.host-name != "" ? root.host-name : (root.editing-host-id == "" ? "New server" : "Unnamed server");
                     color: Theme.text-primary;
-                    font-size: Theme.font-lg;
-                    font-weight: 700;
+                    font-size: Theme.font-xl;
+                    font-weight: 600;
+                    overflow: elide;
                 }
 
                 Text {
-                    text: root.editing-host-id == ""
-                        ? "Configure SSH connection target, credentials, group, tags, and notes."
-                        : "Update saved server details in local SQLite storage.";
+                    text: root.editing-host-id == "" ? "Saved locally in the encrypted vault · Secrets never leave this device"
+                        : root.username + "@" + root.hostname + ":" + root.port;
                     color: Theme.text-secondary;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.font-md;
+                    overflow: elide;
                 }
             }
 
-            AppButton {
-                label: "Back";
-                variant: "ghost";
-                size: "sm";
-                touch-friendly: root.compact;
-                clicked => { root.cancelled(); }
-            }
-        }
+            if root.favorite : Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 26px;
+                width: fav-row.preferred-width;
+                border-radius: 13px;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
 
-        // Connection details card
-        Rectangle {
-            background: Theme.bg-surface;
-            border-width: 1px;
-            border-color: Theme.border-subtle;
-            border-radius: Theme.radius-md;
-
-            VerticalLayout {
-                padding: Theme.space-lg;
-                spacing: Theme.space-md;
-
-                Text {
-                    text: "CONNECTION DETAILS";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-2xs;
-                    font-weight: 700;
-                }
-
-                AppTextInput {
-                    label: "Server Name *";
-                    text <=> root.host-name;
-                    placeholder: "e.g. prod-api-eu-01";
-                    touch-friendly: root.compact;
-                }
-
-                if !root.compact : HorizontalLayout {
-                    spacing: Theme.space-md;
-
-                    AppTextInput {
-                        horizontal-stretch: 3;
-                        label: "Hostname or IP Address *";
-                        text <=> root.hostname;
-                        placeholder: "10.24.0.12 or api.example.com";
-                        monospace: true;
-                    }
-
-                    AppTextInput {
-                        horizontal-stretch: 1;
-                        label: "SSH Port";
-                        text <=> root.port;
-                        placeholder: "22";
-                        helper: "Default: 22";
-                        monospace: true;
-                    }
-                }
-
-                if root.compact : VerticalLayout {
-                    spacing: Theme.space-sm;
-
-                    AppTextInput {
-                        label: "Hostname or IP Address *";
-                        text <=> root.hostname;
-                        placeholder: "10.24.0.12 or api.example.com";
-                        monospace: true;
-                        touch-friendly: true;
-                    }
-
-                    AppTextInput {
-                        label: "SSH Port (default: 22)";
-                        text <=> root.port;
-                        placeholder: "22";
-                        monospace: true;
-                        touch-friendly: true;
-                    }
-                }
-
-                AppTextInput {
-                    label: "Username *";
-                    text <=> root.username;
-                    placeholder: "e.g. root, ubuntu, deploy";
-                    monospace: true;
-                    touch-friendly: root.compact;
-                }
-            }
-        }
-
-        // Authentication card
-        Rectangle {
-            background: Theme.bg-surface;
-            border-width: 1px;
-            border-color: Theme.border-subtle;
-            border-radius: Theme.radius-md;
-
-            VerticalLayout {
-                padding: Theme.space-lg;
-                spacing: Theme.space-md;
-
-                Text {
-                    text: "AUTHENTICATION";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-2xs;
-                    font-weight: 700;
-                }
-
-                VerticalLayout {
+                fav-row := HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 12px;
                     spacing: 6px;
 
-                    Text {
-                        text: "Authentication Method";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        font-weight: 600;
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        name: "star";
+                        size: 12px;
+                        filled: true;
+                        color: Theme.accent;
                     }
 
-                    HorizontalLayout {
-                        spacing: Theme.space-xs;
-                        alignment: start;
-
-                        OptionPill {
-                            label: "SSH Key";
-                            active: root.auth-method == 1;
-                            clicked => { root.auth-method = 1; }
-                        }
-                        OptionPill {
-                            label: "Password";
-                            active: root.auth-method == 0;
-                            clicked => { root.auth-method = 0; }
-                        }
-                        OptionPill {
-                            label: "SSH Agent";
-                            active: root.auth-method == 2;
-                            clicked => { root.auth-method = 2; }
-                        }
-                        OptionPill {
-                            label: "Keyboard-Interactive";
-                            active: root.auth-method == 3;
-                            clicked => { root.auth-method = 3; }
-                        }
+                    Text {
+                        text: "Pinned";
+                        color: Theme.accent;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
                     }
                 }
+            }
+        }
 
-                // Password section (stored securely in OS credential store, never SQLite)
-                if root.auth-method == 0 : VerticalLayout {
-                    spacing: Theme.space-sm;
+        HorizontalLayout {
+            spacing: 20px;
 
-                    AppTextInput {
-                        label: root.has-existing-saved-password
-                            ? "Replace Saved Password (Optional)"
-                            : "Password (Optional — stored securely in OS credential store)";
-                        text <=> root.password;
-                        placeholder: root.has-existing-saved-password
-                            ? "Leave blank to keep existing saved password"
-                            : "Leave blank to prompt when connecting";
-                        password: true;
-                        helper: root.secret-store-available
-                            ? "Passwords are encrypted in OS secure storage and never written to SQLite."
-                            : "Secure vault is locked — leave blank to prompt at connect time or unlock vault in Keys.";
-                        touch-friendly: root.compact;
-                    }
+            // ---- Left column: form ----
+            VerticalLayout {
+                horizontal-stretch: 2.15;
+                preferred-width: 10px;
+                spacing: 12px;
+                alignment: start;
 
-                    if root.editing-host-id != "" && root.has-existing-saved-password : Rectangle {
-                        height: 30px;
-                        border-radius: Theme.radius-sm;
-                        background: clr-touch.has-hover ? Theme.bg-hover : transparent;
+                // Server
+                Card {
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 12px;
 
-                        clr-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.clear-saved-password = !root.clear-saved-password; }
+                        CardTitle { text: "Server"; font-size: Theme.font-subheading; }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            AppTextInput {
+                                horizontal-stretch: 1;
+                                label: "Server name";
+                                text <=> root.host-name;
+                                placeholder: "prod-server";
+                                touch-friendly: root.compact;
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 6px;
+
+                                FieldLabel { text: "Group"; }
+
+                                group-box := Rectangle {
+                                    height: root.compact ? Theme.touch-target-min : Theme.control-height-lg;
+                                    border-radius: Theme.radius-md;
+                                    background: Theme.bg-input;
+                                    border-width: 1px;
+                                    border-color: group-touch.has-hover ? Theme.border-strong : Theme.border-subtle;
+
+                                    group-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { group-popup.show(); }
+                                    }
+
+                                    if root.group-id == "" : Text {
+                                        x: 12px;
+                                        height: parent.height;
+                                        text: "Ungrouped";
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-md;
+                                        vertical-alignment: center;
+                                    }
+
+                                    for grp in root.available-groups : Text {
+                                        x: 12px;
+                                        height: parent.height;
+                                        visible: grp.id == root.group-id;
+                                        text: grp.name;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-md;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Icon {
+                                        x: parent.width - 26px;
+                                        y: (parent.height - self.height) / 2;
+                                        name: "chevron-down";
+                                        size: 14px;
+                                        color: Theme.text-secondary;
+                                    }
+
+                                    group-popup := PopupWindow {
+                                        x: 0px;
+                                        y: parent.height + 4px;
+                                        width: parent.width;
+
+                                        Rectangle {
+                                            background: Theme.bg-surface;
+                                            border-radius: Theme.radius-lg;
+                                            border-width: 1px;
+                                            border-color: Theme.border-subtle;
+                                            drop-shadow-offset-y: 12px;
+                                            drop-shadow-blur: 32px;
+                                            drop-shadow-color: #00000080;
+
+                                            VerticalLayout {
+                                                padding: 6px;
+
+                                                PopupRow {
+                                                    label: "Ungrouped";
+                                                    dot: Theme.group-neutral;
+                                                    selected: root.group-id == "";
+                                                    activated => { root.group-id = ""; }
+                                                }
+
+                                                for grp in root.available-groups : PopupRow {
+                                                    label: grp.name;
+                                                    dot: Palette.group-color(grp.name);
+                                                    selected: root.group-id == grp.id;
+                                                    activated => { root.group-id = grp.id; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: 12px;
+
+                            AppTextInput {
+                                horizontal-stretch: 2.7;
+                                label: "Hostname / IP";
+                                text <=> root.hostname;
+                                placeholder: "192.168.1.10";
+                                monospace: true;
+                                touch-friendly: root.compact;
+                            }
+
+                            AppTextInput {
+                                horizontal-stretch: 1;
+                                label: "SSH port";
+                                text <=> root.port;
+                                placeholder: "22";
+                                monospace: true;
+                                touch-friendly: root.compact;
+                            }
+
+                            AppTextInput {
+                                horizontal-stretch: 1.85;
+                                label: "Username";
+                                text <=> root.username;
+                                placeholder: "root";
+                                monospace: true;
+                                touch-friendly: root.compact;
+                            }
+                        }
+                    }
+                }
+
+                // Authentication
+                Card {
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 12px;
+
+                        CardTitle { text: "Authentication"; font-size: Theme.font-subheading; }
+
+                        HorizontalLayout {
                             alignment: start;
 
-                            Rectangle {
-                                width: 16px;
-                                height: 16px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 3px;
-                                background: root.clear-saved-password ? Theme.status-error : Theme.bg-input;
-                                border-width: 1px;
-                                border-color: root.clear-saved-password ? Theme.status-error : Theme.border-strong;
-
-                                Text {
-                                    text: root.clear-saved-password ? "✓" : "";
-                                    color: #ffffff;
-                                    font-size: 11px;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            Text {
-                                text: "Remove saved password from secure storage";
-                                color: Theme.text-secondary;
-                                font-size: Theme.font-xs;
-                                vertical-alignment: center;
+                            Segmented {
+                                options: ["Password", "SSH key", "SSH agent", "Keyboard-interactive"];
+                                accent: true;
+                                selected: root.auth-method == 0 ? 0 : root.auth-method == 1 ? 1 : root.auth-method == 2 ? 2 : 3;
+                                changed(i) => { root.auth-method = i; }
                             }
                         }
-                    }
-                }
 
-                // SSH Key selection (real keys from SshKeyManager)
-                if root.auth-method == 1 : VerticalLayout {
-                    spacing: 6px;
+                        // SSH key
+                        if root.auth-method == 1 : VerticalLayout {
+                            spacing: 6px;
 
-                    Text {
-                        text: "Select Managed SSH Key";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        font-weight: 600;
-                    }
-
-                    if root.available-keys.length == 0 : Text {
-                        text: "No SSH keys created yet. Generate or import a key in the Keys section to assign it here.";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        wrap: word-wrap;
-                    }
-
-                    if root.available-keys.length > 0 : VerticalLayout {
-                        spacing: 4px;
-
-                        OptionPill {
-                            label: "None (select when connecting)";
-                            active: root.key-id == "";
-                            clicked => { root.key-id = ""; }
-                        }
-
-                        for k in root.available-keys : Rectangle {
-                            height: 34px;
-                            border-radius: Theme.radius-sm;
-                            background: root.key-id == k.id ? Theme.accent-soft : (key-touch.has-hover ? Theme.bg-hover : Theme.bg-input);
-                            border-width: 1px;
-                            border-color: root.key-id == k.id ? Theme.border-focus : Theme.border-subtle;
-
-                            key-touch := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.key-id = k.id; }
-                            }
+                            FieldLabel { text: "SSH key"; }
 
                             HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 10px;
-                                alignment: space-between;
+                                spacing: 12px;
 
-                                Text {
-                                    text: k.name + " (" + k.algorithm + ")";
-                                    color: root.key-id == k.id ? Theme.accent-text : Theme.text-primary;
-                                    font-size: Theme.font-xs;
-                                    font-weight: root.key-id == k.id ? 600 : 500;
-                                    vertical-alignment: center;
-                                    overflow: elide;
+                                key-box := Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: Theme.control-height-lg;
+                                    border-radius: Theme.radius-md;
+                                    background: Theme.bg-input;
+                                    border-width: 1px;
+                                    border-color: key-touch.has-hover ? Theme.border-strong : Theme.border-subtle;
+
+                                    key-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { key-popup.show(); }
+                                    }
+
+                                    Icon {
+                                        x: 12px;
+                                        y: (parent.height - self.height) / 2;
+                                        name: "key";
+                                        size: 14px;
+                                        color: Theme.accent;
+                                    }
+
+                                    if root.key-id == "" : Text {
+                                        x: 36px;
+                                        height: parent.height;
+                                        text: root.available-keys.length == 0 ? "No keys yet — generate or import one" : "Choose a key (or pick when connecting)";
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-md;
+                                        vertical-alignment: center;
+                                    }
+
+                                    for k in root.available-keys : Text {
+                                        x: 36px;
+                                        width: parent.width - 70px;
+                                        height: parent.height;
+                                        visible: k.id == root.key-id;
+                                        text: k.name + " · " + k.algorithm + " · " + k.fingerprint;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-md;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    Icon {
+                                        x: parent.width - 26px;
+                                        y: (parent.height - self.height) / 2;
+                                        name: "chevron-down";
+                                        size: 14px;
+                                        color: Theme.text-secondary;
+                                    }
+
+                                    key-popup := PopupWindow {
+                                        x: 0px;
+                                        y: parent.height + 4px;
+                                        width: parent.width;
+
+                                        Rectangle {
+                                            background: Theme.bg-surface;
+                                            border-radius: Theme.radius-lg;
+                                            border-width: 1px;
+                                            border-color: Theme.border-subtle;
+                                            drop-shadow-offset-y: 12px;
+                                            drop-shadow-blur: 32px;
+                                            drop-shadow-color: #00000080;
+
+                                            VerticalLayout {
+                                                padding: 6px;
+
+                                                PopupRow {
+                                                    label: "None — choose when connecting";
+                                                    selected: root.key-id == "";
+                                                    activated => { root.key-id = ""; }
+                                                }
+
+                                                for k in root.available-keys : PopupRow {
+                                                    label: k.name + (k.has-private-key ? "" : " (public only)");
+                                                    detail: k.algorithm;
+                                                    selected: root.key-id == k.id;
+                                                    activated => { root.key-id = k.id; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                AppButton {
+                                    label: "Manage keys";
+                                    size: "lg";
+                                    clicked => { root.manage-keys(); }
+                                }
+
+                                if !root.compact : HorizontalLayout {
+                                    spacing: 6px;
+
+                                    Icon {
+                                        y: (parent.height - self.height) / 2;
+                                        name: "lock";
+                                        size: 13px;
+                                        color: Theme.status-online;
+                                    }
+
+                                    Text {
+                                        text: "Passphrase in vault";
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-md;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Password
+                        if root.auth-method == 0 : VerticalLayout {
+                            spacing: 10px;
+
+                            AppTextInput {
+                                label: root.has-existing-saved-password ? "Replace saved password (optional)" : "Password (optional)";
+                                text <=> root.password;
+                                placeholder: root.has-existing-saved-password ? "Leave blank to keep the saved password" : "Leave blank to be asked when connecting";
+                                password: true;
+                                helper: root.secret-store-available
+                                    ? "Stored in OS secure storage — never written to the database."
+                                    : "Vault is locked — leave blank to be asked at connect time, or unlock it in SSH Keys.";
+                                touch-friendly: root.compact;
+                            }
+
+                            if root.editing-host-id != "" && root.has-existing-saved-password : HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+
+                                CheckBox {
+                                    y: (parent.height - self.height) / 2;
+                                    checked <=> root.clear-saved-password;
                                 }
 
                                 Text {
-                                    text: !k.has-private-key ? "Public only"
-                                        : k.passphrase-protected ? "Passphrase protected" : "Ready";
-                                    color: !k.has-private-key ? Theme.status-error : Theme.text-muted;
-                                    font-size: Theme.font-2xs;
+                                    text: "Remove the saved password from secure storage";
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-md;
                                     vertical-alignment: center;
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
 
-        // Organization, Tags & Notes card
-        Rectangle {
-            background: Theme.bg-surface;
-            border-width: 1px;
-            border-color: Theme.border-subtle;
-            border-radius: Theme.radius-md;
-
-            VerticalLayout {
-                padding: Theme.space-lg;
-                spacing: Theme.space-md;
-
-                Text {
-                    text: "ORGANIZATION & NOTES";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-2xs;
-                    font-weight: 700;
-                }
-
-                // Group picker populated from real SQLite groups
-                VerticalLayout {
-                    spacing: 6px;
-
-                    Text {
-                        text: "Server Group";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        font-weight: 600;
-                    }
-
-                    HorizontalLayout {
-                        spacing: Theme.space-xs;
-                        alignment: start;
-
-                        OptionPill {
-                            label: "Unassigned";
-                            active: root.group-id == "";
-                            clicked => { root.group-id = ""; }
-                        }
-
-                        for grp in root.available-groups : OptionPill {
-                            label: grp.name;
-                            active: root.group-id == grp.id;
-                            clicked => { root.group-id = grp.id; }
-                        }
-                    }
-
-                    if root.available-groups.length == 0 : Text {
-                        text: "No groups created yet. You can create groups in the Groups section at any time.";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-2xs;
-                    }
-                }
-
-                AppTextInput {
-                    label: "Tags";
-                    text <=> root.tags-csv;
-                    placeholder: "e.g. prod, eu-central, postgres";
-                    helper: "Separate multiple tags with commas or spaces.";
-                    monospace: true;
-                    touch-friendly: root.compact;
-                }
-
-                AppMultilineInput {
-                    label: "Notes";
-                    text <=> root.notes;
-                    placeholder: "Purpose, maintenance window, or runbook reference";
-                    monospace: false;
-                    box-height: 84px;
-                }
-
-                // Favorite toggle
-                Rectangle {
-                    height: 30px;
-                    border-radius: Theme.radius-sm;
-                    background: fav-touch.has-hover ? Theme.bg-hover : transparent;
-
-                    fav-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.favorite = !root.favorite; }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-
-                        Rectangle {
-                            width: 16px;
-                            height: 16px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 3px;
-                            background: root.favorite ? Theme.accent : Theme.bg-input;
-                            border-width: 1px;
-                            border-color: root.favorite ? Theme.accent : Theme.border-strong;
-
-                            Text {
-                                text: root.favorite ? "★" : "";
-                                color: #ffffff;
-                                font-size: 11px;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        Text {
-                            text: "Pin to Favorite Servers on Dashboard";
+                        if root.auth-method == 2 : Text {
+                            text: "Uses keys loaded in your local SSH agent (SSH_AUTH_SOCK). Nothing is stored in Terbax.";
                             color: Theme.text-secondary;
-                            font-size: Theme.font-xs;
-                            vertical-alignment: center;
+                            font-size: Theme.font-md;
+                            wrap: word-wrap;
+                        }
+
+                        if root.auth-method == 3 : Text {
+                            text: "The server will prompt for answers (password, OTP) when you connect.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-md;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                // Organization
+                Card {
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 12px;
+
+                        CardTitle { text: "Tags & notes"; font-size: Theme.font-subheading; }
+
+                        AppTextInput {
+                            label: "Tags";
+                            text <=> root.tags-csv;
+                            placeholder: "docker, nginx, postgres";
+                            helper: "Separate tags with commas or spaces.";
+                            monospace: true;
+                            touch-friendly: root.compact;
+                        }
+
+                        AppMultilineInput {
+                            label: "Notes";
+                            text <=> root.notes;
+                            placeholder: "Purpose, maintenance window, runbook link…";
+                            monospace: false;
+                            box-height: 76px;
+                        }
+
+                        ToggleLabel {
+                            label: "Pin to favorites";
+                            checked <=> root.favorite;
                         }
                     }
                 }
 
                 if root.form-error != "" : Rectangle {
-                    border-radius: Theme.radius-sm;
+                    border-radius: Theme.radius-md;
                     background: Theme.status-error-soft;
                     border-width: 1px;
                     border-color: Theme.status-error;
 
                     HorizontalLayout {
-                        padding: Theme.space-sm;
+                        padding: 12px;
+                        spacing: 10px;
+
+                        Icon {
+                            name: "warning";
+                            size: 15px;
+                            color: Theme.status-error;
+                        }
+
                         Text {
+                            horizontal-stretch: 1;
                             text: root.form-error;
                             color: Theme.status-error;
-                            font-size: Theme.font-xs;
-                            font-weight: 600;
+                            font-size: Theme.font-md;
                             wrap: word-wrap;
                         }
                     }
                 }
+
+                // Footer actions
+                HorizontalLayout {
+                    spacing: 10px;
+                    padding-top: 4px;
+
+                    if root.editing-host-id != "" : LinkText {
+                        text: "Delete server";
+                        danger: true;
+                        font-size: Theme.font-md;
+                        clicked => { root.delete-requested(root.editing-host-id); }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    AppButton {
+                        label: "Cancel";
+                        variant: "ghost";
+                        size: "lg";
+                        touch-friendly: root.compact;
+                        clicked => { root.cancelled(); }
+                    }
+
+                    if root.editing-host-id != "" : AppButton {
+                        label: "Connect";
+                        icon: "activity";
+                        variant: "outline";
+                        size: "lg";
+                        touch-friendly: root.compact;
+                        clicked => { root.connect-requested(root.editing-host-id); }
+                    }
+
+                    AppButton {
+                        label: root.editing-host-id == "" ? "Save Server" : "Save Changes";
+                        variant: "primary";
+                        size: "lg";
+                        touch-friendly: root.compact;
+                        clicked => { root.saved(); }
+                    }
+                }
             }
-        }
 
-        // Footer actions
-        HorizontalLayout {
-            spacing: Theme.space-sm;
-            alignment: end;
+            // ---- Right column: checks + command ----
+            if root.two-col : VerticalLayout {
+                horizontal-stretch: 1;
+                preferred-width: 10px;
+                spacing: 12px;
+                alignment: start;
 
-            AppButton {
-                label: "Cancel";
-                variant: "secondary";
-                touch-friendly: root.compact;
-                clicked => { root.cancelled(); }
-            }
+                Card {
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
 
-            AppButton {
-                label: root.editing-host-id == "" ? "Save Server" : "Update Server";
-                variant: "primary";
-                touch-friendly: root.compact;
-                clicked => {
-                    root.saved();
+                        CardTitle { text: "Ready to save"; font-size: Theme.font-subheading; }
+
+                        Rectangle {
+                            height: 54px;
+                            border-radius: Theme.radius-md;
+                            background: Theme.bg-input;
+                            border-width: 1px;
+                            border-color: Theme.border-subtle;
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                spacing: 12px;
+
+                                Icon {
+                                    y: (parent.height - self.height) / 2;
+                                    name: root.name-ok && root.host-ok && root.user-ok ? "check" : "info";
+                                    size: 16px;
+                                    stroke: 2;
+                                    color: root.name-ok && root.host-ok && root.user-ok ? Theme.status-online : Theme.accent;
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: root.name-ok && root.host-ok && root.user-ok ? "All required fields set" : "Fill in the required fields";
+                                        color: root.name-ok && root.host-ok && root.user-ok ? Theme.status-online : Theme.text-primary;
+                                        font-size: Theme.font-md;
+                                        font-weight: 600;
+                                    }
+
+                                    Text {
+                                        text: "Auth: " + root.auth-label;
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-sm;
+                                    }
+                                }
+                            }
+                        }
+
+                        CheckLine { label: "Server name"; ok: root.name-ok; trailing: root.host-name; }
+                        CheckLine { label: "Hostname or IP"; ok: root.host-ok; }
+                        CheckLine { label: "Port"; ok: root.port-ok; trailing: root.port; }
+                        CheckLine { label: "Username"; ok: root.user-ok; trailing: root.username; }
+                        CheckLine {
+                            label: root.auth-method == 1 ? (root.key-id != "" ? "SSH key selected" : "SSH key chosen at connect") : root.auth-label;
+                            ok: root.auth-method != 1 || root.key-id != "";
+                        }
+                    }
+                }
+
+                Card {
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+
+                        CardTitle { text: "Storage"; font-size: Theme.font-subheading; }
+
+                        Overline { text: "SECRETS"; }
+
+                        Text {
+                            text: root.secret-store-available ? "Passwords and key passphrases are kept in OS secure storage." : "Secure storage is locked — you will be asked for secrets when connecting.";
+                            color: Theme.text-primary;
+                            font-size: Theme.font-md;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                Card {
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+
+                        CardTitle { text: "Equivalent command"; font-size: Theme.font-subheading; }
+
+                        Rectangle {
+                            border-radius: Theme.radius-md;
+                            background: Theme.bg-input;
+                            border-width: 1px;
+                            border-color: Theme.border-subtle;
+
+                            HorizontalLayout {
+                                padding: 12px;
+
+                                Text {
+                                    text: root.command;
+                                    color: Theme.text-secondary;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.font-sm;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
