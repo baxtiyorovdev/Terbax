@@ -1,11 +1,13 @@
 import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
 
-// Minimalist button supporting primary, secondary, ghost, and danger variants.
-// Variant codes: "primary" | "secondary" | "ghost" | "danger"
-// Size codes: "sm" | "md"
+// Terbax button. Variants: "primary" (yellow, one per view) | "secondary" (elevated)
+// | "outline" | "ghost" | "danger" | "danger-ghost". Sizes: "sm" (28) | "md" (34) | "lg" (36).
+// `icon` takes a name from the icon set; `glyph` is a legacy text glyph fallback.
 export component AppButton inherits Rectangle {
     in property <string> label: "Button";
     in property <string> glyph: "";
+    in property <string> icon: "";
     in property <string> variant: "secondary";
     in property <string> size: "md";
     in property <bool> disabled: false;
@@ -14,20 +16,30 @@ export component AppButton inherits Rectangle {
 
     property <bool> is-primary: root.variant == "primary";
     property <bool> is-danger: root.variant == "danger";
-    property <bool> is-ghost: root.variant == "ghost";
+    property <bool> is-danger-ghost: root.variant == "danger-ghost";
+    property <bool> is-ghost: root.variant == "ghost" || root.is-danger-ghost;
+    property <bool> is-outline: root.variant == "outline";
+    property <color> fg: root.disabled ? Theme.text-faint
+        : root.is-primary ? Theme.text-on-accent
+        : root.is-danger ? (touch.has-hover ? #ffffff : Theme.status-error)
+        : root.is-danger-ghost ? Theme.status-error
+        : root.is-ghost ? (touch.has-hover ? Theme.text-primary : Theme.text-secondary)
+        : Theme.text-primary;
 
-    min-height: root.touch-friendly ? Theme.touch-target-min : (root.size == "sm" ? Theme.control-height-sm : Theme.control-height-md);
-    border-radius: Theme.radius-sm;
-    border-width: root.is-ghost ? 0px : 1px;
-    border-color: root.disabled ? Theme.border-subtle
-        : root.is-primary ? Theme.accent
-        : root.is-danger ? Theme.status-error
-        : (touch.has-hover ? Theme.border-strong : Theme.border-subtle);
-    background: root.disabled ? Theme.bg-surface-elevated
-        : root.is-primary ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
+    horizontal-stretch: 0;
+    height: root.touch-friendly ? Theme.touch-target-min
+        : root.size == "sm" ? Theme.control-height-sm
+        : root.size == "lg" ? Theme.control-height-lg
+        : Theme.control-height-md;
+    border-radius: Theme.radius-md;
+    border-width: root.is-ghost || root.is-primary ? 0px : 1px;
+    border-color: root.is-danger ? Theme.status-error : Theme.border-subtle;
+    background: root.disabled ? (root.is-primary ? Theme.bg-surface-elevated : transparent)
+        : root.is-primary ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent)
         : root.is-danger ? (touch.has-hover ? Theme.status-error : Theme.status-error-soft)
         : root.is-ghost ? (touch.has-hover ? Theme.bg-hover : transparent)
-        : (touch.has-hover ? Theme.bg-hover : Theme.bg-surface);
+        : root.is-outline ? (touch.has-hover ? Theme.bg-hover : transparent)
+        : (touch.has-hover ? Theme.border-subtle : Theme.bg-surface-elevated);
 
     touch := TouchArea {
         enabled: !root.disabled;
@@ -40,15 +52,20 @@ export component AppButton inherits Rectangle {
     HorizontalLayout {
         padding-left: root.size == "sm" ? 10px : 14px;
         padding-right: root.size == "sm" ? 10px : 14px;
-        spacing: 6px;
+        spacing: 8px;
         alignment: center;
 
-        if root.glyph != "" : Text {
+        if root.icon != "" : Icon {
+            name: root.icon;
+            size: root.size == "sm" ? 14px : 16px;
+            color: root.fg;
+            stroke: 2;
+            y: (parent.height - self.height) / 2;
+        }
+
+        if root.icon == "" && root.glyph != "" : Text {
             text: root.glyph;
-            color: root.disabled ? Theme.text-muted
-                : root.is-primary ? Theme.text-on-accent
-                : root.is-danger ? (touch.has-hover ? Theme.text-on-accent : Theme.status-error)
-                : Theme.text-secondary;
+            color: root.fg;
             font-size: root.size == "sm" ? Theme.font-xs : Theme.font-sm;
             font-weight: 700;
             vertical-alignment: center;
@@ -56,12 +73,9 @@ export component AppButton inherits Rectangle {
 
         Text {
             text: root.label;
-            color: root.disabled ? Theme.text-muted
-                : root.is-primary ? Theme.text-on-accent
-                : root.is-danger ? (touch.has-hover ? Theme.text-on-accent : Theme.status-error)
-                : Theme.text-primary;
+            color: root.fg;
             font-size: root.size == "sm" ? Theme.font-sm : Theme.font-md;
-            font-weight: 600;
+            font-weight: root.is-primary ? 600 : 500;
             vertical-alignment: center;
             overflow: elide;
         }

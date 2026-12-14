@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { IconButton } from "icon_button.slint";
+import { Icon } from "icon.slint";
 
 // Lightweight modal overlay container with header, body slot (@children), and mobile adaptation.
 export component Modal inherits Rectangle {
@@ -8,6 +9,7 @@ export component Modal inherits Rectangle {
     in property <string> subtitle: "";
     in property <length> max-dialog-width: 480px;
     in property <bool> compact: false;
+    in property <string> icon: "";
     callback closed();
 
     visible: root.open;
@@ -22,49 +24,72 @@ export component Modal inherits Rectangle {
 
     Rectangle {
         width: root.compact ? Math.max(280px, root.width - 24px) : Math.min(root.max-dialog-width, root.width - 48px);
+        height: Math.min(card-layout.preferred-height, root.height - 24px);
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
         background: Theme.bg-surface;
         border-width: 1px;
-        border-color: Theme.border-strong;
-        border-radius: Theme.radius-lg;
+        border-color: Theme.border-subtle;
+        border-radius: Theme.radius-xl;
+        drop-shadow-offset-y: 24px;
+        drop-shadow-blur: 64px;
+        drop-shadow-color: #00000099;
 
         // Absorb clicks inside the dialog surface
         TouchArea {}
 
-        VerticalLayout {
+        card-layout := VerticalLayout {
             spacing: 0px;
 
             // Modal header
             HorizontalLayout {
-                padding-left: Theme.space-lg;
-                padding-right: Theme.space-md;
-                padding-top: Theme.space-md;
-                padding-bottom: Theme.space-md;
-                alignment: space-between;
+                padding-left: 20px;
+                padding-right: 16px;
+                padding-top: 18px;
+                padding-bottom: 18px;
+                spacing: 12px;
+
+                if root.icon != "" : Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: Theme.radius-md;
+                    background: Theme.accent;
+
+                    Icon {
+                        x: 9px;
+                        y: 9px;
+                        name: root.icon;
+                        size: 16px;
+                        stroke: 2;
+                        color: Theme.text-on-accent;
+                    }
+                }
 
                 VerticalLayout {
+                    horizontal-stretch: 1;
                     spacing: 2px;
                     alignment: center;
 
                     Text {
                         text: root.title;
                         color: Theme.text-primary;
-                        font-size: Theme.font-lg;
-                        font-weight: 700;
+                        font-size: 17px;
+                        font-weight: 600;
                         overflow: elide;
                     }
 
                     if root.subtitle != "" : Text {
                         text: root.subtitle;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
                         overflow: elide;
                     }
                 }
 
                 IconButton {
-                    glyph: "×";
+                    icon: "close";
+                    y: (parent.height - self.height) / 2;
                     subtle: true;
                     touch-friendly: root.compact;
                     clicked => {
@@ -80,8 +105,8 @@ export component Modal inherits Rectangle {
 
             // Body slot
             VerticalLayout {
-                padding: Theme.space-lg;
-                spacing: Theme.space-md;
+                padding: 20px;
+                spacing: 14px;
 
                 @children
             }

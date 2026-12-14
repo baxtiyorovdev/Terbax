@@ -1,22 +1,31 @@
 import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
 
-// Compact square icon button for toolbars, headers, cards, and mobile touch controls.
+// Square icon button for toolbars, headers, cards (34px desktop, 40px touch).
+// `icon` takes an icon-set name; `glyph` remains as a text fallback.
 export component IconButton inherits Rectangle {
-    in property <string> glyph: "•";
+    in property <string> glyph: "";
+    in property <string> icon: "";
     in property <bool> active: false;
     in property <bool> subtle: false;
     in property <bool> danger: false;
     in property <bool> disabled: false;
     in property <bool> touch-friendly: false;
+    in property <bool> small: false;
+    in property <bool> accent-icon: false;
     callback clicked();
 
-    width: root.touch-friendly ? 40px : 30px;
-    height: root.touch-friendly ? 40px : 30px;
-    border-radius: Theme.radius-sm;
-    border-width: root.subtle && !root.active ? 0px : 1px;
-    border-color: root.active ? Theme.border-focus
+    property <color> fg: root.disabled ? Theme.text-faint
         : root.danger ? Theme.status-error
-        : (touch.has-hover ? Theme.border-strong : Theme.border-subtle);
+        : root.active || root.accent-icon ? Theme.accent
+        : touch.has-hover ? Theme.text-primary
+        : Theme.text-secondary;
+
+    width: root.touch-friendly ? 40px : root.small ? 28px : 34px;
+    height: self.width;
+    border-radius: Theme.radius-md;
+    border-width: root.subtle && !root.active ? 0px : 1px;
+    border-color: root.active ? Theme.accent : Theme.border-subtle;
     background: root.disabled ? transparent
         : root.active ? Theme.accent-soft
         : root.danger && touch.has-hover ? Theme.status-error-soft
@@ -31,12 +40,18 @@ export component IconButton inherits Rectangle {
         }
     }
 
-    Text {
+    if root.icon != "" : Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        name: root.icon;
+        size: root.small ? 14px : 16px;
+        color: root.fg;
+        filled: root.icon == "play";
+    }
+
+    if root.icon == "" : Text {
         text: root.glyph;
-        color: root.disabled ? Theme.text-muted
-            : root.danger ? Theme.status-error
-            : root.active ? Theme.accent-text
-            : Theme.text-secondary;
+        color: root.fg;
         font-size: Theme.font-sm;
         font-weight: 700;
         horizontal-alignment: center;

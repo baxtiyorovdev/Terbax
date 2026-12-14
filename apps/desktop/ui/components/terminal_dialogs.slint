@@ -271,7 +271,7 @@ export component HostKeyVerifyDialog inherits Modal {
                 text: "Host: " + root.host-pattern + "  ·  Algorithm: " + root.algorithm;
                 color: Theme.text-primary;
                 font-size: Theme.font-xs;
-                font-family: "Consolas";
+                font-family: Theme.font-mono;
                 wrap: word-wrap;
             }
 
@@ -279,7 +279,7 @@ export component HostKeyVerifyDialog inherits Modal {
                 text: "Fingerprint: " + root.fingerprint;
                 color: Theme.text-primary;
                 font-size: Theme.font-xs;
-                font-family: "Consolas";
+                font-family: Theme.font-mono;
                 wrap: word-wrap;
             }
 
@@ -287,7 +287,7 @@ export component HostKeyVerifyDialog inherits Modal {
                 text: "Previously trusted: " + root.expected-fingerprint;
                 color: Theme.text-secondary;
                 font-size: Theme.font-xs;
-                font-family: "Consolas";
+                font-family: Theme.font-mono;
                 wrap: word-wrap;
             }
         }

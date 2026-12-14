@@ -136,7 +136,7 @@ component SnippetCard inherits Rectangle {
                 width: parent.width - 16px;
                 text: root.item.command;
                 color: Theme.text-terminal;
-                font-family: "Consolas";
+                font-family: Theme.font-mono;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
                 vertical-alignment: center;
@@ -371,7 +371,7 @@ export component SnippetsPage inherits Rectangle {
                 width: parent.width - 16px;
                 text: SnippetsUi.confirm-command;
                 color: Theme.text-terminal;
-                font-family: "Consolas";
+                font-family: Theme.font-mono;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
                 vertical-alignment: center;

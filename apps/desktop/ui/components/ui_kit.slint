@@ -1,0 +1,539 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// Shared building blocks from Brand 03 — Components.
+
+export global Palette {
+    // Group tag colour by name: the five design groups get their brand colours,
+    // other groups get a stable colour from the same family.
+    public pure function group-color(name: string) -> color {
+        if name == "" { return Theme.group-neutral; }
+        if name == "Production" || name == "production" || name == "Prod" || name == "prod" { return Theme.group-production; }
+        if name == "Development" || name == "development" || name == "Dev" || name == "dev" { return Theme.group-development; }
+        if name == "Personal" || name == "personal" || name == "Home" || name == "home" { return Theme.group-personal; }
+        if name == "Testing" || name == "testing" || name == "Staging" || name == "staging" || name == "QA" { return Theme.group-testing; }
+        if name == "Infrastructure" || name == "infrastructure" || name == "Infra" || name == "infra" { return Theme.group-infrastructure; }
+        if Math.mod(name.character-count, 5) == 0 { return Theme.group-production; }
+        if Math.mod(name.character-count, 5) == 1 { return Theme.group-development; }
+        if Math.mod(name.character-count, 5) == 2 { return Theme.group-personal; }
+        if Math.mod(name.character-count, 5) == 3 { return Theme.group-testing; }
+        return Theme.group-infrastructure;
+    }
+
+    public pure function status-color(status: int) -> color {
+        if status == 1 { return Theme.status-online; }
+        if status == 2 { return Theme.status-connecting; }
+        if status == 3 { return Theme.status-error; }
+        return Theme.status-offline;
+    }
+}
+
+// Card surface: #18181B, 1px border, 12px radius, no shadow (e0).
+export component Card inherits Rectangle {
+    in property <bool> highlighted: false;
+    background: Theme.bg-surface;
+    border-width: 1px;
+    border-color: root.highlighted ? Theme.accent : Theme.border-subtle;
+    border-radius: Theme.radius-lg;
+}
+
+// Heading text (15/20 semibold) for panels.
+export component CardTitle inherits Text {
+    color: Theme.text-primary;
+    font-size: Theme.font-lg;
+    font-weight: 600;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// Overline (11/14 semibold, +8% tracking) for section and table headers.
+export component Overline inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-2xs;
+    font-weight: 600;
+    letter-spacing: 0.88px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// Mono data text (IPs, keys, paths).
+export component MonoText inherits Text {
+    color: Theme.text-secondary;
+    font-family: Theme.font-mono;
+    font-size: Theme.font-sm;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.border-subtle;
+}
+
+export component Dot {
+    in property <color> color: Theme.status-online;
+    in property <length> size: 7px;
+    width: root.size;
+    height: root.size;
+
+    Rectangle {
+        border-radius: root.size / 2;
+        background: root.color;
+    }
+}
+
+// Status label: green dot + "Online"/"Connected"; red for error; grey otherwise.
+export component StatusText inherits HorizontalLayout {
+    in property <int> status: 0;
+    in property <string> label: "";
+    spacing: 6px;
+    alignment: start;
+
+    Dot {
+        y: (parent.height - self.height) / 2;
+        size: 6px;
+        color: Palette.status-color(root.status);
+    }
+
+    Text {
+        text: root.label != "" ? root.label
+            : root.status == 1 ? "Connected"
+            : root.status == 2 ? "Connecting"
+            : root.status == 3 ? "Error"
+            : "Idle";
+        color: root.status == 0 ? Theme.text-secondary : Palette.status-color(root.status);
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+    }
+}
+
+// Group tag: coloured square dot + name.
+export component GroupTag inherits HorizontalLayout {
+    in property <string> name;
+    spacing: 6px;
+    alignment: start;
+
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: 7px;
+        height: 7px;
+        border-radius: 2px;
+        background: Palette.group-color(root.name);
+    }
+
+    Text {
+        text: root.name == "" ? "Ungrouped" : root.name;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// Small bordered chip (tags, group names, kbd hints).
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> mono: false;
+    in property <bool> accent: false;
+    in property <bool> solid: false;
+    in property <bool> success: false;
+    height: 22px;
+    min-width: chip-label.preferred-width + 16px;
+    border-radius: root.accent ? Theme.radius-xs : Theme.radius-sm;
+    background: root.solid ? Theme.accent : root.success ? Theme.status-online : root.accent ? transparent : Theme.bg-surface;
+    border-width: root.solid || root.success ? 0px : 1px;
+    border-color: root.accent ? Theme.accent : Theme.border-subtle;
+
+    chip-label := Text {
+        text: root.text;
+        color: root.solid || root.success ? Theme.text-on-accent : root.accent ? Theme.accent : Theme.text-secondary;
+        font-family: root.mono ? Theme.font-mono : Theme.font-ui;
+        font-size: root.accent || root.solid || root.success ? 10px : Theme.font-2xs;
+        font-weight: root.accent || root.solid || root.success ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Count badge used in side panels and lists (e.g. "8").
+export component CountBadge inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-sm;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+}
+
+// Toggle switch: 34x20 pill, yellow when on with dark knob.
+export component Toggle inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    width: 34px;
+    height: 20px;
+    border-radius: 10px;
+    background: root.checked ? Theme.accent : Theme.border-subtle;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.checked ? Theme.text-on-accent : #71717A;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+// Toggle with a trailing label (forms, rows).
+export component ToggleLabel inherits HorizontalLayout {
+    in property <string> label;
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+    spacing: 10px;
+    alignment: start;
+
+    Toggle {
+        y: (parent.height - self.height) / 2;
+        checked <=> root.checked;
+        toggled(v) => { root.toggled(v); }
+    }
+
+    Text {
+        text: root.label;
+        color: Theme.text-primary;
+        font-size: Theme.font-md;
+        vertical-alignment: center;
+    }
+}
+
+// Settings row: title + optional caption on the left, control on the right.
+export component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> caption: "";
+    in property <bool> divider: true;
+    min-height: root.caption == "" ? 44px : 54px;
+
+    if root.divider : Rectangle {
+        y: 0px;
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-size: Theme.font-md;
+                overflow: elide;
+            }
+
+            if root.caption != "" : Text {
+                text: root.caption;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            @children
+        }
+    }
+}
+
+// Segmented control: one selected option on an inset track.
+export component Segmented inherits Rectangle {
+    in property <[string]> options: [];
+    in-out property <int> selected: 0;
+    in property <bool> accent: false;
+    in property <bool> stretch: false;
+    callback changed(int);
+
+    height: 36px;
+    border-radius: Theme.radius-md;
+    background: root.accent ? Theme.bg-input : Theme.bg-input;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+
+        for opt[i] in root.options : Rectangle {
+            horizontal-stretch: root.stretch ? 1 : 0;
+            min-width: seg-text.preferred-width + 26px;
+            border-radius: Theme.radius-sm;
+            background: i == root.selected ? (root.accent ? Theme.accent : Theme.bg-elevated) : (seg-touch.has-hover ? #18181B : transparent);
+
+            seg-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.selected = i;
+                    root.changed(i);
+                }
+            }
+
+            seg-text := Text {
+                text: opt;
+                color: i == root.selected ? (root.accent ? Theme.text-on-accent : Theme.text-primary) : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                font-weight: i == root.selected ? 600 : 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// Select-like display box with chevron (opens a menu or cycles a value).
+export component SelectBox inherits Rectangle {
+    in property <string> text;
+    in property <string> icon: "";
+    in property <bool> mono: false;
+    in property <bool> compact: false;
+    callback clicked();
+
+    height: root.compact ? 32px : Theme.control-height-lg;
+    border-radius: Theme.radius-md;
+    background: Theme.bg-input;
+    border-width: 1px;
+    border-color: select-touch.has-hover ? Theme.border-strong : Theme.border-subtle;
+
+    select-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        if root.icon != "" : Icon {
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            size: 14px;
+            color: Theme.accent;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.text-primary;
+            font-family: root.mono ? Theme.font-mono : Theme.font-ui;
+            font-size: Theme.font-md;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Icon {
+            y: (parent.height - self.height) / 2;
+            name: "chevron-down";
+            size: 14px;
+            color: Theme.text-secondary;
+        }
+    }
+}
+
+// Checkbox square (yellow when checked).
+export component CheckBox inherits Rectangle {
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+    width: 16px;
+    height: 16px;
+    border-radius: Theme.radius-xs;
+    background: root.checked ? Theme.accent : Theme.bg-input;
+    border-width: root.checked ? 0px : 1px;
+    border-color: Theme.border-strong;
+
+    if root.checked : Icon {
+        x: 2px;
+        y: 2px;
+        name: "check";
+        size: 12px;
+        stroke: 3;
+        color: Theme.text-on-accent;
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+// Radio dot (yellow ring when selected).
+export component RadioDot inherits Rectangle {
+    in property <bool> checked: false;
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
+    background: root.checked ? Theme.accent : #F5F5F5;
+    border-width: root.checked ? 0px : 1px;
+    border-color: Theme.border-strong;
+
+    if root.checked : Rectangle {
+        x: 4px;
+        y: 4px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.text-on-accent;
+    }
+}
+
+// Text link in accent colour.
+export component LinkText inherits Text {
+    in property <bool> danger: false;
+    callback clicked();
+    color: root.danger ? Theme.status-error : (link-touch.has-hover ? Theme.accent-hover : Theme.accent);
+    font-size: Theme.font-sm;
+    font-weight: 500;
+    vertical-alignment: center;
+
+    link-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Icon tile: rounded square holding an icon (page headers, group cards).
+export component IconTile inherits Rectangle {
+    in property <string> icon;
+    in property <color> tint: Theme.accent;
+    in property <bool> solid: true;
+    in property <length> size: 36px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size > 36px ? 10px : Theme.radius-md;
+    background: root.solid ? root.tint : Theme.bg-elevated;
+    border-width: root.solid ? 0px : 1px;
+    border-color: Theme.border-subtle;
+
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        name: root.icon;
+        size: root.size > 32px ? 18px : 14px;
+        stroke: 2;
+        color: root.solid ? Theme.text-on-accent : Theme.accent;
+    }
+}
+
+// Two-column key/value row with a top divider (detail panels).
+export component KeyValueRow inherits Rectangle {
+    in property <string> key;
+    in property <string> value;
+    in property <bool> mono: false;
+    in property <color> value-color: Theme.text-primary;
+    in property <bool> divider: true;
+    height: 32px;
+
+    if root.divider : Rectangle {
+        y: 0px;
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        Text {
+            text: root.key;
+            color: Theme.text-secondary;
+            font-size: Theme.font-md;
+            vertical-alignment: center;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.value;
+            color: root.value-color;
+            font-family: root.mono ? Theme.font-mono : Theme.font-ui;
+            font-size: root.mono ? Theme.font-sm : Theme.font-md;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// Side panel list item (e.g. "All hosts 8", group filters).
+export component SideListItem inherits Rectangle {
+    in property <string> label;
+    in property <string> count: "";
+    in property <bool> active: false;
+    in property <color> dot: transparent;
+    in property <string> icon: "";
+    callback clicked();
+
+    height: 34px;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.bg-elevated : (side-touch.has-hover ? #18181B : transparent);
+
+    side-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+
+        if root.dot != transparent : Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: root.dot;
+        }
+
+        if root.icon != "" : Icon {
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            size: 14px;
+            filled: root.icon == "star";
+            color: root.icon == "star" ? Theme.accent : Theme.text-secondary;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.active ? Theme.text-primary : Theme.text-secondary;
+            font-size: Theme.font-md;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.count != "" : Text {
+            text: root.count;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+    }
+}

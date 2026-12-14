@@ -1,76 +1,117 @@
-// Terbax Design System Tokens
-// Minimalist, neutral developer palette with Dark default and optional Light theme.
+// Terbax Design System Tokens (Brand 02 — Foundations).
+// Names map one-to-one to the design board: Theme.bg-base, Theme.accent, ...
+// Dark is the launch theme; the light values are a neutral fallback only.
 // Strictly declarative so future Android and iOS shells can share the same tokens.
 
 export global Theme {
     in-out property <bool> dark-mode: true;
 
-    // Surface elevation scale
-    out property <color> bg-base: root.dark-mode ? #0c0f14 : #f6f7f9;
-    out property <color> bg-sidebar: root.dark-mode ? #10141b : #eef0f4;
-    out property <color> bg-surface: root.dark-mode ? #151a23 : #ffffff;
-    out property <color> bg-surface-elevated: root.dark-mode ? #1b222e : #f1f3f7;
-    out property <color> bg-input: root.dark-mode ? #0e1218 : #ffffff;
-    out property <color> bg-hover: root.dark-mode ? #1e2633 : #e8ecf2;
-    out property <color> bg-active: root.dark-mode ? #1b2a3c : #e1eef9;
-    out property <color> bg-overlay: root.dark-mode ? #00000099 : #0f172a66;
-    out property <color> bg-terminal: root.dark-mode ? #090c10 : #11161f;
+    // Neutrals
+    // bg-base · app canvas, terminal
+    out property <color> bg-base: root.dark-mode ? #0B0B0C : #f5f5f5;
+    // bg-sidebar · nav, side panels, tab bar
+    out property <color> bg-sidebar: root.dark-mode ? #111113 : #ededee;
+    // bg-surface · cards, tables, inputs
+    out property <color> bg-surface: root.dark-mode ? #18181B : #ffffff;
+    // bg-elevated · menus, selected rows, secondary buttons
+    out property <color> bg-surface-elevated: root.dark-mode ? #202024 : #f1f1f3;
+    out property <color> bg-elevated: root.bg-surface-elevated;
+    out property <color> bg-input: root.dark-mode ? #0B0B0C : #ffffff;
+    out property <color> bg-hover: root.dark-mode ? #202024 : #e9e9ec;
+    out property <color> bg-active: root.dark-mode ? #202024 : #e4e4e7;
+    // Dialog scrim #050506 at 72%
+    out property <color> bg-overlay: root.dark-mode ? #050506b8 : #0b0b0c80;
+    out property <color> bg-terminal: #0B0B0C;
 
-    // Borders and dividers (subtle 1px neutral lines)
-    out property <color> border-subtle: root.dark-mode ? #222a36 : #dce1e8;
-    out property <color> border-strong: root.dark-mode ? #323e50 : #bfc8d4;
-    out property <color> border-focus: root.dark-mode ? #38bdf8 : #0284c7;
+    // Border · 1px dividers, outlines, off toggles
+    out property <color> border-subtle: root.dark-mode ? #2B2B30 : #dcdce0;
+    out property <color> border-strong: root.dark-mode ? #3A3A40 : #c4c4ca;
+    out property <color> border-focus: #F2C94C;
 
-    // Text hierarchy
-    out property <color> text-primary: root.dark-mode ? #e6edf5 : #111827;
-    out property <color> text-secondary: root.dark-mode ? #98a6b9 : #4b5563;
-    out property <color> text-muted: root.dark-mode ? #68768a : #6b7280;
-    out property <color> text-on-accent: #ffffff;
-    out property <color> text-terminal: #d6e0ec;
-    out property <color> text-terminal-muted: #7b8a9f;
+    // Text
+    out property <color> text-primary: root.dark-mode ? #F5F5F5 : #0B0B0C;
+    out property <color> text-secondary: root.dark-mode ? #A1A1AA : #52525B;
+    out property <color> text-muted: root.dark-mode ? #A1A1AA : #71717A;
+    out property <color> text-faint: root.dark-mode ? #71717A : #a1a1aa;
+    out property <color> text-on-accent: #0B0B0C;
+    out property <color> text-terminal: #D4D4D8;
+    out property <color> text-terminal-muted: #71717A;
 
-    // Brand accent (restrained steel-sky)
-    out property <color> accent: root.dark-mode ? #38bdf8 : #0284c7;
-    out property <color> accent-hover: root.dark-mode ? #5ccbfa : #0369a1;
-    out property <color> accent-soft: root.dark-mode ? #132c40 : #e0f2fe;
-    out property <color> accent-text: root.dark-mode ? #7dd3fc : #0369a1;
+    // Accent — yellow is an accent, not a fill: one primary action per view.
+    out property <color> accent: #F2C94C;
+    out property <color> accent-hover: #F7D877;
+    out property <color> accent-pressed: #D9B23F;
+    out property <color> accent-soft: root.dark-mode ? #F2C94C2e : #F2C94C40;
+    out property <color> accent-text: root.dark-mode ? #F2C94C : #8a6d12;
 
-    // Semantic status colors
-    out property <color> status-online: root.dark-mode ? #22c55e : #16a34a;
-    out property <color> status-online-soft: root.dark-mode ? #12291c : #dcfce7;
-    out property <color> status-connecting: root.dark-mode ? #eab308 : #ca8a04;
-    out property <color> status-connecting-soft: root.dark-mode ? #2b2412 : #fef9c3;
-    out property <color> status-offline: root.dark-mode ? #64748b : #94a3b8;
-    out property <color> status-offline-soft: root.dark-mode ? #1d2430 : #f1f5f9;
-    out property <color> status-error: root.dark-mode ? #ef4444 : #dc2626;
-    out property <color> status-error-soft: root.dark-mode ? #2d1619 : #fee2e2;
+    // Status
+    out property <color> status-online: #22C55E;
+    out property <color> status-online-soft: #22C55E24;
+    out property <color> status-connecting: #F2C94C;
+    out property <color> status-connecting-soft: #F2C94C24;
+    out property <color> status-offline: #71717A;
+    out property <color> status-offline-soft: root.dark-mode ? #202024 : #f1f1f3;
+    out property <color> status-error: #EF4444;
+    out property <color> status-error-soft: #EF444424;
 
-    // Compact spacing scale
+    // Group tags
+    out property <color> group-production: #EF4444;
+    out property <color> group-development: #22C55E;
+    out property <color> group-personal: #FB923C;
+    out property <color> group-testing: #2DD4BF;
+    out property <color> group-infrastructure: #F2C94C;
+    out property <color> group-neutral: #A1A1AA;
+
+    // Terminal · Terbax Dark
+    out property <color> term-fg: #D4D4D8;
+    out property <color> term-prompt: #22C55E;
+    out property <color> term-path: #F2C94C;
+    out property <color> term-dir: #5FD7D7;
+    out property <color> term-cursor: #F2C94C;
+
+    // Type families
+    out property <string> font-ui: "Inter";
+    out property <string> font-mono: "JetBrains Mono";
+
+    // Spacing (4-pt grid): s1 4 · s2 8 · s3 12 · s4 16 · s5 20 · s6 24 · s8 32 · s12 48
     out property <length> space-2xs: 2px;
     out property <length> space-xs: 4px;
     out property <length> space-sm: 8px;
     out property <length> space-md: 12px;
     out property <length> space-lg: 16px;
     out property <length> space-xl: 24px;
+    out property <length> s5: 20px;
+    out property <length> s8: 32px;
+    out property <length> page-padding: 28px;
 
-    // Border radii (crisp, restrained)
+    // Radius: 4 badges · 6 chips, kbd · 8 controls · 12 cards · 14 dialogs
     out property <length> radius-xs: 4px;
     out property <length> radius-sm: 6px;
     out property <length> radius-md: 8px;
     out property <length> radius-lg: 12px;
+    out property <length> radius-xl: 14px;
 
     // Typography scale
-    out property <length> font-2xs: 10px;
+    // overline 11 · caption 12 · body 13 · subheading 14 · heading 15 · title 22 · display 28
+    out property <length> font-2xs: 11px;
     out property <length> font-xs: 11px;
     out property <length> font-sm: 12px;
     out property <length> font-md: 13px;
-    out property <length> font-lg: 16px;
-    out property <length> font-xl: 20px;
+    out property <length> font-subheading: 14px;
+    out property <length> font-lg: 15px;
+    out property <length> font-xl: 22px;
+    out property <length> font-display: 28px;
 
-    // Control heights (desktop vs touch-friendly compact)
+    // Control heights 28 / 34 / 36 · table row 48
     out property <length> control-height-sm: 28px;
     out property <length> control-height-md: 34px;
-    out property <length> touch-target-min: 42px;
+    out property <length> control-height-lg: 36px;
+    out property <length> table-row: 48px;
+    out property <length> touch-target-min: 44px;
+
+    // Layout
+    out property <length> sidebar-width: 232px;
+    out property <length> topbar-height: 56px;
 
     // Responsive layout breakpoints
     out property <length> breakpoint-compact: 640px;

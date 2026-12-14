@@ -28,7 +28,7 @@ component TouchKeyButton inherits Rectangle {
             text: root.label;
             color: Theme.text-primary;
             font-size: Theme.font-xs;
-            font-family: "Consolas";
+            font-family: Theme.font-mono;
             font-weight: 600;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -188,7 +188,7 @@ export component TerminalPage inherits VerticalLayout {
                             text: root.active-host-endpoint;
                             color: Theme.text-secondary;
                             font-size: Theme.font-xs;
-                            font-family: "Consolas";
+                            font-family: Theme.font-mono;
                             vertical-alignment: center;
                             overflow: elide;
                         }
@@ -197,7 +197,7 @@ export component TerminalPage inherits VerticalLayout {
                             text: "· " + root.terminal-size-label;
                             color: Theme.text-muted;
                             font-size: Theme.font-2xs;
-                            font-family: "Consolas";
+                            font-family: Theme.font-mono;
                             vertical-alignment: center;
                         }
                     }
@@ -235,7 +235,7 @@ export component TerminalPage inherits VerticalLayout {
                             text: root.terminal-font-size + "px";
                             color: Theme.text-muted;
                             font-size: Theme.font-2xs;
-                            font-family: "Consolas";
+                            font-family: Theme.font-mono;
                             vertical-alignment: center;
                         }
 

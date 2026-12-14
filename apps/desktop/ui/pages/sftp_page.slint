@@ -117,7 +117,7 @@ component FileIcon inherits Rectangle {
         text: root.label;
         color: root.tone-color(root.tone);
         font-size: 9px;
-        font-family: "Consolas";
+        font-family: Theme.font-mono;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -205,7 +205,7 @@ component FilePane inherits Rectangle {
                     text <=> root.path-input;
                     color: Theme.text-primary;
                     font-size: Theme.font-xs;
-                    font-family: "Consolas";
+                    font-family: Theme.font-mono;
                     vertical-alignment: center;
                     single-line: true;
                     enabled: root.enabled;
@@ -375,7 +375,7 @@ component FilePane inherits Rectangle {
                             text: entry.permissions;
                             color: Theme.text-muted;
                             font-size: Theme.font-2xs;
-                            font-family: "Consolas";
+                            font-family: Theme.font-mono;
                             width: 76px;
                             vertical-alignment: center;
                         }
@@ -384,7 +384,7 @@ component FilePane inherits Rectangle {
                             text: entry.size;
                             color: Theme.text-secondary;
                             font-size: Theme.font-xs;
-                            font-family: "Consolas";
+                            font-family: Theme.font-mono;
                             width: 64px;
                             horizontal-alignment: right;
                             vertical-alignment: center;
@@ -436,7 +436,7 @@ component TransferRow inherits Rectangle {
                 text: root.item.name;
                 color: Theme.text-primary;
                 font-size: Theme.font-xs;
-                font-family: "Consolas";
+                font-family: Theme.font-mono;
                 overflow: elide;
                 horizontal-stretch: 1;
                 vertical-alignment: center;
@@ -527,7 +527,7 @@ export component SftpPage inherits VerticalLayout {
                 text: SftpUi.status-detail != "" ? SftpUi.host-label + " — " + SftpUi.status-detail : SftpUi.host-label;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
-                font-family: "Consolas";
+                font-family: Theme.font-mono;
                 overflow: elide;
             }
         }

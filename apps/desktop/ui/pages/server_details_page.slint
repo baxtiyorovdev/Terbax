@@ -24,7 +24,7 @@ component DetailRow inherits HorizontalLayout {
         text: root.value;
         color: Theme.text-primary;
         font-size: Theme.font-sm;
-        font-family: root.monospace ? "Consolas" : "";
+        font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
         font-weight: 500;
         vertical-alignment: center;
         horizontal-alignment: right;
@@ -131,7 +131,7 @@ export component ServerDetailsPage inherits Flickable {
                             text: root.host.username + "@" + root.host.hostname + ":" + root.host.port;
                             color: Theme.text-secondary;
                             font-size: Theme.font-sm;
-                            font-family: "Consolas";
+                            font-family: Theme.font-mono;
                             overflow: elide;
                         }
                     }
@@ -284,7 +284,7 @@ export component ServerDetailsPage inherits Flickable {
                     text: root.host.tags == "" ? "No tags assigned" : root.host.tags;
                     color: Theme.accent-text;
                     font-size: Theme.font-xs;
-                    font-family: "Consolas";
+                    font-family: Theme.font-mono;
                 }
 
                 Text {

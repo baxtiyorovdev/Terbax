@@ -70,7 +70,7 @@ export component ServerCard inherits Rectangle {
                     text: root.host.username + "@" + root.host.hostname + ":" + root.host.port;
                     color: Theme.text-muted;
                     font-size: Theme.font-xs;
-                    font-family: "Consolas";
+                    font-family: Theme.font-mono;
                     overflow: elide;
                 }
             }
@@ -130,7 +130,7 @@ export component ServerCard inherits Rectangle {
                 text: root.host.tags;
                 color: Theme.accent-text;
                 font-size: Theme.font-2xs;
-                font-family: "Consolas";
+                font-family: Theme.font-mono;
                 vertical-alignment: center;
                 overflow: elide;
             }

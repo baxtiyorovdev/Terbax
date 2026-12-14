@@ -24,29 +24,31 @@ export component StatusIndicator inherits Rectangle {
         : root.status == 3 ? "Error"
         : "Offline";
 
-    height: root.pill ? 22px : 18px;
-    border-radius: root.pill ? Theme.radius-xs : 0px;
-    background: root.pill ? root.pill-bg : transparent;
+    height: root.pill ? 24px : 18px;
+    border-radius: root.pill ? 12px : 0px;
+    background: root.pill ? Theme.bg-surface : transparent;
+    border-width: root.pill ? 1px : 0px;
+    border-color: Theme.border-subtle;
 
     HorizontalLayout {
-        padding-left: root.pill ? 7px : 0px;
-        padding-right: root.pill ? 7px : 0px;
+        padding-left: root.pill ? 10px : 0px;
+        padding-right: root.pill ? 10px : 0px;
         spacing: 6px;
         alignment: start;
 
         Rectangle {
-            width: 7px;
-            height: 7px;
+            width: 6px;
+            height: 6px;
             y: (parent.height - self.height) / 2;
-            border-radius: 4px;
+            border-radius: 3px;
             background: root.dot-color;
         }
 
         if root.show-label : Text {
             text: root.resolved-label;
-            color: root.pill ? root.dot-color : Theme.text-secondary;
-            font-size: Theme.font-xs;
-            font-weight: root.pill ? 600 : 500;
+            color: root.status == 0 ? Theme.text-secondary : root.dot-color;
+            font-size: Theme.font-sm;
+            font-weight: 400;
             vertical-alignment: center;
         }
     }
