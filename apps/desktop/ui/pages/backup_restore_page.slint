@@ -84,6 +84,13 @@ export global BackupUi {
     callback restore-clicked(bool);
     callback cancel-restore-confirm();
     callback clear-import();
+
+    // ---- OpenSSH ~/.ssh/config Import ---------------------------------------
+    in-out property <string> ssh-config-path: "~/.ssh/config";
+    in property <string> ssh-config-error: "";
+    in property <string> ssh-config-result: "";
+    callback browse-ssh-config-path();
+    callback import-ssh-config-clicked();
 }
 
 component Chip inherits Rectangle {
@@ -890,6 +897,55 @@ export component BackupRestorePage inherits Flickable {
                     variant: "primary";
                     touch-friendly: root.compact;
                     clicked => { BackupUi.restore-clicked(false); }
+                }
+            }
+        }
+
+        // ============================================================ SSH CONFIG
+        Card {
+            heading: "Import from OpenSSH config";
+            description: "Import servers, ProxyJump chains, ProxyCommand, keepalive, timeouts and port-forwarding rules from ~/.ssh/config. Existing servers are never duplicated.";
+
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                alignment: stretch;
+
+                AppTextInput {
+                    horizontal-stretch: 1;
+                    label: "SSH config file";
+                    text <=> BackupUi.ssh-config-path;
+                    placeholder: "~/.ssh/config";
+                    monospace: true;
+                    helper: "Include directives are resolved safely. Private keys referenced by IdentityFile are never read automatically.";
+                    touch-friendly: root.compact;
+                    accepted => { BackupUi.import-ssh-config-clicked(); }
+                }
+
+                VerticalLayout {
+                    padding-top: 22px;
+                    alignment: start;
+
+                    AppButton {
+                        label: "Browse…";
+                        variant: "secondary";
+                        size: "sm";
+                        touch-friendly: root.compact;
+                        clicked => { BackupUi.browse-ssh-config-path(); }
+                    }
+                }
+            }
+
+            Message { text: BackupUi.ssh-config-error; kind: 3; }
+            Message { text: BackupUi.ssh-config-result; kind: 1; }
+
+            HorizontalLayout {
+                alignment: end;
+
+                AppButton {
+                    label: "Import SSH config";
+                    variant: "secondary";
+                    touch-friendly: root.compact;
+                    clicked => { BackupUi.import-ssh-config-clicked(); }
                 }
             }
         }

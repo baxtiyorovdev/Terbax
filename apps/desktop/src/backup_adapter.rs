@@ -6,7 +6,10 @@
 
 use crate::format_unix_date;
 use crate::ui::{BackupPickItem, BackupUi, MainWindow};
-use app_core::{AppController, AppError};
+use app_core::{
+    AppController, AppError, default_ssh_config_path, default_system_username,
+    parse_ssh_config_file,
+};
 use backup::{
     ArchiveLimits, BackupArchive, BackupError, BackupPassword, ConflictResolution, ExportKind,
     ExportOptions, GroupConflict, HostConflict, ImportPreview, KeyConflict,
@@ -79,6 +82,9 @@ pub fn install(
     });
     let ui = window.global::<BackupUi>();
     ui.set_export_path(default_export_path().into());
+    if let Some(cfg_path) = default_ssh_config_path() {
+        ui.set_ssh_config_path(cfg_path.display().to_string().into());
+    }
     refresh_export_lists(window, &ctx);
 
     macro_rules! bind {
@@ -275,6 +281,48 @@ pub fn install(
     });
     bind!(on_restore_clicked, |win, ctx, confirmed: bool| {
         restore_backup(&win, ctx, confirmed);
+    });
+    {
+        let weak = window.as_weak();
+        let dialog_open = Rc::new(Cell::new(false));
+        ui.on_browse_ssh_config_path(move || {
+            if dialog_open.replace(true) {
+                return;
+            }
+            let current = weak
+                .upgrade()
+                .map(|w| expand_path(&w.global::<BackupUi>().get_ssh_config_path()))
+                .unwrap_or_default();
+            let mut dialog = rfd::AsyncFileDialog::new().set_title("Select OpenSSH Config");
+            if let Some(dir) = current
+                .parent()
+                .filter(|p| p.is_dir())
+                .map(PathBuf::from)
+                .or_else(|| default_ssh_config_path().and_then(|p| p.parent().map(PathBuf::from)))
+                .or_else(home_dir)
+            {
+                dialog = dialog.set_directory(dir);
+            }
+            let weak = weak.clone();
+            let done = Rc::clone(&dialog_open);
+            if slint::spawn_local(async move {
+                let picked = dialog.pick_file().await;
+                done.set(false);
+                if let Some(handle) = picked
+                    && let Some(win) = weak.upgrade()
+                {
+                    let ui = win.global::<BackupUi>();
+                    ui.set_ssh_config_path(handle.path().display().to_string().into());
+                }
+            })
+            .is_err()
+            {
+                dialog_open.set(false);
+            }
+        });
+    }
+    bind!(on_import_ssh_config_clicked, |win, ctx| {
+        import_ssh_config(&win, ctx);
     });
 }
 
@@ -1042,4 +1090,62 @@ fn restore_backup(win: &MainWindow, ctx: &Ctx, confirmed: bool) {
             ui.set_restore_error(format!("Nothing was changed: {err}").into());
         }
     }
+}
+
+fn import_ssh_config(win: &MainWindow, ctx: &Ctx) {
+    let ui = win.global::<BackupUi>();
+    ui.set_ssh_config_error(SharedString::new());
+    ui.set_ssh_config_result(SharedString::new());
+
+    let raw_path = ui.get_ssh_config_path().to_string();
+    if raw_path.trim().is_empty() {
+        ui.set_ssh_config_error("Enter the path to an OpenSSH config file.".into());
+        return;
+    }
+    let path = expand_path(&raw_path);
+    let default_user = default_system_username();
+    let parsed = match parse_ssh_config_file(&path, &default_user) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            ui.set_ssh_config_error(err.into());
+            return;
+        }
+    };
+
+    if parsed.hosts.is_empty() {
+        ui.set_ssh_config_result(
+            format!(
+                "No concrete Host entries were found in {}.",
+                path.display()
+            )
+            .into(),
+        );
+        return;
+    }
+
+    let report = match ctx.controller.borrow().import_ssh_config_hosts(&parsed.hosts) {
+        Ok(report) => report,
+        Err(err) => {
+            ui.set_ssh_config_error(format!("Import failed: {err}").into());
+            return;
+        }
+    };
+
+    let mut message = format!("SSH config import: {}.", report.summary());
+    for warning in parsed.warnings.iter().chain(report.warnings.iter()) {
+        message.push(' ');
+        message.push_str(warning);
+    }
+    if report.imported > 0 || report.profiles_saved > 0 {
+        (ctx.on_data_changed)(win);
+        refresh_export_lists(win, ctx);
+        crate::show_toast(
+            win,
+            &format!("Imported {} server(s) from SSH config", report.imported),
+            0,
+        );
+    } else {
+        crate::show_toast(win, "No new servers to import from SSH config", 1);
+    }
+    ui.set_ssh_config_result(message.into());
 }
