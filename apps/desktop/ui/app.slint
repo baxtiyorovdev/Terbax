@@ -405,7 +405,7 @@ export component MainWindow inherits Window {
         : root.active-nav == "keys" ? (root.keys-subview == 1 ? "SSH Keys / " + root.selected-key.algorithm-full : root.ssh-keys.length + " keys in the local vault")
         : root.active-nav == "terminal" ? root.terminal-tabs.length + " tabs · " + root.connected-session-count + " connected"
         : root.active-nav == "snippets" ? SnippetsUi.total-count + " saved commands"
-        : root.active-nav == "ports" ? ProfileUi.rules.length + " rules · " + ProfileUi.forwards.length + " active tunnels"
+        : root.active-nav == "ports" ? ProfileUi.rules.length + (ProfileUi.rules.length == 1 ? " rule · " : " rules · ") + ProfileUi.forwards.length + (ProfileUi.forwards.length == 1 ? " active tunnel" : " active tunnels")
         : root.active-nav == "sftp" ? (SftpUi.connected ? "Local ↔ " + SftpUi.host-label : "Local ↔ remote")
         : root.active-nav == "backup" ? "Import / Export · .sshx"
         : "General";
@@ -894,6 +894,7 @@ export component MainWindow inherits Window {
                         close-session-clicked => { root.terminal-close-active(); }
                         cycle-font-family => { root.terminal-cycle-font(); }
                         font-size-delta(d) => { root.terminal-font-size-delta(d); }
+                        open-snippets => { root.navigate("snippets"); }
                     }
 
                     // 3.1 Command snippets
