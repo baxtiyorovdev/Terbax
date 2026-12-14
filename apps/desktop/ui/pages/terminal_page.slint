@@ -186,6 +186,7 @@ export component TerminalPage inherits VerticalLayout {
     // Typography settings (synced with persisted AppSettings)
     in property <string> terminal-font-family: "JetBrains Mono";
     in property <int> terminal-font-size: 13;
+    in property <bool> copy-on-select: false;
 
     in property <bool> compact: false;
 
@@ -502,6 +503,9 @@ export component TerminalPage inherits VerticalLayout {
                                     }
                                 }
                             } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                if root.dragging-selection && root.copy-on-select && root.has-selection {
+                                    root.copy-clicked();
+                                }
                                 root.dragging-selection = false;
                             }
                         }

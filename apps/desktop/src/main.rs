@@ -155,6 +155,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     window.set_terminal_scrollback_limit(
         i32::try_from(initial_settings.scrollback_limit).unwrap_or(5000),
     );
+    window.set_keepalive_enabled(initial_settings.keepalive_interval_secs > 0);
+    window.set_copy_on_select(initial_settings.copy_on_select);
     sync_keys_ui(&window, &controller.borrow(), &key_ui_state.borrow());
     sync_server_ui(
         &window,
@@ -2055,6 +2057,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    {
+        let window_weak = window.as_weak();
+        let controller = Rc::clone(&controller);
+        window.on_keepalive_changed(move |enabled| {
+            let ctrl = controller.borrow();
+            if let Ok(mut settings) = ctrl.load_settings() {
+                settings.keepalive_interval_secs = if enabled { 30 } else { 0 };
+                let _ = ctrl.save_settings(&settings);
+            }
+            if let Some(win) = window_weak.upgrade() {
+                show_toast(
+                    &win,
+                    if enabled {
+                        "Keepalive enabled (30s)"
+                    } else {
+                        "Keepalive disabled"
+                    },
+                    0,
+                );
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let controller = Rc::clone(&controller);
+        window.on_copy_on_select_changed(move |enabled| {
+            let ctrl = controller.borrow();
+            if let Ok(mut settings) = ctrl.load_settings() {
+                settings.copy_on_select = enabled;
+                let _ = ctrl.save_settings(&settings);
+            }
+            if let Some(win) = window_weak.upgrade() {
+                show_toast(
+                    &win,
+                    if enabled {
+                        "Copy on select enabled"
+                    } else {
+                        "Copy on select disabled"
+                    },
+                    0,
+                );
+            }
+        });
+    }
 
     // SFTP file manager
     sftp_adapter::install(&window, Rc::clone(&controller));
@@ -2079,6 +2125,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .set_dark_mode(!matches!(settings.theme, ThemePreference::Light));
                 win.set_terminal_font_family(settings.terminal_font.clone().into());
                 win.set_terminal_font_size(i32::from(settings.terminal_font_size));
+                win.set_keepalive_enabled(settings.keepalive_interval_secs > 0);
+                win.set_copy_on_select(settings.copy_on_select);
                 let _ = terminal_adapter.borrow_mut().set_scrollback_limit(
                     win,
                     &ctrl,

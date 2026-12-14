@@ -92,8 +92,8 @@ export component SettingsPage inherits Rectangle {
     in property <string> app-version: "0.1.0";
     in property <bool> compact: false;
 
-    in-out property <bool> strict-host-key: true;
     in-out property <bool> keepalive-enabled: true;
+    in-out property <bool> copy-on-select: false;
     in-out property <bool> compact-density: true;
     in-out property <string> terminal-font-family: "JetBrains Mono";
     in-out property <int> font-size-pt: 13;
@@ -109,6 +109,8 @@ export component SettingsPage inherits Rectangle {
     callback terminal-font-changed(string);
     callback terminal-font-size-changed(int);
     callback scrollback-limit-changed(int);
+    callback keepalive-changed(bool);
+    callback copy-on-select-changed(bool);
 
     pure function next-font(font: string) -> string {
         if font == "JetBrains Mono" { return "Cascadia Mono"; }
@@ -415,6 +417,17 @@ export component SettingsPage inherits Rectangle {
                                     }
                                 }
                             }
+
+                            SettingRow {
+                                title: "Copy on select";
+                                caption: "Automatically copy highlighted terminal text";
+
+                                Toggle {
+                                    y: (parent.height - self.height) / 2;
+                                    checked <=> root.copy-on-select;
+                                    toggled(val) => { root.copy-on-select-changed(val); }
+                                }
+                            }
                         }
 
                         // Live preview
@@ -503,7 +516,7 @@ export component SettingsPage inherits Rectangle {
                                 Toggle {
                                     y: (parent.height - self.height) / 2;
                                     checked <=> root.keepalive-enabled;
-                                    toggled(val) => { root.setting-notified(val ? "Keepalive enabled (30s)" : "Keepalive disabled"); }
+                                    toggled(val) => { root.keepalive-changed(val); }
                                 }
                             }
 
@@ -518,22 +531,22 @@ export component SettingsPage inherits Rectangle {
 
                             SettingRow {
                                 title: "Strict host key verification";
-                                caption: "Ask for new hosts, block changed keys";
+                                caption: "Ask for new hosts, always block changed keys";
 
-                                Toggle {
+                                Chip {
                                     y: (parent.height - self.height) / 2;
-                                    checked <=> root.strict-host-key;
-                                    toggled(val) => { root.setting-notified(val ? "Strict host key check enabled" : "Strict host key check relaxed"); }
+                                    text: "Enforced";
+                                    success: true;
                                 }
                             }
 
                             SettingRow {
                                 title: "Private keys";
-                                caption: "Encrypted in the local vault, never written as plaintext";
+                                caption: "Stored in OS secure store or Argon2id + XChaCha20-Poly1305 vault";
 
                                 Chip {
                                     y: (parent.height - self.height) / 2;
-                                    text: "AES-256";
+                                    text: "XChaCha20";
                                     success: true;
                                 }
                             }
@@ -552,16 +565,18 @@ export component SettingsPage inherits Rectangle {
                         Toggle {
                             y: (parent.height - self.height) / 2;
                             checked <=> root.keepalive-enabled;
+                            toggled(val) => { root.keepalive-changed(val); }
                         }
                     }
 
                     SettingRow {
                         title: "Strict host key verification";
-                        caption: "Ask for new hosts, block changed keys";
+                        caption: "Ask for new hosts, always block changed keys";
 
-                        Toggle {
+                        Chip {
                             y: (parent.height - self.height) / 2;
-                            checked <=> root.strict-host-key;
+                            text: "Enforced";
+                            success: true;
                         }
                     }
                 }

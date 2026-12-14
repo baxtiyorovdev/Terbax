@@ -10,19 +10,19 @@ This roadmap outlines the phased evolution of Terbax from its Rust + Slint works
 - [x] Build initial Slint desktop application (`apps/desktop`) with dark theme tokens, window sizing, basic navigation, and responsive wide/rail/compact layout.
 - [x] Document setup, architecture, and roadmap (`README.md`, `ARCHITECTURE.md`, `ROADMAP.md`).
 
-## Phase 2 — Local Storage, Crypto & Key Management
+## Phase 2 — Local Storage, Crypto & Key Management (Completed)
 
-- [ ] Implement authenticated encryption (`XChaCha20-Poly1305` / `AES-256-GCM`) and Argon2id key derivation in `crates/crypto` with zeroizing secret buffers.
-- [ ] Implement persistent SQLite-backed repositories in `crates/storage` for host profiles, tags, known hosts, and settings.
-- [ ] Implement desktop `SecretStore` and `ClipboardService` adapters in `crates/platform`.
-- [ ] Implement OpenSSH Ed25519/ECDSA/RSA key generation, import, fingerprint computation, and encrypted storage in `crates/ssh-keys`.
-- [ ] Build Hosts, SSH Keys, and Settings views in Slint.
+- [x] Implement authenticated encryption (`XChaCha20-Poly1305` / `AES-256-GCM`) and Argon2id key derivation in `crates/crypto` with zeroizing secret buffers.
+- [x] Implement persistent SQLite-backed repositories in `crates/storage` for host profiles, tags, known hosts, and settings.
+- [x] Implement desktop `SecretStore` and `ClipboardService` adapters in `crates/platform`.
+- [x] Implement OpenSSH Ed25519/ECDSA/RSA key generation, import, fingerprint computation, and encrypted storage in `crates/ssh-keys`.
+- [x] Build Hosts, SSH Keys, and Settings views in Slint.
 
-## Phase 3 — SSH Transport & Terminal Emulator
+## Phase 3 — SSH Transport & Terminal Emulator (Completed)
 
-- [ ] Implement async SSH client transport, host-key verification (TOFU + mismatch protection), keepalives, and jump-host/ProxyJump support in `crates/ssh-core`.
-- [ ] Implement VT100/xterm-256color parser, scrollback buffer, selection, and damage tracking in `crates/terminal-core`.
-- [ ] Add custom high-FPS terminal canvas rendering and multi-tab session management in `apps/desktop`.
+- [x] Implement async SSH client transport, host-key verification (TOFU + mismatch protection), keepalives, and jump-host/ProxyJump support in `crates/ssh-core`.
+- [x] Implement VT100/xterm-256color parser, scrollback buffer, selection, and damage tracking in `crates/terminal-core`.
+- [x] Add custom high-FPS terminal canvas rendering and multi-tab session management in `apps/desktop`.
 
 ## Phase 4 — SFTP Subsystem & Offline Encrypted Backups
 
@@ -39,6 +39,7 @@ This roadmap outlines the phased evolution of Terbax from its Rust + Slint works
 - [x] Per-server connection profiles: timeout, keepalive, preferred authentication, terminal type, environment variables, compression, forwarding rules, jump hosts (schema v5).
 - [x] Desktop UI: Terminal → Snippets and Terminal → Profiles & Forwarding.
 - [x] Include profiles and snippets in `.sshx` backups.
+- [x] Import hosts and profiles from OpenSSH `~/.ssh/config` (`crates/app-core/src/ssh_config_import.rs`).
 
 ## Phase 5 — Mobile Targets (Android & iOS)
 
@@ -49,6 +50,6 @@ This roadmap outlines the phased evolution of Terbax from its Rust + Slint works
 
 ## Phase 6 — Polish, Packaging & Security Hardening
 
-- [ ] Native desktop installers/packages (Windows MSIX/MSI, macOS DMG/notarization, Linux AppImage/Flatpak).
+- [x] Native desktop installers/packages and code signing (Windows MSI/ZIP + Authenticode, macOS DMG/tar.gz, Linux AppImage/deb/tar.gz + GPG).
 - [ ] Keyboard shortcut customization, accessibility audit, and theme refinement.
 - [ ] Security review of cryptographic vault handling, known-host validation, and memory zeroization.
