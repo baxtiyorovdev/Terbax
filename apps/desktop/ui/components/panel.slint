@@ -1,0 +1,127 @@
+import { Theme } from "../theme.slint";
+
+// Surface card with a small uppercase heading, used by the Snippets and
+// Connection Profile pages.
+export component PanelCard inherits Rectangle {
+    in property <string> heading;
+    in property <string> description: "";
+
+    background: Theme.bg-surface;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    border-radius: Theme.radius-md;
+
+    VerticalLayout {
+        padding: Theme.space-lg;
+        spacing: Theme.space-md;
+
+        Text {
+            text: root.heading;
+            color: Theme.text-muted;
+            font-size: Theme.font-2xs;
+            font-weight: 700;
+        }
+
+        if root.description != "" : Text {
+            text: root.description;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        @children
+    }
+}
+
+// Small toggle chip for single-choice options and filters.
+export component PanelChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 30px;
+    min-width: chip-text.preferred-width + 20px;
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.accent-soft : (touch.has-hover ? Theme.bg-hover : Theme.bg-input);
+    border-width: 1px;
+    border-color: root.active ? Theme.border-focus : Theme.border-subtle;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    chip-text := Text {
+        text: root.label;
+        color: root.active ? Theme.accent-text : Theme.text-secondary;
+        font-size: Theme.font-xs;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Labeled checkbox with optional detail line.
+export component PanelCheck inherits Rectangle {
+    in property <string> label;
+    in property <string> detail: "";
+    in property <bool> danger: false;
+    in-out property <bool> checked;
+
+    min-height: 30px;
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: 2px;
+            border-radius: Theme.radius-xs;
+            border-width: 1px;
+            border-color: root.checked ? (root.danger ? Theme.status-error : Theme.border-focus) : Theme.border-strong;
+            background: root.checked ? (root.danger ? Theme.status-error-soft : Theme.accent-soft) : Theme.bg-input;
+
+            Text {
+                text: root.checked ? "✓" : "";
+                color: root.danger ? Theme.status-error : Theme.accent-text;
+                font-size: Theme.font-2xs;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            spacing: 1px;
+
+            Text {
+                text: root.label;
+                color: root.danger && root.checked ? Theme.status-error : Theme.text-primary;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+
+            if root.detail != "" : Text {
+                text: root.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// Inline notice line: kind 0 info, 1 success, 2 error.
+export component PanelNotice inherits Text {
+    in property <int> kind: 0;
+    color: root.kind == 2 ? Theme.status-error : (root.kind == 1 ? Theme.status-online : Theme.text-secondary);
+    font-size: Theme.font-sm;
+    wrap: word-wrap;
+}

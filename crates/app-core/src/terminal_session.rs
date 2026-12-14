@@ -638,7 +638,7 @@ async fn connect_and_open_shell(
         }
     }
 
-    let pty = PtyConfig::with_size(ctx.current_size());
+    let pty = PtyConfig::for_connection(ctx.ssh_session.config(), ctx.current_size());
     let shell = ctx.ssh_session.open_interactive_shell(pty).await?;
     Ok(shell.split())
 }

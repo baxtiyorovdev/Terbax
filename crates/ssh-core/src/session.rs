@@ -6,11 +6,18 @@ use crate::SessionId;
 use crate::auth::{AuthTarget, AuthenticationProvider, ResolvedAuth};
 use crate::cancel::CancellationToken;
 use crate::error::{IoPhase, SshError};
+use crate::forwarding::{
+    ForwardId, ForwardSpec, ForwardStatus, LocalBindRegistry, RemoteRoutes, SessionForwards,
+};
+use crate::jump::{JumpHost, hop_label, validate_chain};
 use crate::known_hosts::{HostKeyInfo, HostKeySecurityWarning, HostKeyVerifier};
 use russh::client::{self, AuthResult, DisconnectReason, Handle, Msg};
 use russh::keys::PrivateKeyWithHashAlg;
 use russh::keys::ssh_key::{Algorithm, PublicKey};
-use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind, Pty, Sig};
+use russh::{
+    Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind, Pty, Sig,
+};
+use std::borrow::Cow;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,6 +25,7 @@ use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
 use storage::HostId;
 use terminal_core::TerminalSize;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex as AsyncMutex, RwLock as AsyncRwLock, broadcast, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -36,6 +44,38 @@ pub const DEFAULT_KEEPALIVE_MAX: usize = 3;
 
 /// Graceful disconnect send timeout before forcefully dropping transport handles.
 const GRACEFUL_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Timeout for opening a `direct-tcpip` channel (port forwards and jump-host tunnels).
+const DIRECT_TCPIP_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Default terminal type requested for interactive PTYs.
+pub const DEFAULT_TERMINAL_TYPE: &str = "xterm-256color";
+
+/// Maximum number of environment variables sent per interactive shell.
+pub const MAX_ENVIRONMENT_VARIABLES: usize = 32;
+
+/// SSH transport compression preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompressionPreference {
+    /// No compression (default: best for fast links and lowest CPU use).
+    #[default]
+    Disabled,
+    /// Offer `zlib@openssh.com` / `zlib`, falling back to none if the server declines.
+    Enabled,
+}
+
+impl CompressionPreference {
+    fn algorithms(self) -> Cow<'static, [russh::compression::Name]> {
+        match self {
+            Self::Disabled => Cow::Borrowed(&[russh::compression::NONE]),
+            Self::Enabled => Cow::Borrowed(&[
+                russh::compression::ZLIB_LEGACY,
+                russh::compression::ZLIB,
+                russh::compression::NONE,
+            ]),
+        }
+    }
+}
 
 /// Reconnection retry policy for recovering after connection loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +171,14 @@ pub struct ConnectionConfig {
     pub initial_terminal_size: TerminalSize,
     /// Reconnection backoff policy after connection loss.
     pub reconnect_policy: ReconnectPolicy,
+    /// ProxyJump chain traversed in order before reaching the target (empty = direct).
+    pub jump_hosts: Vec<JumpHost>,
+    /// Transport compression preference (applies to every hop).
+    pub compression: CompressionPreference,
+    /// Terminal type (`TERM`) requested for interactive PTYs.
+    pub terminal_type: String,
+    /// Environment variables requested for interactive shells (subject to server `AcceptEnv`).
+    pub environment: Vec<(String, String)>,
 }
 
 impl ConnectionConfig {
@@ -149,7 +197,39 @@ impl ConnectionConfig {
             channel_buffer_size: DEFAULT_CHANNEL_BUFFER_SIZE,
             initial_terminal_size: TerminalSize::default(),
             reconnect_policy: ReconnectPolicy::default(),
+            jump_hosts: Vec::new(),
+            compression: CompressionPreference::default(),
+            terminal_type: DEFAULT_TERMINAL_TYPE.to_owned(),
+            environment: Vec::new(),
         }
+    }
+
+    /// Routes the connection through the given ProxyJump chain (first element dialled first).
+    #[must_use]
+    pub fn with_jump_hosts(mut self, jump_hosts: Vec<JumpHost>) -> Self {
+        self.jump_hosts = jump_hosts;
+        self
+    }
+
+    /// Overrides the transport compression preference.
+    #[must_use]
+    pub const fn with_compression(mut self, compression: CompressionPreference) -> Self {
+        self.compression = compression;
+        self
+    }
+
+    /// Overrides the PTY terminal type (`TERM`).
+    #[must_use]
+    pub fn with_terminal_type(mut self, terminal_type: impl Into<String>) -> Self {
+        self.terminal_type = terminal_type.into();
+        self
+    }
+
+    /// Sets environment variables requested for interactive shells.
+    #[must_use]
+    pub fn with_environment(mut self, environment: Vec<(String, String)>) -> Self {
+        self.environment = environment;
+        self
     }
 
     /// Associates a persisted [`HostId`] with this connection configuration.
@@ -221,17 +301,56 @@ impl ConnectionConfig {
                 "channel_buffer_size must be greater than zero".to_owned(),
             ));
         }
+        validate_terminal_type(&self.terminal_type)?;
+        validate_environment(&self.environment)?;
+        validate_chain(&self.jump_hosts, &self.hostname, self.port)?;
         Ok(())
     }
+}
 
-    fn auth_target(&self) -> AuthTarget {
-        AuthTarget {
-            host_id: self.host_id.clone(),
-            hostname: self.hostname.clone(),
-            port: self.port,
-            username: self.username.clone(),
+/// Validates a PTY terminal type such as `xterm-256color`.
+pub fn validate_terminal_type(term: &str) -> Result<(), SshError> {
+    if term.is_empty()
+        || term.len() > 64
+        || !term
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+'))
+    {
+        return Err(SshError::InvalidTarget(format!(
+            "invalid terminal type {term:?} (use letters, digits, `-`, `_`, `.`, `+`)"
+        )));
+    }
+    Ok(())
+}
+
+/// Validates environment variable names/values sent to the server.
+///
+/// Names must be POSIX identifiers; values must not contain control characters.
+pub fn validate_environment(env: &[(String, String)]) -> Result<(), SshError> {
+    if env.len() > MAX_ENVIRONMENT_VARIABLES {
+        return Err(SshError::InvalidTarget(format!(
+            "at most {MAX_ENVIRONMENT_VARIABLES} environment variables are supported"
+        )));
+    }
+    for (name, value) in env {
+        let mut bytes = name.bytes();
+        let valid_name = name.len() <= 128
+            && bytes
+                .next()
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !valid_name {
+            return Err(SshError::InvalidTarget(format!(
+                "invalid environment variable name {name:?}"
+            )));
+        }
+        if value.len() > 4096 || value.chars().any(|c| c.is_control() && c != '\t') {
+            return Err(SshError::InvalidTarget(format!(
+                "environment variable {name} has an invalid value"
+            )));
         }
     }
+    Ok(())
 }
 
 /// Snapshot metadata describing an SSH session's identity, state, and last error.
@@ -253,6 +372,10 @@ pub struct SessionInfo {
     pub last_error: Option<SshError>,
     /// Verified server host key metadata once handshake verification succeeds.
     pub server_host_key: Option<HostKeyInfo>,
+    /// ProxyJump chain used to reach this host (empty for direct connections).
+    pub jump_hosts: Vec<JumpHost>,
+    /// Number of currently active port forwards.
+    pub active_forwards: usize,
 }
 
 /// Events emitted over the manager's bounded broadcast channel for non-blocking UI updates.
@@ -339,6 +462,17 @@ impl PtyConfig {
     pub fn with_size(size: TerminalSize) -> Self {
         Self {
             size,
+            ..Self::default()
+        }
+    }
+
+    /// Creates a [`PtyConfig`] honoring the terminal type and environment of `config`.
+    #[must_use]
+    pub fn for_connection(config: &ConnectionConfig, size: TerminalSize) -> Self {
+        Self {
+            term: config.terminal_type.clone(),
+            size,
+            env: config.environment.clone(),
             ..Self::default()
         }
     }
@@ -592,6 +726,11 @@ struct SshClientHandler {
     verified_host_key: Arc<StdRwLock<Option<HostKeyInfo>>>,
     transport_alive: Arc<StdRwLock<bool>>,
     events_tx: broadcast::Sender<SessionEvent>,
+    /// `true` for intermediate ProxyJump hops: they never publish session state on
+    /// disconnect (the final target transport notices the broken tunnel itself).
+    is_jump: bool,
+    /// Remote-forward routing table (target hop only).
+    remote_routes: Option<RemoteRoutes>,
 }
 
 impl SshClientHandler {
@@ -655,6 +794,9 @@ impl client::Handler for SshClientHandler {
         if let Ok(mut alive) = self.transport_alive.write() {
             *alive = false;
         }
+        if self.is_jump {
+            return Ok(());
+        }
 
         // Only transition to Failed/ServerDisconnected if we were not already
         // intentionally disconnecting, disconnected, or cancelled.
@@ -690,6 +832,216 @@ impl client::Handler for SshClientHandler {
         self.publish_state(ConnectionState::Failed(err));
         Ok(())
     }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        match &self.remote_routes {
+            Some(routes) => routes.dispatch(channel, connected_port),
+            None => {
+                // Never accept server-initiated tunnels we did not request.
+                tokio::spawn(async move {
+                    let _ = channel.close().await;
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+type ClientHandle = Handle<SshClientHandler>;
+type SharedHandle = Arc<AsyncRwLock<ClientHandle>>;
+
+/// Shared, cloneable access to a session's live transport.
+///
+/// The `russh` handle sits behind an async `RwLock`: channel opens take a shared lock,
+/// while `tcpip-forward` requests (which require `&mut Handle`) take it exclusively.
+/// Forward listener tasks hold a clone so each new tunnel uses whatever transport is live.
+#[derive(Clone)]
+pub(crate) struct TransportCell {
+    slot: Arc<AsyncRwLock<Option<SharedHandle>>>,
+    alive: Arc<StdRwLock<bool>>,
+    last_error: Arc<StdRwLock<Option<SshError>>>,
+    hostname: Arc<str>,
+    port: u16,
+}
+
+impl TransportCell {
+    fn new(hostname: &str, port: u16, last_error: Arc<StdRwLock<Option<SshError>>>) -> Self {
+        Self {
+            slot: Arc::new(AsyncRwLock::new(None)),
+            alive: Arc::new(StdRwLock::new(false)),
+            last_error,
+            hostname: Arc::from(hostname),
+            port,
+        }
+    }
+
+    fn is_alive(&self) -> bool {
+        self.alive.read().map(|g| *g).unwrap_or(false)
+    }
+
+    fn set_alive(&self, value: bool) {
+        if let Ok(mut alive) = self.alive.write() {
+            *alive = value;
+        }
+    }
+
+    async fn install(&self, handle: ClientHandle) {
+        *self.slot.write().await = Some(Arc::new(AsyncRwLock::new(handle)));
+        self.set_alive(true);
+    }
+
+    async fn take(&self) -> Option<SharedHandle> {
+        self.set_alive(false);
+        self.slot.write().await.take()
+    }
+
+    fn map_err(&self, err: russh::Error) -> SshError {
+        SshError::from_russh_error(err, &self.hostname, self.port, 0)
+    }
+
+    /// Fails with the reason the transport is unavailable, if it is.
+    pub(crate) async fn ensure_connected(&self) -> Result<(), SshError> {
+        self.active().await.map(drop)
+    }
+
+    /// Returns the live transport handle or the reason it is unavailable.
+    async fn active(&self) -> Result<SharedHandle, SshError> {
+        let alive = self.is_alive();
+        let guard = self.slot.read().await;
+        let Some(handle) = guard.as_ref() else {
+            return Err(SshError::NotConnected);
+        };
+        if !alive || handle.read().await.is_closed() {
+            return Err(self
+                .last_error
+                .read()
+                .ok()
+                .and_then(|g| g.clone())
+                .unwrap_or(SshError::NotConnected));
+        }
+        Ok(Arc::clone(handle))
+    }
+
+    async fn open_session_channel(&self) -> Result<Channel<Msg>, SshError> {
+        let handle = self.active().await?;
+        let guard = handle.read().await;
+        guard
+            .channel_open_session()
+            .await
+            .map_err(|err| self.map_err(err))
+    }
+
+    /// Opens a `direct-tcpip` tunnel from the server to `host:port`.
+    pub(crate) async fn open_direct_tcpip(
+        &self,
+        host: &str,
+        port: u16,
+        originator: SocketAddr,
+    ) -> Result<SubsystemStream, SshError> {
+        let handle = self.active().await?;
+        let open = async {
+            let guard = handle.read().await;
+            guard
+                .channel_open_direct_tcpip(
+                    host,
+                    u32::from(port),
+                    originator.ip().to_string(),
+                    u32::from(originator.port()),
+                )
+                .await
+        };
+        let channel = timeout(DIRECT_TCPIP_OPEN_TIMEOUT, open)
+            .await
+            .map_err(|_| SshError::Timeout {
+                operation: "direct-tcpip channel open",
+                timeout_secs: DIRECT_TCPIP_OPEN_TIMEOUT.as_secs(),
+            })?
+            .map_err(|err| self.map_err(err))?;
+        Ok(channel.into_stream())
+    }
+
+    /// Requests a server-side listener (`tcpip-forward`), returning the assigned port
+    /// (`0` when the requested non-zero port was granted as-is).
+    pub(crate) async fn tcpip_forward(&self, address: &str, port: u32) -> Result<u32, SshError> {
+        let handle = self.active().await?;
+        let mut guard = handle.write().await;
+        timeout(
+            DIRECT_TCPIP_OPEN_TIMEOUT,
+            guard.tcpip_forward(address, port),
+        )
+        .await
+        .map_err(|_| SshError::Timeout {
+            operation: "remote forward request",
+            timeout_secs: DIRECT_TCPIP_OPEN_TIMEOUT.as_secs(),
+        })?
+        .map_err(|err| self.map_err(err))
+    }
+
+    /// Cancels a server-side listener previously requested with [`Self::tcpip_forward`].
+    pub(crate) async fn cancel_tcpip_forward(
+        &self,
+        address: &str,
+        port: u32,
+    ) -> Result<(), SshError> {
+        let handle = self.active().await?;
+        let guard = handle.read().await;
+        timeout(
+            GRACEFUL_DISCONNECT_TIMEOUT,
+            guard.cancel_tcpip_forward(address, port),
+        )
+        .await
+        .map_err(|_| SshError::Timeout {
+            operation: "remote forward cancel",
+            timeout_secs: GRACEFUL_DISCONNECT_TIMEOUT.as_secs(),
+        })?
+        .map_err(|err| self.map_err(err))
+    }
+}
+
+/// One hop of a connection (jump host or final target) with its credentials.
+struct HopEndpoint {
+    index: usize,
+    jump_count: usize,
+    host_id: Option<HostId>,
+    hostname: String,
+    port: u16,
+    username: String,
+    auth: Arc<dyn AuthenticationProvider>,
+}
+
+impl HopEndpoint {
+    const fn is_jump(&self) -> bool {
+        self.index < self.jump_count
+    }
+
+    fn label(&self) -> String {
+        hop_label(self.index, self.jump_count)
+    }
+
+    fn auth_target(&self) -> AuthTarget {
+        AuthTarget {
+            host_id: self.host_id.clone(),
+            hostname: self.hostname.clone(),
+            port: self.port,
+            username: self.username.clone(),
+        }
+    }
+
+    fn wrap(&self, err: SshError) -> SshError {
+        if self.jump_count == 0 {
+            err
+        } else {
+            err.at_hop(self.index, self.label(), &self.hostname, self.port)
+        }
+    }
 }
 
 /// Active or reconnectable SSH session owned and tracked by [`crate::SshConnectionManager`].
@@ -709,8 +1061,12 @@ pub struct SshSession {
     last_error: Arc<StdRwLock<Option<SshError>>>,
     verified_host_key: Arc<StdRwLock<Option<HostKeyInfo>>>,
     cancel: Arc<StdRwLock<CancellationToken>>,
-    transport: Arc<AsyncRwLock<Option<Arc<Handle<SshClientHandler>>>>>,
-    transport_alive: Arc<StdRwLock<bool>>,
+    transport: TransportCell,
+    /// Live jump-host transports carrying the target tunnel (kept alive with the session).
+    jump_transports: AsyncMutex<Vec<ClientHandle>>,
+    /// Per-hop authentication providers, parallel to `config.jump_hosts`.
+    jump_auth: Vec<Arc<dyn AuthenticationProvider>>,
+    forwards: SessionForwards,
     lifecycle_lock: AsyncMutex<()>,
     events_tx: broadcast::Sender<SessionEvent>,
     connection_generation: AtomicU64,
@@ -729,19 +1085,25 @@ impl SshSession {
         auth_provider: Arc<dyn AuthenticationProvider>,
         verifier: Arc<HostKeyVerifier>,
         events_tx: broadcast::Sender<SessionEvent>,
+        jump_auth: Vec<Arc<dyn AuthenticationProvider>>,
+        local_registry: LocalBindRegistry,
     ) -> Self {
         let (state_tx, _rx) = watch::channel(ConnectionState::Disconnected);
+        let last_error = Arc::new(StdRwLock::new(None));
+        let transport = TransportCell::new(&config.hostname, config.port, Arc::clone(&last_error));
         Self {
             id,
             config,
             auth_provider,
             verifier,
             state_tx,
-            last_error: Arc::new(StdRwLock::new(None)),
+            last_error,
             verified_host_key: Arc::new(StdRwLock::new(None)),
             cancel: Arc::new(StdRwLock::new(CancellationToken::new())),
-            transport: Arc::new(AsyncRwLock::new(None)),
-            transport_alive: Arc::new(StdRwLock::new(false)),
+            transport,
+            jump_transports: AsyncMutex::new(Vec::new()),
+            jump_auth,
+            forwards: SessionForwards::new(local_registry),
             lifecycle_lock: AsyncMutex::new(()),
             events_tx,
             connection_generation: AtomicU64::new(0),
@@ -793,8 +1155,13 @@ impl SshSession {
     /// Returns `true` if the session currently has a live, authenticated SSH transport.
     #[must_use]
     pub fn is_connected(&self) -> bool {
-        let alive = self.transport_alive.read().map(|g| *g).unwrap_or(false);
-        alive && self.state().is_connected()
+        self.transport.is_alive() && self.state().is_connected()
+    }
+
+    /// Returns the ProxyJump chain configured for this session.
+    #[must_use]
+    pub fn jump_hosts(&self) -> &[JumpHost] {
+        &self.config.jump_hosts
     }
 
     /// Returns a counter incremented every time this session establishes a fresh
@@ -819,6 +1186,13 @@ impl SshSession {
             state: self.state(),
             last_error: self.last_error(),
             server_host_key: self.server_host_key(),
+            jump_hosts: self.config.jump_hosts.clone(),
+            active_forwards: self
+                .forwards
+                .list()
+                .iter()
+                .filter(|f| f.state.is_active())
+                .count(),
         }
     }
 
@@ -879,20 +1253,14 @@ impl SshSession {
         self.set_state(ConnectionState::Connecting);
 
         match self.establish_once(&token).await {
-            Ok(handle) => {
-                *self.transport.write().await = Some(Arc::new(handle));
-                self.connection_generation.fetch_add(1, Ordering::AcqRel);
-                if let Ok(mut alive) = self.transport_alive.write() {
-                    *alive = true;
-                }
+            Ok((handle, jumps)) => {
+                self.install_transport(handle, jumps).await;
                 self.set_error(None);
                 self.set_state(ConnectionState::Connected);
                 Ok(())
             }
             Err(err) => {
-                if let Ok(mut alive) = self.transport_alive.write() {
-                    *alive = false;
-                }
+                self.transport.set_alive(false);
                 self.set_error(Some(err.clone()));
                 self.set_state(ConnectionState::Failed(err.clone()));
                 Err(err)
@@ -928,12 +1296,8 @@ impl SshSession {
             self.set_state(ConnectionState::Reconnecting { attempt });
 
             match self.establish_once(&token).await {
-                Ok(handle) => {
-                    *self.transport.write().await = Some(Arc::new(handle));
-                    self.connection_generation.fetch_add(1, Ordering::AcqRel);
-                    if let Ok(mut alive) = self.transport_alive.write() {
-                        *alive = true;
-                    }
+                Ok((handle, jumps)) => {
+                    self.install_transport(handle, jumps).await;
                     self.set_error(None);
                     self.set_state(ConnectionState::Connected);
                     return Ok(());
@@ -958,9 +1322,7 @@ impl SshSession {
             }
         }
 
-        if let Ok(mut alive) = self.transport_alive.write() {
-            *alive = false;
-        }
+        self.transport.set_alive(false);
         self.set_error(Some(last_err.clone()));
         self.set_state(ConnectionState::Failed(last_err.clone()));
         Err(last_err)
@@ -971,6 +1333,8 @@ impl SshSession {
     pub async fn disconnect(&self) -> Result<(), SshError> {
         // Cancel any in-flight operations first so lifecycle_lock can be acquired promptly.
         self.cancel();
+        // Forwards never outlive an explicit disconnect.
+        self.forwards.stop_all(&self.transport).await;
         let _lifecycle = self.lifecycle_lock.lock().await;
 
         self.set_state(ConnectionState::Disconnecting);
@@ -980,33 +1344,74 @@ impl SshSession {
         Ok(())
     }
 
-    async fn release_transport_inner(&self, send_graceful_disconnect: bool) {
-        if let Ok(mut alive) = self.transport_alive.write() {
-            *alive = false;
+    async fn install_transport(&self, handle: ClientHandle, jumps: Vec<ClientHandle>) {
+        *self.jump_transports.lock().await = jumps;
+        self.transport.install(handle).await;
+        let previous = self.connection_generation.fetch_add(1, Ordering::AcqRel);
+        if previous > 0 {
+            // Server-side listeners were bound on the previous transport.
+            self.forwards
+                .invalidate_remote("SSH transport was re-established; restart this forward");
         }
-        let handle_opt = self.transport.write().await.take();
-        if let Some(handle) = handle_opt {
-            if send_graceful_disconnect && !handle.is_closed() {
-                let _ = timeout(
-                    GRACEFUL_DISCONNECT_TIMEOUT,
-                    handle.disconnect(Disconnect::ByApplication, "client disconnect", "en"),
-                )
+    }
+
+    async fn release_transport_inner(&self, send_graceful_disconnect: bool) {
+        self.forwards
+            .invalidate_remote("SSH transport closed; restart this forward after reconnecting");
+        if let Some(handle) = self.transport.take().await {
+            if send_graceful_disconnect {
+                let _ = timeout(GRACEFUL_DISCONNECT_TIMEOUT, async {
+                    let guard = handle.read().await;
+                    if !guard.is_closed() {
+                        let _ = guard
+                            .disconnect(Disconnect::ByApplication, "client disconnect", "en")
+                            .await;
+                    }
+                })
                 .await;
             }
             drop(handle);
         }
+        let jumps = std::mem::take(&mut *self.jump_transports.lock().await);
+        teardown_chain(jumps).await;
     }
 
-    async fn active_handle(&self) -> Result<Arc<Handle<SshClientHandler>>, SshError> {
-        let alive = self.transport_alive.read().map(|g| *g).unwrap_or(false);
-        let guard = self.transport.read().await;
-        let Some(handle) = guard.as_ref() else {
-            return Err(SshError::NotConnected);
-        };
-        if !alive || handle.is_closed() {
-            return Err(self.last_error().unwrap_or(SshError::NotConnected));
-        }
-        Ok(Arc::clone(handle))
+    // ---- Port forwarding ----
+
+    /// Starts a local, remote, or dynamic (SOCKS5) port forward on this connected session.
+    ///
+    /// Validates the spec (loopback-only unless explicitly allowed), detects port conflicts
+    /// with other forwards of the same manager and with other programs, and returns the
+    /// initial [`ForwardStatus`] including the actually bound port.
+    pub async fn start_forward(&self, spec: ForwardSpec) -> Result<ForwardStatus, SshError> {
+        self.forwards.start(&self.transport, spec).await
+    }
+
+    /// Stops a running forward and releases its listening socket / server binding.
+    pub async fn stop_forward(&self, id: &ForwardId) -> Result<ForwardStatus, SshError> {
+        self.forwards.stop(&self.transport, id).await
+    }
+
+    /// Stops every active forward on this session.
+    pub async fn stop_all_forwards(&self) {
+        self.forwards.stop_all(&self.transport).await;
+    }
+
+    /// Lists status snapshots of all forwards (active, stopped, and failed).
+    #[must_use]
+    pub fn list_forwards(&self) -> Vec<ForwardStatus> {
+        self.forwards.list()
+    }
+
+    /// Returns the status of one forward.
+    #[must_use]
+    pub fn forward_status(&self, id: &ForwardId) -> Option<ForwardStatus> {
+        self.forwards.status(id)
+    }
+
+    /// Drops stopped/failed forwards from [`Self::list_forwards`].
+    pub fn clear_inactive_forwards(&self) {
+        self.forwards.clear_inactive();
     }
 
     /// Executes a non-interactive remote command on an SSH `exec` channel and collects
@@ -1016,16 +1421,14 @@ impl SshSession {
         command: &str,
         command_timeout: Option<Duration>,
     ) -> Result<CommandOutput, SshError> {
-        let handle = self.active_handle().await?;
+        self.transport.ensure_connected().await?;
         let cancel = self.cancellation_token();
         if cancel.is_cancelled() {
             return Err(SshError::Cancelled);
         }
 
         let exec_future = async {
-            let mut channel = handle.channel_open_session().await.map_err(|err| {
-                SshError::from_russh_error(err, &self.config.hostname, self.config.port, 0)
-            })?;
+            let mut channel = self.transport.open_session_channel().await?;
 
             channel
                 .exec(true, command)
@@ -1107,16 +1510,14 @@ impl SshSession {
                 "invalid SSH subsystem name {subsystem:?}"
             )));
         }
-        let handle = self.active_handle().await?;
+        self.transport.ensure_connected().await?;
         let cancel = self.cancellation_token();
         if cancel.is_cancelled() {
             return Err(SshError::Cancelled);
         }
 
         let open_future = async {
-            let mut channel = handle.channel_open_session().await.map_err(|err| {
-                SshError::from_russh_error(err, &self.config.hostname, self.config.port, 0)
-            })?;
+            let mut channel = self.transport.open_session_channel().await?;
             if let Err(err) = channel.request_subsystem(true, subsystem).await {
                 let _ = channel.close().await;
                 return Err(SshError::ChannelFailed(format!(
@@ -1176,7 +1577,7 @@ impl SshSession {
                 pty_config.size.cols, pty_config.size.rows
             )));
         }
-        let handle = self.active_handle().await?;
+        self.transport.ensure_connected().await?;
         let cancel = self.cancellation_token();
         if cancel.is_cancelled() {
             return Err(SshError::Cancelled);
@@ -1184,9 +1585,7 @@ impl SshSession {
         let channel = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(SshError::Cancelled),
-            res = handle.channel_open_session() => {
-                res.map_err(|err| SshError::from_russh_error(err, &self.config.hostname, self.config.port, 0))?
-            }
+            res = self.transport.open_session_channel() => res?,
         };
 
         for (key, value) in &pty_config.env {
@@ -1225,17 +1624,145 @@ impl SshSession {
         })
     }
 
+    /// Establishes the full transport: every jump host in order (each verified and
+    /// authenticated), then the target over a `direct-tcpip` tunnel through the last hop.
+    ///
+    /// Each hop gets its own `connect_timeout` budget. Returns the target handle plus the
+    /// jump-host handles that must stay alive for the target tunnel to work.
     async fn establish_once(
         &self,
         cancel: &CancellationToken,
-    ) -> Result<Handle<SshClientHandler>, SshError> {
-        let deadline = Instant::now() + self.config.connect_timeout;
+    ) -> Result<(ClientHandle, Vec<ClientHandle>), SshError> {
+        let jump_count = self.config.jump_hosts.len();
+        if self.jump_auth.len() != jump_count {
+            return Err(SshError::InvalidTarget(format!(
+                "{jump_count} jump hosts configured but {} jump credentials supplied",
+                self.jump_auth.len()
+            )));
+        }
         let timeout_secs = self.config.connect_timeout.as_secs().max(1);
+        let mut chain: Vec<ClientHandle> = Vec::with_capacity(jump_count);
 
-        // Step 1: DNS resolution + TCP connect.
-        let stream = self.dial_tcp(cancel, deadline, timeout_secs).await?;
+        for index in 0..=jump_count {
+            let hop = self.hop_endpoint(index);
+            let deadline = Instant::now() + self.config.connect_timeout;
 
-        // Step 2: SSH transport handshake + host key verification.
+            let result = if let Some(previous) = chain.last() {
+                // Tunnel to this hop through the previous jump host.
+                let open = previous.channel_open_direct_tcpip(
+                    hop.hostname.trim(),
+                    u32::from(hop.port),
+                    "127.0.0.1",
+                    0,
+                );
+                let channel = tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => Err(SshError::Cancelled),
+                    res = timeout_at(deadline, open) => match res {
+                        Ok(Ok(channel)) => Ok(channel),
+                        Ok(Err(err)) => Err(SshError::ChannelFailed(format!(
+                            "could not open tunnel to {}:{}: {}",
+                            hop.hostname,
+                            hop.port,
+                            SshError::from_russh_error(err, &hop.hostname, hop.port, timeout_secs)
+                        ))),
+                        Err(_) => Err(SshError::Timeout {
+                            operation: "jump host tunnel open",
+                            timeout_secs,
+                        }),
+                    },
+                };
+                match channel {
+                    Ok(channel) => {
+                        self.handshake_and_authenticate(
+                            channel.into_stream(),
+                            &hop,
+                            cancel,
+                            deadline,
+                            timeout_secs,
+                        )
+                        .await
+                    }
+                    Err(err) => {
+                        // Attribute tunnel failures to the jump host that could not reach
+                        // the next hop.
+                        let prev_hop = self.hop_endpoint(index - 1);
+                        teardown_chain(chain).await;
+                        return Err(prev_hop.wrap(err));
+                    }
+                }
+            } else {
+                match self
+                    .dial_tcp(&hop.hostname, hop.port, cancel, deadline, timeout_secs)
+                    .await
+                {
+                    Ok(stream) => {
+                        self.handshake_and_authenticate(
+                            stream,
+                            &hop,
+                            cancel,
+                            deadline,
+                            timeout_secs,
+                        )
+                        .await
+                    }
+                    Err(err) => Err(err),
+                }
+            };
+
+            match result {
+                Ok(handle) if hop.is_jump() => chain.push(handle),
+                Ok(handle) => return Ok((handle, chain)),
+                Err(err) => {
+                    teardown_chain(chain).await;
+                    return Err(hop.wrap(err));
+                }
+            }
+        }
+        Err(SshError::NotConnected)
+    }
+
+    fn hop_endpoint(&self, index: usize) -> HopEndpoint {
+        let jump_count = self.config.jump_hosts.len();
+        if let (Some(jump), Some(auth)) =
+            (self.config.jump_hosts.get(index), self.jump_auth.get(index))
+        {
+            HopEndpoint {
+                index,
+                jump_count,
+                host_id: jump.host_id.clone(),
+                hostname: jump.hostname.trim().to_owned(),
+                port: jump.port,
+                username: jump.username.trim().to_owned(),
+                auth: Arc::clone(auth),
+            }
+        } else {
+            HopEndpoint {
+                index: jump_count,
+                jump_count,
+                host_id: self.config.host_id.clone(),
+                hostname: self.config.hostname.clone(),
+                port: self.config.port,
+                username: self.config.username.clone(),
+                auth: Arc::clone(&self.auth_provider),
+            }
+        }
+    }
+
+    /// Runs the SSH handshake (with host key verification for `hop`) over `stream`, then
+    /// authenticates with the hop's provider.
+    async fn handshake_and_authenticate<R>(
+        &self,
+        stream: R,
+        hop: &HopEndpoint,
+        cancel: &CancellationToken,
+        deadline: Instant,
+        timeout_secs: u64,
+    ) -> Result<ClientHandle, SshError>
+    where
+        R: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let is_jump = hop.is_jump();
         let mut russh_config = client::Config {
             keepalive_interval: self.config.keepalive_interval,
             keepalive_max: self.config.keepalive_max,
@@ -1244,23 +1771,42 @@ impl SshSession {
             nodelay: true,
             ..client::Config::default()
         };
+        russh_config.preferred.compression = self.config.compression.algorithms();
         if russh_config.channel_buffer_size == 0 {
             russh_config.channel_buffer_size = DEFAULT_CHANNEL_BUFFER_SIZE;
         }
 
+        // Jump hops get private bookkeeping slots so they never overwrite the target's
+        // verified key, liveness flag, or last error.
+        let (verified_host_key, transport_alive, last_error) = if is_jump {
+            (
+                Arc::new(StdRwLock::new(None)),
+                Arc::new(StdRwLock::new(false)),
+                Arc::new(StdRwLock::new(None)),
+            )
+        } else {
+            (
+                Arc::clone(&self.verified_host_key),
+                Arc::clone(&self.transport.alive),
+                Arc::clone(&self.last_error),
+            )
+        };
+
         let handler = SshClientHandler {
             session_id: self.id.clone(),
             host_id: self.config.host_id.clone(),
-            hostname: self.config.hostname.clone(),
-            port: self.config.port,
+            hostname: hop.hostname.clone(),
+            port: hop.port,
             timeout_secs,
             verifier: Arc::clone(&self.verifier),
             cancel: cancel.clone(),
             state_tx: self.state_tx.clone(),
-            last_error: Arc::clone(&self.last_error),
-            verified_host_key: Arc::clone(&self.verified_host_key),
-            transport_alive: Arc::clone(&self.transport_alive),
+            last_error,
+            verified_host_key,
+            transport_alive,
             events_tx: self.events_tx.clone(),
+            is_jump,
+            remote_routes: (!is_jump).then(|| self.forwards.remote_routes()),
         };
 
         let handshake_fut = client::connect_stream(Arc::new(russh_config), stream, handler);
@@ -1272,8 +1818,8 @@ impl SshSession {
                     Ok(Ok(handle)) => handle,
                     Ok(Err(handler_err)) => {
                         return Err(handler_err.into_ssh_error(
-                            &self.config.hostname,
-                            self.config.port,
+                            &hop.hostname,
+                            hop.port,
                             timeout_secs,
                         ));
                     }
@@ -1287,10 +1833,11 @@ impl SshSession {
             }
         };
 
-        // Step 3: User authentication.
-        self.set_state(ConnectionState::Authenticating);
+        if !is_jump {
+            self.set_state(ConnectionState::Authenticating);
+        }
         if let Err(auth_err) = self
-            .authenticate_handle(&mut handle, cancel, deadline, timeout_secs)
+            .authenticate_handle(&mut handle, hop, cancel, deadline, timeout_secs)
             .await
         {
             // Explicitly disconnect and drop handle so failed auth releases all sockets/tasks.
@@ -1308,20 +1855,22 @@ impl SshSession {
 
     async fn dial_tcp(
         &self,
+        hostname: &str,
+        port: u16,
         cancel: &CancellationToken,
         deadline: Instant,
         timeout_secs: u64,
     ) -> Result<TcpStream, SshError> {
-        let host = self.config.hostname.trim();
+        let host = hostname.trim();
         let unbracketed = host
             .strip_prefix('[')
             .and_then(|s| s.strip_suffix(']'))
             .unwrap_or(host);
 
         let addrs: Vec<SocketAddr> = if let Ok(ip) = unbracketed.parse::<IpAddr>() {
-            vec![SocketAddr::new(ip, self.config.port)]
+            vec![SocketAddr::new(ip, port)]
         } else {
-            let lookup = tokio::net::lookup_host((unbracketed, self.config.port));
+            let lookup = tokio::net::lookup_host((unbracketed, port));
             let resolved = tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(SshError::Cancelled),
@@ -1330,7 +1879,7 @@ impl SshSession {
                         Ok(Ok(iter)) => iter.collect::<Vec<_>>(),
                         Ok(Err(io_err)) => {
                             return Err(SshError::DnsFailure {
-                                host: self.config.hostname.clone(),
+                                host: hostname.to_owned(),
                                 reason: io_err.to_string(),
                             });
                         }
@@ -1345,7 +1894,7 @@ impl SshSession {
             };
             if resolved.is_empty() {
                 return Err(SshError::DnsFailure {
-                    host: self.config.hostname.clone(),
+                    host: hostname.to_owned(),
                     reason: "DNS resolver returned no IP addresses".to_owned(),
                 });
             }
@@ -1369,8 +1918,8 @@ impl SshSession {
                 Ok(Err(io_err)) => {
                     last_error = Some(SshError::from_io_error(
                         &io_err,
-                        &self.config.hostname,
-                        self.config.port,
+                        hostname,
+                        port,
                         IoPhase::TcpConnect,
                     ));
                 }
@@ -1384,23 +1933,24 @@ impl SshSession {
         }
 
         Err(last_error.unwrap_or_else(|| SshError::ConnectionRefused {
-            host: self.config.hostname.clone(),
-            port: self.config.port,
+            host: hostname.to_owned(),
+            port,
         }))
     }
 
     async fn authenticate_handle(
         &self,
-        handle: &mut Handle<SshClientHandler>,
+        handle: &mut ClientHandle,
+        hop: &HopEndpoint,
         cancel: &CancellationToken,
         deadline: Instant,
         timeout_secs: u64,
     ) -> Result<(), SshError> {
-        let target = self.config.auth_target();
+        let target = hop.auth_target();
         let resolved = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(SshError::Cancelled),
-            res = timeout_at(deadline, self.auth_provider.resolve(&target)) => {
+            res = timeout_at(deadline, hop.auth.resolve(&target)) => {
                 match res {
                     Ok(result) => result?,
                     Err(_) => {
@@ -1421,7 +1971,7 @@ impl SshSession {
                     )
                 })?;
 
-                let auth_fut = handle.authenticate_password(&self.config.username, password_str);
+                let auth_fut = handle.authenticate_password(&hop.username, password_str);
                 let result = tokio::select! {
                     biased;
                     () = cancel.cancelled() => return Err(SshError::Cancelled),
@@ -1431,8 +1981,8 @@ impl SshSession {
                             Ok(Err(err)) => {
                                 return Err(SshError::from_russh_error(
                                     err,
-                                    &self.config.hostname,
-                                    self.config.port,
+                                    &hop.hostname,
+                                    hop.port,
                                     timeout_secs,
                                 ));
                             }
@@ -1458,7 +2008,7 @@ impl SshSession {
                 };
 
                 let key_with_alg = PrivateKeyWithHashAlg::new(key, hash_alg);
-                let auth_fut = handle.authenticate_publickey(&self.config.username, key_with_alg);
+                let auth_fut = handle.authenticate_publickey(&hop.username, key_with_alg);
                 let result = tokio::select! {
                     biased;
                     () = cancel.cancelled() => return Err(SshError::Cancelled),
@@ -1468,8 +2018,8 @@ impl SshSession {
                             Ok(Err(err)) => {
                                 return Err(SshError::from_russh_error(
                                     err,
-                                    &self.config.hostname,
-                                    self.config.port,
+                                    &hop.hostname,
+                                    hop.port,
                                     timeout_secs,
                                 ));
                             }
@@ -1485,6 +2035,20 @@ impl SshSession {
                 evaluate_auth_result(result, MethodKind::PublicKey, "publickey")
             }
         }
+    }
+}
+
+/// Gracefully closes jump-host transports, innermost first.
+async fn teardown_chain(chain: Vec<ClientHandle>) {
+    for handle in chain.into_iter().rev() {
+        if !handle.is_closed() {
+            let _ = timeout(
+                GRACEFUL_DISCONNECT_TIMEOUT,
+                handle.disconnect(Disconnect::ByApplication, "client disconnect", "en"),
+            )
+            .await;
+        }
+        drop(handle);
     }
 }
 

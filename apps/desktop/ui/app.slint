@@ -53,6 +53,14 @@ import { SftpPage, SftpUi } from "pages/sftp_page.slint";
 import { SftpNameDialog } from "components/sftp_dialogs.slint";
 import { SettingsPage } from "pages/settings_page.slint";
 import { BackupRestorePage, BackupUi, BackupPickItem } from "pages/backup_restore_page.slint";
+import { SnippetsPage, SnippetsUi, SnippetRow } from "pages/snippets_page.slint";
+import {
+    ConnectionProfilePage,
+    ProfileUi,
+    ProfileHostItem,
+    ForwardRuleRow,
+    ActiveForwardRow,
+} from "pages/connection_profile_page.slint";
 
 export {
     Theme,
@@ -72,6 +80,12 @@ export {
     SftpUi,
     BackupUi,
     BackupPickItem,
+    SnippetsUi,
+    SnippetRow,
+    ProfileUi,
+    ProfileHostItem,
+    ForwardRuleRow,
+    ActiveForwardRow,
 }
 
 export component MainWindow inherits Window {
@@ -92,6 +106,9 @@ export component MainWindow inherits Window {
     in-out property <int> keys-subview: 0;
     // Settings sub-view: 0=Settings, 1=Import / Export
     in-out property <int> settings-subview: 0;
+    // Terminal sub-view: 0=Sessions, 1=Snippets, 2=Profiles & Forwarding
+    in-out property <int> terminal-subview: 0;
+    callback terminal-subview-changed(int);
 
     // Global server search, filter & sort state
     in-out property <string> search-query: "";
@@ -564,6 +581,21 @@ export component MainWindow inherits Window {
                     }
                 }
 
+                // Terminal sub-navigation tabs (Sessions | Snippets | Profiles & Forwarding)
+                if root.active-section-index == 3 : TabBar {
+                    tabs: [
+                        { id: "sessions", label: "Sessions", subtitle: "", status: -1, closable: false },
+                        { id: "snippets", label: "Snippets", subtitle: "", status: -1, closable: false },
+                        { id: "profiles", label: "Profiles & Forwarding", subtitle: "", status: -1, closable: false },
+                    ];
+                    active-index: root.terminal-subview;
+                    touch-friendly: root.is-compact;
+                    tab-selected(idx) => {
+                        root.terminal-subview = idx;
+                        root.terminal-subview-changed(idx);
+                    }
+                }
+
                 // Settings sub-navigation tabs (Preferences | Backup & Restore)
                 if root.active-section-index == 5 : TabBar {
                     tabs: [
@@ -787,7 +819,7 @@ export component MainWindow inherits Window {
                     }
 
                     // 3. Terminal
-                    if root.active-section-index == 3 : TerminalPage {
+                    if root.active-section-index == 3 && root.terminal-subview == 0 : TerminalPage {
                         width: 100%;
                         height: 100%;
                         tabs: root.terminal-tabs;
@@ -835,6 +867,20 @@ export component MainWindow inherits Window {
                         close-session-clicked => { root.terminal-close-active(); }
                         cycle-font-family => { root.terminal-cycle-font(); }
                         font-size-delta(d) => { root.terminal-font-size-delta(d); }
+                    }
+
+                    // 3.1 Command snippets
+                    if root.active-section-index == 3 && root.terminal-subview == 1 : SnippetsPage {
+                        width: 100%;
+                        height: 100%;
+                        compact: root.is-compact;
+                    }
+
+                    // 3.2 Connection profiles & port forwarding
+                    if root.active-section-index == 3 && root.terminal-subview == 2 : ConnectionProfilePage {
+                        width: 100%;
+                        height: 100%;
+                        compact: root.is-compact;
                     }
 
                     // 4. SFTP

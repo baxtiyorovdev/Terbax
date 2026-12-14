@@ -2,8 +2,7 @@
 
 Lightweight, cross-platform SSH client built in Rust with [Slint](https://slint.dev/).
 
-> **Current status:** Phase 1 — Workspace & Project Foundation.
-> Core workspace structure, UI-independent crate boundaries, build profiles, and the initial dark-themed responsive Slint desktop shell are in place. SSH transport, terminal rendering, SFTP, and encrypted vault persistence are intentionally deferred to later phases.
+> **Current status:** server manager, SSH key manager, interactive terminal, SFTP, offline `.sshx` backups, and advanced SSH features (port forwarding, jump hosts, command snippets, per-server connection profiles) are implemented on desktop. See [ROADMAP.md](ROADMAP.md) and [SECURITY.md](SECURITY.md).
 
 ## Workspace Layout
 
@@ -18,7 +17,7 @@ Lightweight, cross-platform SSH client built in Rust with [Slint](https://slint.
     ├── crypto/                # Symmetric cipher, KDF, and redacted secret abstractions
     ├── platform/              # OS abstraction traits (paths, secret store, clipboard)
     ├── sftp-core/             # SFTP client (russh-sftp over ssh-core sessions), transfers, path safety
-    ├── ssh-core/              # SSH transport/session models and engine traits
+    ├── ssh-core/              # SSH sessions, host key checks, jump hosts, port forwarding
     ├── ssh-keys/              # SSH key management domain models and keystore traits
     ├── storage/               # Host/settings/known-hosts repository traits & in-memory bootstrap
     └── terminal-core/         # Headless terminal grid/event models and emulator traits

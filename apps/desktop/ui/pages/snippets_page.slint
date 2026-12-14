@@ -1,0 +1,404 @@
+import { Theme } from "../theme.slint";
+import { AppButton } from "../components/button.slint";
+import { AppTextInput } from "../components/text_input.slint";
+import { AppMultilineInput } from "../components/multiline_input.slint";
+import { SearchInput } from "../components/search_input.slint";
+import { Modal } from "../components/modal.slint";
+import { PanelCard, PanelChip, PanelNotice } from "../components/panel.slint";
+
+// One saved command snippet row.
+export struct SnippetRow {
+    id: string,
+    name: string,
+    description: string,
+    command: string,
+    category: string,
+    tags: string,
+    created: string,
+    // The command looks destructive and needs confirmation before it runs.
+    risky: bool,
+}
+
+// Bridge between the Rust snippets adapter and the Snippets page. Validation,
+// storage and the destructive-command check all live in Rust (`app-core`).
+export global SnippetsUi {
+    in property <[SnippetRow]> items: [];
+    in property <[string]> categories: [];
+    in-out property <string> search-text: "";
+    in-out property <string> category-filter: "";
+    in property <int> total-count: 0;
+
+    // Target of "Run": the active terminal tab.
+    in property <string> run-target: "";
+    in property <bool> run-target-connected: false;
+
+    // Create / edit form.
+    in-out property <bool> form-open: false;
+    in-out property <string> form-editing-id: "";
+    in-out property <string> form-name: "";
+    in-out property <string> form-description: "";
+    in-out property <string> form-command: "";
+    in-out property <string> form-category: "";
+    in-out property <string> form-tags: "";
+    in property <string> form-error: "";
+
+    // Destructive-command confirmation.
+    in property <bool> confirm-open: false;
+    in property <string> confirm-title: "";
+    in property <string> confirm-reasons: "";
+    in property <string> confirm-command: "";
+    in property <string> confirm-target: "";
+
+    // Two-step delete: the ID armed for deletion.
+    in property <string> delete-armed-id: "";
+
+    in property <string> notice: "";
+    in property <int> notice-kind: 0;
+
+    callback filter-changed();
+    callback new-clicked();
+    callback edit-clicked(string);
+    callback delete-clicked(string);
+    callback copy-clicked(string);
+    callback run-clicked(string);
+    callback save-form();
+    callback cancel-form();
+    callback confirm-run();
+    callback cancel-run();
+}
+
+component SnippetCard inherits Rectangle {
+    in property <SnippetRow> item;
+    in property <bool> can-run;
+    in property <bool> delete-armed;
+    in property <bool> compact;
+
+    background: Theme.bg-surface;
+    border-width: 1px;
+    border-color: root.item.risky ? Theme.status-error : Theme.border-subtle;
+    border-radius: Theme.radius-md;
+
+    VerticalLayout {
+        padding: Theme.space-md;
+        spacing: Theme.space-xs;
+
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.item.name;
+                color: Theme.text-primary;
+                font-size: Theme.font-md;
+                font-weight: 700;
+                overflow: elide;
+            }
+
+            if root.item.risky : Rectangle {
+                width: risky-text.preferred-width + 12px;
+                height: 20px;
+                border-radius: Theme.radius-xs;
+                background: Theme.status-error-soft;
+
+                risky-text := Text {
+                    text: "Needs confirmation";
+                    color: Theme.status-error;
+                    font-size: Theme.font-2xs;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.item.category != "" : Text {
+                text: root.item.category;
+                color: Theme.accent-text;
+                font-size: Theme.font-xs;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.item.description != "" : Text {
+            text: root.item.description;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        Rectangle {
+            background: Theme.bg-terminal;
+            border-radius: Theme.radius-sm;
+            min-height: cmd.preferred-height + 12px;
+
+            cmd := Text {
+                x: 8px;
+                width: parent.width - 16px;
+                text: root.item.command;
+                color: Theme.text-terminal;
+                font-family: "Consolas";
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: (root.item.tags != "" ? "Tags: " + root.item.tags + "  ·  " : "") + "Created " + root.item.created;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            alignment: start;
+
+            AppButton {
+                label: "Run";
+                variant: "primary";
+                size: "sm";
+                disabled: !root.can-run;
+                touch-friendly: root.compact;
+                clicked => { if root.can-run { SnippetsUi.run-clicked(root.item.id); } }
+            }
+            AppButton {
+                label: "Copy";
+                size: "sm";
+                touch-friendly: root.compact;
+                clicked => { SnippetsUi.copy-clicked(root.item.id); }
+            }
+            AppButton {
+                label: "Edit";
+                size: "sm";
+                variant: "ghost";
+                touch-friendly: root.compact;
+                clicked => { SnippetsUi.edit-clicked(root.item.id); }
+            }
+            AppButton {
+                label: root.delete-armed ? "Confirm delete" : "Delete";
+                size: "sm";
+                variant: root.delete-armed ? "danger" : "ghost";
+                touch-friendly: root.compact;
+                clicked => { SnippetsUi.delete-clicked(root.item.id); }
+            }
+        }
+    }
+}
+
+export component SnippetsPage inherits Rectangle {
+    in property <bool> compact: false;
+
+    Flickable {
+        width: 100%;
+        height: 100%;
+        content-height: body.preferred-height;
+
+        body := VerticalLayout {
+            width: parent.width;
+            padding: root.compact ? Theme.space-md : Theme.space-lg;
+            spacing: Theme.space-md;
+
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+
+                    Text {
+                        text: "Command Snippets (" + SnippetsUi.total-count + ")";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-lg;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: SnippetsUi.run-target-connected
+                            ? "Run sends a command to the active terminal: " + SnippetsUi.run-target
+                            : "Open and connect a terminal tab to run snippets. Snippets never run automatically.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
+                }
+
+                AppButton {
+                    label: "+ New Snippet";
+                    variant: "primary";
+                    touch-friendly: root.compact;
+                    clicked => { SnippetsUi.new-clicked(); }
+                }
+            }
+
+            SearchInput {
+                query <=> SnippetsUi.search-text;
+                placeholder: "Search name, command, description, tags...";
+                touch-friendly: root.compact;
+                edited(q) => { SnippetsUi.filter-changed(); }
+                cleared => { SnippetsUi.search-text = ""; SnippetsUi.filter-changed(); }
+            }
+
+            if SnippetsUi.categories.length > 0 : HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: start;
+
+                PanelChip {
+                    label: "All";
+                    active: SnippetsUi.category-filter == "";
+                    clicked => { SnippetsUi.category-filter = ""; SnippetsUi.filter-changed(); }
+                }
+                for category in SnippetsUi.categories : PanelChip {
+                    label: category;
+                    active: SnippetsUi.category-filter == category;
+                    clicked => { SnippetsUi.category-filter = category; SnippetsUi.filter-changed(); }
+                }
+            }
+
+            if SnippetsUi.notice != "" : PanelNotice {
+                text: SnippetsUi.notice;
+                kind: SnippetsUi.notice-kind;
+            }
+
+            if SnippetsUi.form-open : PanelCard {
+                heading: SnippetsUi.form-editing-id == "" ? "NEW SNIPPET" : "EDIT SNIPPET";
+
+                AppTextInput {
+                    label: "Name";
+                    text <=> SnippetsUi.form-name;
+                    placeholder: "Disk usage";
+                    touch-friendly: root.compact;
+                }
+                AppTextInput {
+                    label: "Description";
+                    text <=> SnippetsUi.form-description;
+                    placeholder: "Optional";
+                    touch-friendly: root.compact;
+                }
+                AppMultilineInput {
+                    label: "Command";
+                    text <=> SnippetsUi.form-command;
+                    placeholder: "df -h";
+                    helper: "Several lines are sent one after another.";
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+
+                    AppTextInput {
+                        horizontal-stretch: 1;
+                        label: "Category";
+                        text <=> SnippetsUi.form-category;
+                        placeholder: "Monitoring";
+                        helper: "Used to filter the list";
+                        touch-friendly: root.compact;
+                    }
+                    AppTextInput {
+                        horizontal-stretch: 1;
+                        label: "Tags";
+                        text <=> SnippetsUi.form-tags;
+                        placeholder: "disk, ops";
+                        helper: "Comma-separated";
+                        touch-friendly: root.compact;
+                    }
+                }
+
+                if SnippetsUi.form-error != "" : PanelNotice {
+                    text: SnippetsUi.form-error;
+                    kind: 2;
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space-xs;
+                    alignment: end;
+
+                    AppButton {
+                        label: "Cancel";
+                        variant: "ghost";
+                        touch-friendly: root.compact;
+                        clicked => { SnippetsUi.cancel-form(); }
+                    }
+                    AppButton {
+                        label: "Save";
+                        variant: "primary";
+                        touch-friendly: root.compact;
+                        clicked => { SnippetsUi.save-form(); }
+                    }
+                }
+            }
+
+            if SnippetsUi.items.length == 0 : Text {
+                text: SnippetsUi.total-count == 0
+                    ? "No snippets yet. Save commands you run often, then copy or run them in a terminal."
+                    : "No snippets match the search.";
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+
+            for item in SnippetsUi.items : SnippetCard {
+                item: item;
+                can-run: SnippetsUi.run-target-connected;
+                delete-armed: SnippetsUi.delete-armed-id == item.id;
+                compact: root.compact;
+            }
+        }
+    }
+
+    Modal {
+        width: 100%;
+        height: 100%;
+        open: SnippetsUi.confirm-open;
+        title: SnippetsUi.confirm-title;
+        subtitle: "This command looks destructive. Review it before running.";
+        max-dialog-width: 520px;
+        compact: root.compact;
+        closed => { SnippetsUi.cancel-run(); }
+
+        Text {
+            text: "Why: " + SnippetsUi.confirm-reasons;
+            color: Theme.status-error;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        Rectangle {
+            background: Theme.bg-terminal;
+            border-radius: Theme.radius-sm;
+            min-height: preview.preferred-height + 12px;
+
+            preview := Text {
+                x: 8px;
+                width: parent.width - 16px;
+                text: SnippetsUi.confirm-command;
+                color: Theme.text-terminal;
+                font-family: "Consolas";
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: "Target: " + SnippetsUi.confirm-target;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            alignment: end;
+
+            AppButton {
+                label: "Cancel";
+                variant: "ghost";
+                clicked => { SnippetsUi.cancel-run(); }
+            }
+            AppButton {
+                label: "Run anyway";
+                variant: "danger";
+                clicked => { SnippetsUi.confirm-run(); }
+            }
+        }
+    }
+}

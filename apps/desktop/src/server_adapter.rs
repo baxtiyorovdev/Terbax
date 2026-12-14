@@ -446,6 +446,7 @@ pub fn start_one_click_connect(
                 ctrl.select_section_by_index(3);
                 ctrl.snapshot()
             };
+            window.set_terminal_subview(0);
             if let Ok(snap) = snap {
                 crate::apply_snapshot(window, &snap);
             }
@@ -500,25 +501,16 @@ pub fn start_one_click_connect(
                     return;
                 }
             };
-            let key_store = controller.borrow().services().keys.clone();
-            let provider = match prepared.credentials.into_provider(key_store) {
-                Ok(p) => p,
+            let fallback_host = prepared.host.clone();
+            let (host, session) = match prepared.create_session(&ssh_manager) {
+                Ok(pair) => pair,
                 Err(err) => {
                     let app_err = AppError::Ssh(err);
-                    present_connection_error(window, Some(&prepared.host), &app_err);
-                    return;
-                }
-            };
-            let session = match ssh_manager.create_session(prepared.config, provider) {
-                Ok(s) => s,
-                Err(err) => {
-                    let app_err = AppError::Ssh(err);
-                    present_connection_error(window, Some(&prepared.host), &app_err);
+                    present_connection_error(window, Some(&fallback_host), &app_err);
                     return;
                 }
             };
 
-            let host = prepared.host;
             let endpoint = format!("{}@{}:{}", host.username, host.hostname, host.port);
             let host_id_for_task = host.id.clone();
             let host_name_for_task = host.name.clone();
@@ -797,6 +789,7 @@ fn complete_in_flight_connection(
                 let _ = controller.borrow().record_host_connected(&host_id);
 
                 let viewport = terminal_adapter.borrow().viewport_size();
+                let session_for_forwards = Arc::clone(&session);
                 terminal_adapter.borrow_mut().manager.attach_ssh_session(
                     session,
                     &runtime,
@@ -822,6 +815,13 @@ fn complete_in_flight_connection(
                     &mut server_state.borrow_mut(),
                 );
                 crate::show_toast(window, &format!("Connected to `{host_name}`"), 1);
+                window.set_terminal_subview(0);
+                // Only rules the user marked auto-start; nothing runs otherwise.
+                crate::advanced_adapter::start_auto_forwards(
+                    window,
+                    session_for_forwards,
+                    &host_id,
+                );
             }
             Err(ssh_err) => {
                 // Step 6: Display meaningful error (Auth error dialog vs Connection failure dialog).

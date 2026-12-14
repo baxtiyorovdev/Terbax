@@ -4,7 +4,7 @@ use crate::{AppSettings, StorageError, now_unix_timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// Latest schema version supported by this build of `storage`.
-pub const LATEST_SCHEMA_VERSION: u32 = 4;
+pub const LATEST_SCHEMA_VERSION: u32 = 5;
 
 /// A single forward SQLite schema migration.
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +106,44 @@ pub const MIGRATIONS: &[Migration] = &[
             ALTER TABLE hosts ADD COLUMN last_connected_at INTEGER CHECK(last_connected_at IS NULL OR last_connected_at >= 0);
             CREATE INDEX IF NOT EXISTS idx_hosts_favorite ON hosts(favorite);
             CREATE INDEX IF NOT EXISTS idx_hosts_last_connected_at ON hosts(last_connected_at);
+        "#,
+    },
+    Migration {
+        version: 5,
+        name: "005_snippets_and_connection_profiles",
+        sql: r#"
+            CREATE TABLE IF NOT EXISTS snippets (
+                id          TEXT PRIMARY KEY NOT NULL,
+                name        TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                command     TEXT NOT NULL,
+                category    TEXT NOT NULL DEFAULT '',
+                created_at  INTEGER NOT NULL CHECK(created_at >= 0),
+                updated_at  INTEGER NOT NULL CHECK(updated_at >= 0)
+            );
+
+            CREATE TABLE IF NOT EXISTS snippet_tags (
+                snippet_id TEXT NOT NULL REFERENCES snippets(id) ON DELETE CASCADE,
+                tag        TEXT NOT NULL,
+                PRIMARY KEY (snippet_id, tag)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_snippets_name ON snippets(name COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_snippets_category ON snippets(category COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_snippet_tags_tag ON snippet_tags(tag COLLATE NOCASE);
+
+            CREATE TABLE IF NOT EXISTS connection_profiles (
+                host_id                 TEXT PRIMARY KEY NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+                connect_timeout_secs    INTEGER CHECK(connect_timeout_secs IS NULL OR connect_timeout_secs BETWEEN 1 AND 300),
+                keepalive_interval_secs INTEGER CHECK(keepalive_interval_secs IS NULL OR keepalive_interval_secs BETWEEN 0 AND 3600),
+                preferred_auth          TEXT NOT NULL DEFAULT 'host_default',
+                terminal_type           TEXT NOT NULL DEFAULT 'xterm-256color',
+                compression             INTEGER NOT NULL DEFAULT 0 CHECK(compression IN (0, 1)),
+                environment_json        TEXT NOT NULL DEFAULT '[]',
+                forwarding_rules_json   TEXT NOT NULL DEFAULT '[]',
+                jump_host_ids_json      TEXT NOT NULL DEFAULT '[]',
+                updated_at              INTEGER NOT NULL CHECK(updated_at >= 0)
+            );
         "#,
     },
 ];

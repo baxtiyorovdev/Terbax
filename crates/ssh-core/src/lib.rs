@@ -12,10 +12,15 @@
 //! - [`SshSession`]: Individual session lifecycle (TCP, handshake, auth, exec, PTY,
 //!   interactive shell, cancellation, graceful disconnect, and reconnection).
 //! - [`SshConnectionManager`]: Multi-session coordinator implementing [`SshEngine`].
+//! - [`ForwardSpec`] / [`SshSession::start_forward`]: opt-in local, remote, and dynamic
+//!   SOCKS5 port forwarding (loopback-only by default, with port conflict detection).
+//! - [`JumpHost`]: ProxyJump chains with host key verification and per-hop errors.
 
 mod auth;
 mod cancel;
 mod error;
+mod forwarding;
+mod jump;
 mod known_hosts;
 mod manager;
 mod runtime;
@@ -27,6 +32,12 @@ pub use auth::{
 };
 pub use cancel::CancellationToken;
 pub use error::{IoPhase, SshError};
+pub use forwarding::{
+    DEFAULT_FORWARD_BIND_ADDRESS, ForwardId, ForwardKind, ForwardSpec, ForwardState, ForwardStatus,
+    MAX_CONNECTIONS_PER_FORWARD, SOCKS5_HANDSHAKE_TIMEOUT, check_local_port_available,
+    parse_bind_address,
+};
+pub use jump::{JumpHost, MAX_JUMP_HOSTS, hop_label};
 pub use known_hosts::{
     ChannelHostKeyPromptHandler, HostKeyDecision, HostKeyInfo, HostKeyPromptHandler,
     HostKeySecurityWarning, HostKeyStatus, HostKeyVerificationOutcome, HostKeyVerificationRequest,
@@ -36,10 +47,11 @@ pub use known_hosts::{
 pub use manager::SshConnectionManager;
 pub use runtime::SharedRuntime;
 pub use session::{
-    CommandOutput, ConnectionConfig, ConnectionState, DEFAULT_CHANNEL_BUFFER_SIZE,
-    DEFAULT_CONNECT_TIMEOUT, DEFAULT_KEEPALIVE_INTERVAL, DEFAULT_KEEPALIVE_MAX, InteractiveShell,
+    CommandOutput, CompressionPreference, ConnectionConfig, ConnectionState,
+    DEFAULT_CHANNEL_BUFFER_SIZE, DEFAULT_CONNECT_TIMEOUT, DEFAULT_KEEPALIVE_INTERVAL,
+    DEFAULT_KEEPALIVE_MAX, DEFAULT_TERMINAL_TYPE, InteractiveShell, MAX_ENVIRONMENT_VARIABLES,
     PtyConfig, ReconnectPolicy, SessionEvent, SessionInfo, SessionState, ShellEvent, ShellReader,
-    ShellWriter, SshSession, SubsystemStream,
+    ShellWriter, SshSession, SubsystemStream, validate_environment, validate_terminal_type,
 };
 
 use crypto::SecretBytes;

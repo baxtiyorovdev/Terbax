@@ -31,6 +31,15 @@ This roadmap outlines the phased evolution of Terbax from its Rust + Slint works
 - [x] Add SFTP dual-pane / remote browser view to the UI.
 - [x] Add Backup management views to the UI (Settings → Backup & Restore: export presets, private-key consent, import preview, per-item conflict resolution).
 
+## Phase 10 — Advanced SSH Features (Completed)
+
+- [x] Local, remote and dynamic (SOCKS5) port forwarding with start/stop, per-forward status, port conflict detection, saved rules and a loopback-only default (`crates/ssh-core/src/forwarding.rs`).
+- [x] ProxyJump-style jump host chains (up to 4 hops) with host key verification and error reporting per hop, reusing saved identities (`crates/ssh-core/src/jump.rs`).
+- [x] Command snippets (name, description, command, category, tags, created date) with search, copy, and run in the active terminal; destructive commands need confirmation (`crates/app-core/src/snippets.rs`).
+- [x] Per-server connection profiles: timeout, keepalive, preferred authentication, terminal type, environment variables, compression, forwarding rules, jump hosts (schema v5).
+- [x] Desktop UI: Terminal → Snippets and Terminal → Profiles & Forwarding.
+- [ ] Include profiles and snippets in `.sshx` backups.
+
 ## Phase 5 — Mobile Targets (Android & iOS)
 
 - [ ] Extract shared Slint components and responsive layouts into a shared UI module.
