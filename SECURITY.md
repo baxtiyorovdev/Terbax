@@ -147,3 +147,39 @@ The SFTP client runs `russh-sftp` (v4) over a `sftp` subsystem channel of an exi
 - **Bounded memory:** Transfers stream in fixed-size chunks (64 KiB by default) with a bounded number of in-flight SFTP requests; files are never loaded into memory whole. Concurrent transfers are limited (3 by default), and listings are capped.
 - **Local path traversal:** Download destinations are built with `safe_local_child`, which accepts only a single normal path component (no separators, `..`, absolute paths, control characters, or reserved Windows device names). An existing local symlink destination is refused.
 - **Errors:** Permission, not-found, and connection-loss errors are mapped to typed `SftpError` variants and surfaced in the UI; a lost SSH connection invalidates the cached SFTP channel so the next operation reopens it after reconnecting.
+
+---
+
+## 9. Advanced SSH Features (Phase 10)
+
+Port forwarding, jump hosts, command snippets and connection profiles are all opt-in. Nothing in this section runs in the background: a forward exists only after the user starts it (or connects to a server whose rule they marked *auto-start*), forward statistics are refreshed only on request, and snippets run only when the user clicks *Run*.
+
+### 9.1 Port forwarding (`crates/ssh-core/src/forwarding.rs`)
+
+- **Loopback by default:** Every forward (local, remote and dynamic) binds to `127.0.0.1` unless the user sets another address. `ForwardSpec::validate` rejects a non-loopback bind address (`0.0.0.0`, `::`, a LAN IP) unless `allow_non_loopback` is set explicitly; the UI shows that option as a red warning ("Other devices on your network could use this forward"). Bind addresses must be IP literals or `localhost`, and destination hosts are validated as hostname/IP tokens (no whitespace, control characters or option-like values).
+- **Dynamic SOCKS5 has no authentication.** Anyone who can reach the SOCKS listener can open connections from the SSH server to any destination the server can reach. Keep SOCKS forwards on loopback. The server side implements only RFC 1928 *no-auth* + `CONNECT`; `BIND`, `UDP ASSOCIATE` and other auth methods are refused, and the handshake times out after 10 seconds.
+- **Remote forwards** ask the server to listen; whether a non-loopback remote bind is honoured is ultimately decided by the server's `GatewayPorts` setting. Connections arriving through a remote forward are made *from this computer* to the configured destination, so anyone who can reach the server-side port can reach that local destination. Incoming `forwarded-tcpip` channels are only accepted for ports this session registered; any other channel is closed immediately.
+- **Port conflicts** are detected before and during binding: a port already used by another Terbax forward (on the same or a wildcard address) or by another program is reported as a `PortConflict` instead of being silently replaced.
+- **Bounded resources:** each forward accepts at most 128 concurrent connections; extra connections are rejected and counted. Stopping a forward closes its listener (the port is free once `stop` returns), aborts its in-flight tunnels and cancels remote forwards on the server (`cancel-tcpip-forward`). Disconnecting a session stops all of its forwards; after a reconnect, remote forwards must be started again.
+- **Saved rules** (`connection_profiles.forwarding_rules_json` in SQLite) contain only addresses and ports, never credentials. They are validated with the same `ssh-core` policy when saved and when started.
+
+### 9.2 Jump hosts (`crates/ssh-core/src/jump.rs`)
+
+- **Host keys are verified at every hop.** Each jump host and the final target perform their own SSH handshake, checked against `known_hosts` for that hop's own `host:port`. An unknown key prompts the user as usual; a changed key aborts the whole chain. Errors name the failing hop (for example `jump host 1 of 2 (bastion:22) failed: …`).
+- **End-to-end encryption to the target:** the target's SSH session runs inside a `direct-tcpip` channel of the previous hop, so a jump host relays ciphertext. It still learns the target address, connection timing and traffic volume, and it can refuse or drop the tunnel.
+- **Credentials:** jump hosts reuse identities already saved in Terbax: a saved password (from the secure secret store) or a managed SSH key without a passphrase. Passphrase-protected keys, SSH agent and keyboard-interactive authentication are not used for jump hosts, and **agent forwarding is never enabled**, so a compromised jump host cannot use your agent.
+- **Limits:** at most 4 jump hosts; a chain may not repeat a hop or include the target itself. Each hop gets its own connection timeout, and cancelling a connection (including while a host-key prompt is open) tears down every hop already established.
+
+### 9.3 Command snippets (`crates/app-core/src/snippets.rs`)
+
+- **Never automatic:** snippets are never executed when a server or terminal tab opens. They are sent only to the active, connected terminal tab after an explicit *Run* click.
+- **Destructive-command confirmation:** before sending, the command is checked by a best-effort heuristic (for example `rm -r`/`-f`, `mkfs`, `dd of=`, `shutdown`/`reboot`, recursive `chmod`/`chown`, `kill -1`, `git push --force`, `git reset --hard`, `kubectl delete`, `terraform destroy`, `DROP`/`TRUNCATE`, writes to block devices or system files, `curl … | sh`), including after wrappers such as `sudo`, `env` and `timeout`. Matching commands need a confirmation dialog that shows the full command, the reasons and the target terminal. **The heuristic cannot recognise every dangerous command** (aliases, scripts, obfuscated input); review commands before running them.
+- **What you confirm is what runs:** at execution time the command is re-read from storage and must equal the previewed text; if the snippet changed in between, execution is refused.
+- **Storage:** snippets are stored unencrypted in the local SQLite database. Do not put passwords, tokens or other secrets in snippet commands. *Copy* places the command on the system clipboard, where other applications can read it.
+
+### 9.4 Connection profiles (`connection_profiles` table)
+
+- Profiles hold only non-secret options: connection timeout, keepalive interval, preferred authentication method, terminal type, environment variables, compression, forwarding rules and jump-host references. Deleting a server cascades to its profile.
+- **Environment variables** are sent to the server inside the encrypted SSH channel, but they are stored unencrypted locally, may be logged or visible to other users on the server, and are only accepted for names allowed by the server's `AcceptEnv`. Names must be POSIX identifiers (at most 32 variables); values may not contain NUL or newlines. Do not put secrets in them.
+- **Compression** is off by default. Compressing before encryption can, in theory, leak information about the data through ciphertext length when attacker-controlled and secret data share a stream; enable it only on slow links where it helps.
+- Profiles, snippets and forwarding rules are not yet included in `.sshx` backups.

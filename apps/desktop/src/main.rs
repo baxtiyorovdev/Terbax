@@ -8,6 +8,7 @@
 //! declarative callbacks. All displayed server and group data comes exclusively from
 //! real local storage — zero mock server data.
 
+mod advanced_adapter;
 mod backup_adapter;
 mod server_adapter;
 mod sftp_adapter;
@@ -707,6 +708,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ctrl.snapshot()
             };
             if let Some(win) = window_weak.upgrade() {
+                win.set_terminal_subview(0);
                 if let Ok(snap) = snap {
                     apply_snapshot(&win, &snap);
                 }
@@ -1674,6 +1676,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             ctrl.select_section_by_index(3);
                             ctrl.snapshot()
                         };
+                        win.set_terminal_subview(0);
                         if let Ok(snap) = snapshot {
                             apply_snapshot(&win, &snap);
                         }
@@ -1960,6 +1963,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // SFTP file manager
     sftp_adapter::install(&window, Rc::clone(&controller));
+
+    // Command snippets, connection profiles & port forwarding (Terminal section)
+    advanced_adapter::install(
+        &window,
+        Rc::clone(&controller),
+        Rc::clone(&terminal_adapter),
+    );
 
     // Backup & Restore (offline .sshx archives)
     {

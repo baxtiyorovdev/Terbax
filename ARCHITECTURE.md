@@ -43,10 +43,10 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
 | --- | --- | --- |
 | `crates/crypto` | Cryptographic traits (`KeyDerivation`, `VaultCipher`), cipher suite definitions, and redacted `SecretBytes` | *(none)* |
 | `crates/platform` | OS/device contracts (`PlatformPaths`, `SecretStore`, `ClipboardService`, `PlatformContext`) plus desktop path resolution | *(none)* |
-| `crates/storage` | Domain records (`HostProfile`, `KnownHostRecord`, `AppSettings`), repository traits, and Phase 1 in-memory bootstrap stores | *(none)* |
+| `crates/storage` | Domain records (`HostProfile`, `KnownHostRecord`, `AppSettings`, `Snippet`, `ConnectionProfile`), repository traits, SQLite and in-memory implementations | *(none)* |
 | `crates/terminal-core` | Headless VT grid/cursor types, events, input actions, and `TerminalEmulator` trait | *(none)* |
 | `crates/ssh-keys` | SSH key metadata, import/generate requests, and `KeyStore` trait | `crypto` |
-| `crates/ssh-core` | Connection request/state models and `SshEngine` trait | `ssh-keys`, `terminal-core` |
+| `crates/ssh-core` | Async `russh` client sessions, host key verification, jump-host chains (`jump.rs`), and on-demand local/remote/SOCKS5 port forwarding (`forwarding.rs`) | `ssh-keys`, `terminal-core` |
 | `crates/sftp-core` | SFTP client over `ssh-core` subsystem channels (`russh-sftp`), validated `RemotePath`, entry metadata, streaming upload/download engine, and `SftpManager` (per-session channel cache + transfer queue) | `ssh-core` |
 | `crates/backup` | Offline `.sshx` backups: validated ZIP container, `TBX1`-encrypted payloads, export scopes with private-key consent, import preview/conflict planning, and atomic restore (`BackupService`, `BackupManager`, `RestoreStore`). Format spec: [docs/BACKUP_FORMAT.md](docs/BACKUP_FORMAT.md) | `crypto`, `platform`, `ssh-keys`, `storage` |
 | `crates/app-core` | UI-independent controller, navigation model, service registry (`AppServices`), and immutable view-model snapshots (`AppSnapshot`) | `backup`, `platform`, `sftp-core`, `ssh-core`, `ssh-keys`, `storage`, `terminal-core` |
@@ -66,6 +66,14 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
 3. **Core Crates <-> Operating System (`platform`):**
    - File paths, OS keychains, and clipboard access are isolated behind traits in `crates/platform`.
    - Desktop uses `DesktopPlatformPaths` (Windows `APPDATA`/`LOCALAPPDATA`, macOS `Application Support`, Linux XDG directories).
+
+## Advanced SSH Features (Phase 10)
+
+- **Port forwarding** lives in `ssh-core`. Each `SshSession` owns a `SessionForwards` set; listeners and tunnels are Tokio tasks that exist only while a forward is started, and they are torn down on stop or disconnect. Remote-forward channels are routed by the session's client handler to the forward that registered the port.
+- **Jump hosts** are part of `ConnectionConfig::jump_hosts`. `SshSession` connects hop by hop, opening each next hop's SSH transport over a `direct-tcpip` channel of the previous one (`russh::client::connect_stream`), with its own host key verification and authentication.
+- **Connection profiles** (`storage::ConnectionProfile`, one per host) are applied by `AppController::plan_host_connection`, which merges application defaults, the profile and the resolved jump chain (with saved jump credentials) into one `ConnectionConfig`.
+- **Snippets** are stored by `SnippetRepository`; `app-core` classifies commands (`assess_command_risk`) and sends them to a terminal tab only through `AppController::execute_snippet`.
+- The desktop shell exposes them under Terminal → Snippets and Terminal → Profiles & Forwarding (`apps/desktop/src/advanced_adapter.rs`).
 
 ## Preparing for Android and iOS
 
