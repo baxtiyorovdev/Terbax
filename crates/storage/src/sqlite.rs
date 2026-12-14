@@ -269,6 +269,24 @@ impl SqliteTransaction<'_> {
     pub fn trust_host(&mut self, record: &KnownHostRecord) -> Result<(), StorageError> {
         trust_host_on_conn(&self.tx, record)
     }
+
+    /// Creates a command snippet (including its tags) inside the active transaction.
+    pub fn create_snippet(&mut self, snippet: crate::Snippet) -> Result<crate::Snippet, StorageError> {
+        advanced_repos::insert_snippet_in_tx(&self.tx, snippet)
+    }
+
+    /// Updates a command snippet (including replacing its tags) inside the active transaction.
+    pub fn update_snippet(&mut self, snippet: crate::Snippet) -> Result<crate::Snippet, StorageError> {
+        advanced_repos::update_snippet_in_tx(&self.tx, snippet)
+    }
+
+    /// Saves (inserts or replaces) a per-host connection profile inside the active transaction.
+    pub fn save_connection_profile(
+        &mut self,
+        profile: crate::ConnectionProfile,
+    ) -> Result<crate::ConnectionProfile, StorageError> {
+        advanced_repos::save_connection_profile_on_conn(&self.tx, profile)
+    }
 }
 
 fn configure_and_verify_connection(

@@ -21,7 +21,7 @@ export struct BackupPickItem {
 // All validation, cryptography, and storage logic lives in Rust (`backup` crate).
 export global BackupUi {
     // ---- Export -------------------------------------------------------------
-    // 0 full, 1 all servers, 2 selected servers, 3 server groups, 4 SSH keys, 5 settings
+    // 0 full, 1 all servers, 2 selected servers, 3 server groups, 4 SSH keys, 5 settings, 6 snippets
     in-out property <int> export-mode: 0;
     in property <[BackupPickItem]> export-hosts: [];
     in property <[BackupPickItem]> export-groups: [];
@@ -38,6 +38,7 @@ export global BackupUi {
     in property <bool> export-overwrite-pending: false;
 
     callback export-clicked(bool);
+    callback browse-export-path();
     callback toggle-export-host(int);
     callback toggle-export-group(int);
     callback select-all-export(int, bool);
@@ -57,11 +58,16 @@ export global BackupUi {
     in property <[BackupPickItem]> import-hosts: [];
     in property <[BackupPickItem]> import-groups: [];
     in property <[BackupPickItem]> import-keys: [];
+    in property <[BackupPickItem]> import-snippets: [];
+    in property <int> import-profiles-count: 0;
+    in property <int> import-profiles-conflicts: 0;
     in property <int> import-known-hosts-count: 0;
     in property <int> import-known-hosts-conflicts: 0;
     in property <bool> import-has-settings: false;
     in property <bool> import-settings-differ: false;
     in property <int> import-private-key-count: 0;
+    in-out property <bool> import-profiles: true;
+    in-out property <bool> import-profiles-overwrite: false;
     in-out property <bool> import-known-hosts: true;
     in-out property <bool> import-settings: false;
     in-out property <bool> import-private-keys: true;
@@ -71,6 +77,7 @@ export global BackupUi {
     in property <string> restore-error: "";
 
     callback open-backup-clicked();
+    callback browse-import-path();
     callback toggle-import-item(int, int);
     callback cycle-resolution(int, int);
     callback select-all-import(int, bool);
@@ -456,15 +463,17 @@ export component BackupRestorePage inherits Flickable {
                 Chip { label: "Server groups"; active: BackupUi.export-mode == 3; clicked => { BackupUi.export-mode = 3; BackupUi.refresh-export-lists(); } }
                 Chip { label: "SSH keys"; active: BackupUi.export-mode == 4; clicked => { BackupUi.export-mode = 4; } }
                 Chip { label: "Settings"; active: BackupUi.export-mode == 5; clicked => { BackupUi.export-mode = 5; } }
+                Chip { label: "Snippets"; active: BackupUi.export-mode == 6; clicked => { BackupUi.export-mode = 6; } }
             }
 
             Text {
-                text: BackupUi.export-mode == 0 ? "Everything: servers, groups, SSH key metadata, trusted host keys and preferences."
-                    : BackupUi.export-mode == 1 ? "All saved servers with their groups, key metadata and trusted host keys."
-                    : BackupUi.export-mode == 2 ? "Only the servers you tick below, with their groups and key metadata."
-                    : BackupUi.export-mode == 3 ? "The groups you tick below together with their member servers."
+                text: BackupUi.export-mode == 0 ? "Everything: servers, groups, connection profiles, command snippets, SSH key metadata, trusted host keys and preferences."
+                    : BackupUi.export-mode == 1 ? "All saved servers with their groups, connection profiles, key metadata and trusted host keys."
+                    : BackupUi.export-mode == 2 ? "Only the servers you tick below, with their groups, connection profiles and key metadata."
+                    : BackupUi.export-mode == 3 ? "The groups you tick below together with their member servers and connection profiles."
                     : BackupUi.export-mode == 4 ? "SSH key names, public keys and fingerprints. Private keys only if you opt in below."
-                    : "Application preferences (theme, terminal font, scrollback, defaults).";
+                    : BackupUi.export-mode == 5 ? "Application preferences (theme, terminal font, scrollback, defaults)."
+                    : "Saved command snippets (name, command, description, category and tags).";
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
@@ -512,7 +521,7 @@ export component BackupRestorePage inherits Flickable {
                 }
             }
 
-            if BackupUi.export-mode != 5 : VerticalLayout {
+            if BackupUi.export-mode != 5 && BackupUi.export-mode != 6 : VerticalLayout {
                 spacing: Theme.space-xs;
 
                 CheckOption {
@@ -562,13 +571,32 @@ export component BackupRestorePage inherits Flickable {
                 }
             }
 
-            AppTextInput {
-                label: "Save to";
-                text <=> BackupUi.export-path;
-                placeholder: "~/terbax-backup.sshx";
-                monospace: true;
-                helper: "Must end with .sshx. Files are written with owner-only permissions.";
-                touch-friendly: root.compact;
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                alignment: stretch;
+
+                AppTextInput {
+                    horizontal-stretch: 1;
+                    label: "Save to";
+                    text <=> BackupUi.export-path;
+                    placeholder: "~/terbax-backup.sshx";
+                    monospace: true;
+                    helper: "Must end with .sshx. Files are written with owner-only permissions.";
+                    touch-friendly: root.compact;
+                }
+
+                VerticalLayout {
+                    padding-top: 22px;
+                    alignment: start;
+
+                    AppButton {
+                        label: "Browse…";
+                        variant: "secondary";
+                        size: "sm";
+                        touch-friendly: root.compact;
+                        clicked => { BackupUi.browse-export-path(); }
+                    }
+                }
             }
 
             Message { text: BackupUi.export-error; kind: 3; }
@@ -610,13 +638,32 @@ export component BackupRestorePage inherits Flickable {
             heading: "Import .sshx";
             description: "Open a .sshx file to preview its contents. Nothing changes until you press Restore; existing data is never replaced without confirmation.";
 
-            AppTextInput {
-                label: "Backup file";
-                text <=> BackupUi.import-path;
-                placeholder: "~/terbax-backup.sshx";
-                monospace: true;
-                touch-friendly: root.compact;
-                accepted => { BackupUi.open-backup-clicked(); }
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                alignment: stretch;
+
+                AppTextInput {
+                    horizontal-stretch: 1;
+                    label: "Backup file";
+                    text <=> BackupUi.import-path;
+                    placeholder: "~/terbax-backup.sshx";
+                    monospace: true;
+                    touch-friendly: root.compact;
+                    accepted => { BackupUi.open-backup-clicked(); }
+                }
+
+                VerticalLayout {
+                    padding-top: 22px;
+                    alignment: start;
+
+                    AppButton {
+                        label: "Browse…";
+                        variant: "secondary";
+                        size: "sm";
+                        touch-friendly: root.compact;
+                        clicked => { BackupUi.browse-import-path(); }
+                    }
+                }
             }
 
             if BackupUi.import-needs-password : AppTextInput {
@@ -729,8 +776,39 @@ export component BackupRestorePage inherits Flickable {
                 }
             }
 
+            if BackupUi.import-snippets.length > 0 : VerticalLayout {
+                spacing: 2px;
+
+                SectionHeader {
+                    title: "SNIPPETS";
+                    kind: 3;
+                    select-all(kind, on) => { BackupUi.select-all-import(kind, on); }
+                }
+
+                for item[i] in BackupUi.import-snippets : PickRow {
+                    item: item;
+                    toggled => { BackupUi.toggle-import-item(3, i); }
+                    resolution-clicked => { BackupUi.cycle-resolution(3, i); }
+                }
+            }
+
             VerticalLayout {
                 spacing: Theme.space-xs;
+
+                if BackupUi.import-profiles-count > 0 : CheckOption {
+                    label: "Restore " + BackupUi.import-profiles-count + " connection profile(s)";
+                    detail: BackupUi.import-profiles-conflicts > 0
+                        ? BackupUi.import-profiles-conflicts + " server(s) already have a local profile; conflicting profiles are skipped unless overwrite is enabled below."
+                        : "Includes timeouts, keepalive, environment, port forwarding rules, jump chains and ProxyCommand.";
+                    checked <=> BackupUi.import-profiles;
+                }
+
+                if BackupUi.import-profiles && BackupUi.import-profiles-conflicts > 0 : CheckOption {
+                    label: "Overwrite " + BackupUi.import-profiles-conflicts + " conflicting connection profile(s)";
+                    detail: "Replaces existing per-server connection profiles (asks for confirmation).";
+                    danger: true;
+                    checked <=> BackupUi.import-profiles-overwrite;
+                }
 
                 if BackupUi.import-private-key-count > 0 : CheckOption {
                     label: "Restore " + BackupUi.import-private-key-count + " private key(s) into secure storage";

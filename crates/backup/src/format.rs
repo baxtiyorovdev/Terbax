@@ -36,6 +36,10 @@ pub const KEYS_INDEX_ENTRY: &str = "keys/index.json";
 pub const PRIVATE_KEYS_DIR: &str = "keys/private/";
 /// Trusted known-host fingerprints entry.
 pub const KNOWN_HOSTS_ENTRY: &str = "metadata/known_hosts.json";
+/// Per-host connection profiles extension entry (forward-compatible with v1 readers).
+pub const PROFILES_ENTRY: &str = "extensions/profiles.json";
+/// Reusable command snippets extension entry (forward-compatible with v1 readers).
+pub const SNIPPETS_ENTRY: &str = "extensions/snippets.json";
 /// Prefix reserved for forward-compatible optional extensions (ignored by this reader).
 pub const EXTENSIONS_DIR: &str = "extensions/";
 
@@ -118,6 +122,8 @@ pub enum ExportKind {
     SshKeys,
     /// Application settings only.
     Settings,
+    /// Reusable command snippets only.
+    Snippets,
     /// Any other combination.
     Custom,
     /// Written by a newer version with a kind this build does not know.
@@ -136,10 +142,15 @@ impl ExportKind {
             Self::Groups => "Server groups",
             Self::SshKeys => "SSH keys",
             Self::Settings => "Settings",
+            Self::Snippets => "Command snippets",
             Self::Custom => "Custom export",
             Self::Unknown => "Backup",
         }
     }
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// Record counts and categories contained in a (decrypted) archive.
@@ -159,6 +170,12 @@ pub struct ContentsSummary {
     pub known_hosts: usize,
     /// Whether application preferences are included.
     pub preferences: bool,
+    /// Number of per-host connection profiles included.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub profiles: usize,
+    /// Number of reusable command snippets included.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub snippets: usize,
 }
 
 /// Descriptor of the encryption applied to `payload.enc`.
@@ -307,6 +324,8 @@ pub(crate) enum EntryKind {
     KeysIndex,
     PrivateKey,
     KnownHosts,
+    Profiles,
+    Snippets,
     Extension,
 }
 
@@ -317,6 +336,8 @@ pub(crate) fn classify_data_entry(path: &str) -> Option<EntryKind> {
         PREFERENCES_ENTRY => Some(EntryKind::Preferences),
         KEYS_INDEX_ENTRY => Some(EntryKind::KeysIndex),
         KNOWN_HOSTS_ENTRY => Some(EntryKind::KnownHosts),
+        PROFILES_ENTRY => Some(EntryKind::Profiles),
+        SNIPPETS_ENTRY => Some(EntryKind::Snippets),
         p if is_private_key_entry(p) => Some(EntryKind::PrivateKey),
         p if p.starts_with(EXTENSIONS_DIR) && p.len() > EXTENSIONS_DIR.len() => {
             Some(EntryKind::Extension)

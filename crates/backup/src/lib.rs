@@ -35,7 +35,7 @@ pub use crypto::KdfParams;
 pub use error::BackupError;
 pub use export::{
     BackupPassword, ExportOptions, ExportedBackup, GroupScope, HostScope, KeyScope, KnownHostScope,
-    PrivateKeyPolicy,
+    PrivateKeyPolicy, ProfileScope, SnippetScope,
 };
 pub use format::{
     ArchiveLimits, BACKUP_FILE_EXTENSION, ContentsSummary, EncryptionInfo, ExportKind,
@@ -44,8 +44,8 @@ pub use format::{
 pub use manager::{BackupManager, read_backup_file, write_backup_file};
 pub use restore::{
     ConflictResolution, GroupConflict, GroupPreview, HostConflict, HostPreview, ImportPreview,
-    KeyConflict, KeyPreview, KnownHostPreview, RestoreProgress, RestoreReport, RestoreSelection,
-    SettingsPreview,
+    KeyConflict, KeyPreview, KnownHostPreview, ProfileConflict, ProfilePreview, RestoreProgress,
+    RestoreReport, RestoreSelection, SettingsPreview, SnippetConflict, SnippetPreview,
 };
 pub use ssh_keys::PrivateKeyExportConfirmation;
 pub use store::{LocalState, RestoreOp, RestoreStore, apply_op};

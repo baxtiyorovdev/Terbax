@@ -5,12 +5,18 @@ use crate::container::{Container, read_container};
 use crate::format::{
     ArchiveLimits, ContentsSummary, ENCRYPTION_SCHEME_VERSION, EncryptionInfo, EntryKind,
     GROUPS_ENTRY, HOSTS_ENTRY, KEYS_INDEX_ENTRY, KNOWN_HOSTS_ENTRY, Manifest, PAYLOAD_AAD_CONTEXT,
-    PAYLOAD_ENTRY, PREFERENCES_ENTRY, classify_data_entry, is_private_key_entry,
+    PAYLOAD_ENTRY, PREFERENCES_ENTRY, PROFILES_ENTRY, SNIPPETS_ENTRY, classify_data_entry,
+    is_private_key_entry,
 };
-use crate::model::{GroupsFile, HostsFile, KeysFile, KnownHostsFile, PreferencesFile, parse_entry};
+use crate::model::{
+    GroupsFile, HostsFile, KeysFile, KnownHostsFile, PreferencesFile, ProfilesFile, SnippetsFile,
+    parse_entry,
+};
 use crypto::{CipherSuite, CryptoError, SecretBytes, inspect_envelope, open_with_passphrase};
 use std::collections::{BTreeMap, BTreeSet};
-use storage::{AppSettings, KnownHostRecord, SshGroup, SshHost, SshKeyMetadata};
+use storage::{
+    AppSettings, ConnectionProfile, KnownHostRecord, Snippet, SshGroup, SshHost, SshKeyMetadata,
+};
 
 /// Non-secret archive information readable without a password.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +83,10 @@ pub struct BackupArchive {
     pub known_hosts: Vec<KnownHostRecord>,
     /// Application settings, if included.
     pub settings: Option<AppSettings>,
+    /// Per-host connection profiles, if included.
+    pub profiles: Vec<ConnectionProfile>,
+    /// Saved command snippets, if included.
+    pub snippets: Vec<Snippet>,
     /// Non-fatal observations made while reading.
     pub warnings: Vec<String>,
 }
@@ -93,6 +103,8 @@ impl BackupArchive {
             private_keys: self.keys.iter().filter(|k| k.private_key.is_some()).count(),
             known_hosts: self.known_hosts.len(),
             preferences: self.settings.is_some(),
+            profiles: self.profiles.len(),
+            snippets: self.snippets.len(),
         })
     }
 }
@@ -267,6 +279,14 @@ fn decode_contents(container: &Container, info: ArchiveInfo) -> Result<BackupArc
         }
         None => None,
     };
+    let profiles = match container.entries.get(PROFILES_ENTRY) {
+        Some(bytes) => decode_profiles(bytes)?,
+        None => Vec::new(),
+    };
+    let snippets = match container.entries.get(SNIPPETS_ENTRY) {
+        Some(bytes) => decode_snippets(bytes)?,
+        None => Vec::new(),
+    };
 
     let private_count = keys.iter().filter(|k| k.private_key.is_some()).count();
     if summary.hosts != hosts.len()
@@ -275,6 +295,8 @@ fn decode_contents(container: &Container, info: ArchiveInfo) -> Result<BackupArc
         || summary.private_keys != private_count
         || summary.known_hosts != known_hosts.len()
         || summary.preferences != settings.is_some()
+        || summary.profiles != profiles.len()
+        || summary.snippets != snippets.len()
     {
         return Err(BackupError::InvalidArchive(
             "manifest contents summary does not match the archive entries".to_owned(),
@@ -288,6 +310,8 @@ fn decode_contents(container: &Container, info: ArchiveInfo) -> Result<BackupArc
         keys,
         known_hosts,
         settings,
+        profiles,
+        snippets,
         warnings,
     })
 }
@@ -443,6 +467,40 @@ fn decode_known_hosts(bytes: &[u8]) -> Result<Vec<KnownHostRecord>, BackupError>
             });
         }
         out.push(rec);
+    }
+    Ok(out)
+}
+
+fn decode_profiles(bytes: &[u8]) -> Result<Vec<ConnectionProfile>, BackupError> {
+    let file: ProfilesFile = parse_entry(PROFILES_ENTRY, bytes)?;
+    let mut host_ids = BTreeSet::new();
+    let mut out = Vec::with_capacity(file.profiles.len());
+    for record in file.profiles {
+        let profile = record.into_domain(PROFILES_ENTRY)?;
+        if !host_ids.insert(profile.host_id.0.clone()) {
+            return Err(BackupError::DuplicateId {
+                entity: "connection_profile",
+                id: profile.host_id.0,
+            });
+        }
+        out.push(profile);
+    }
+    Ok(out)
+}
+
+fn decode_snippets(bytes: &[u8]) -> Result<Vec<Snippet>, BackupError> {
+    let file: SnippetsFile = parse_entry(SNIPPETS_ENTRY, bytes)?;
+    let mut ids = BTreeSet::new();
+    let mut out = Vec::with_capacity(file.snippets.len());
+    for record in file.snippets {
+        let snippet = record.into_domain(SNIPPETS_ENTRY)?;
+        if !ids.insert(snippet.id.0.clone()) {
+            return Err(BackupError::DuplicateId {
+                entity: "snippet",
+                id: snippet.id.0,
+            });
+        }
+        out.push(snippet);
     }
     Ok(out)
 }

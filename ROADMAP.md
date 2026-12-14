@@ -38,7 +38,7 @@ This roadmap outlines the phased evolution of Terbax from its Rust + Slint works
 - [x] Command snippets (name, description, command, category, tags, created date) with search, copy, and run in the active terminal; destructive commands need confirmation (`crates/app-core/src/snippets.rs`).
 - [x] Per-server connection profiles: timeout, keepalive, preferred authentication, terminal type, environment variables, compression, forwarding rules, jump hosts (schema v5).
 - [x] Desktop UI: Terminal → Snippets and Terminal → Profiles & Forwarding.
-- [ ] Include profiles and snippets in `.sshx` backups.
+- [x] Include profiles and snippets in `.sshx` backups.
 
 ## Phase 5 — Mobile Targets (Android & iOS)
 

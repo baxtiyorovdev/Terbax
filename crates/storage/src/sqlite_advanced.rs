@@ -81,30 +81,66 @@ fn replace_snippet_tags(tx: &Transaction<'_>, snippet: &Snippet) -> Result<(), S
     Ok(())
 }
 
-impl SnippetRepository for SqliteStorage {
-    fn create_snippet(&self, snippet: Snippet) -> Result<Snippet, StorageError> {
-        let snippet = snippet.normalized();
-        snippet.validate()?;
-        let mut conn = self.lock_conn()?;
-        let tx = conn.transaction().map_err(backend)?;
-        tx.execute(
-            &format!(
-                "INSERT INTO snippets ({SNIPPET_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
-            ),
+pub(super) fn insert_snippet_in_tx(
+    tx: &Transaction<'_>,
+    snippet: Snippet,
+) -> Result<Snippet, StorageError> {
+    let snippet = snippet.normalized();
+    snippet.validate()?;
+    tx.execute(
+        &format!("INSERT INTO snippets ({SNIPPET_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"),
+        params![
+            snippet.id.0,
+            snippet.name,
+            snippet.description,
+            snippet.command,
+            snippet.category,
+            snippet.created_at,
+            snippet.updated_at
+        ],
+    )
+    .map_err(|e| map_sqlite_error(e, "snippet", &snippet.id.0))?;
+    replace_snippet_tags(tx, &snippet)?;
+    Ok(snippet)
+}
+
+pub(super) fn update_snippet_in_tx(
+    tx: &Transaction<'_>,
+    snippet: Snippet,
+) -> Result<Snippet, StorageError> {
+    let snippet = snippet.normalized();
+    snippet.validate()?;
+    let changed = tx
+        .execute(
+            "UPDATE snippets SET name = ?2, description = ?3, command = ?4, category = ?5, \
+             updated_at = ?6 WHERE id = ?1",
             params![
                 snippet.id.0,
                 snippet.name,
                 snippet.description,
                 snippet.command,
                 snippet.category,
-                snippet.created_at,
                 snippet.updated_at
             ],
         )
         .map_err(|e| map_sqlite_error(e, "snippet", &snippet.id.0))?;
-        replace_snippet_tags(&tx, &snippet)?;
+    if changed == 0 {
+        return Err(StorageError::NotFound {
+            entity: "snippet",
+            id: snippet.id.0,
+        });
+    }
+    replace_snippet_tags(tx, &snippet)?;
+    Ok(snippet)
+}
+
+impl SnippetRepository for SqliteStorage {
+    fn create_snippet(&self, snippet: Snippet) -> Result<Snippet, StorageError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(backend)?;
+        let saved = insert_snippet_in_tx(&tx, snippet)?;
         tx.commit().map_err(backend)?;
-        Ok(snippet)
+        Ok(saved)
     }
 
     fn get_snippet(&self, id: &SnippetId) -> Result<Option<Snippet>, StorageError> {
@@ -147,33 +183,11 @@ impl SnippetRepository for SqliteStorage {
     }
 
     fn update_snippet(&self, snippet: Snippet) -> Result<Snippet, StorageError> {
-        let snippet = snippet.normalized();
-        snippet.validate()?;
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().map_err(backend)?;
-        let changed = tx
-            .execute(
-                "UPDATE snippets SET name = ?2, description = ?3, command = ?4, category = ?5, \
-                 updated_at = ?6 WHERE id = ?1",
-                params![
-                    snippet.id.0,
-                    snippet.name,
-                    snippet.description,
-                    snippet.command,
-                    snippet.category,
-                    snippet.updated_at
-                ],
-            )
-            .map_err(|e| map_sqlite_error(e, "snippet", &snippet.id.0))?;
-        if changed == 0 {
-            return Err(StorageError::NotFound {
-                entity: "snippet",
-                id: snippet.id.0,
-            });
-        }
-        replace_snippet_tags(&tx, &snippet)?;
+        let saved = update_snippet_in_tx(&tx, snippet)?;
         tx.commit().map_err(backend)?;
-        Ok(snippet)
+        Ok(saved)
     }
 
     fn delete_snippet(&self, id: &SnippetId) -> Result<(), StorageError> {
@@ -323,6 +337,88 @@ fn decode_profile(raw: RawProfile) -> Result<ConnectionProfile, StorageError> {
     Ok(profile)
 }
 
+pub(super) fn save_connection_profile_on_conn(
+    conn: &Connection,
+    mut profile: ConnectionProfile,
+) -> Result<ConnectionProfile, StorageError> {
+    profile.validate()?;
+    profile.updated_at = now_unix_timestamp();
+    let environment = to_json(
+        &profile
+            .environment
+            .iter()
+            .map(|e| EnvDto {
+                name: e.name.clone(),
+                value: e.value.clone(),
+            })
+            .collect::<Vec<_>>(),
+    )?;
+    let rules = to_json(
+        &profile
+            .forwarding_rules
+            .iter()
+            .map(|r| RuleDto {
+                id: r.id.clone(),
+                label: r.label.clone(),
+                kind: r.kind.as_str().to_owned(),
+                bind_address: r.bind_address.clone(),
+                bind_port: r.bind_port,
+                target_host: r.target_host.clone(),
+                target_port: r.target_port,
+                allow_non_loopback: r.allow_non_loopback,
+                auto_start: r.auto_start,
+            })
+            .collect::<Vec<_>>(),
+    )?;
+    let jumps = to_json(
+        &profile
+            .jump_host_ids
+            .iter()
+            .map(|h| h.0.clone())
+            .collect::<Vec<_>>(),
+    )?;
+    conn.execute(
+        &format!(
+            "INSERT INTO connection_profiles ({PROFILE_COLUMNS}) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+             ON CONFLICT(host_id) DO UPDATE SET \
+             connect_timeout_secs = excluded.connect_timeout_secs, \
+             keepalive_interval_secs = excluded.keepalive_interval_secs, \
+             preferred_auth = excluded.preferred_auth, \
+             terminal_type = excluded.terminal_type, \
+             compression = excluded.compression, \
+             environment_json = excluded.environment_json, \
+             forwarding_rules_json = excluded.forwarding_rules_json, \
+             jump_host_ids_json = excluded.jump_host_ids_json, \
+             proxy_command = excluded.proxy_command, \
+             updated_at = excluded.updated_at"
+        ),
+        params![
+            profile.host_id.0,
+            profile.connect_timeout_secs,
+            profile.keepalive_interval_secs,
+            profile.preferred_auth.as_str(),
+            profile.terminal_type,
+            profile.compression,
+            environment,
+            rules,
+            jumps,
+            profile.proxy_command,
+            profile.updated_at
+        ],
+    )
+    .map_err(|e| {
+        match map_sqlite_error(e, "connection_profile", &profile.host_id.0) {
+            StorageError::ForeignKeyViolation(_) => StorageError::NotFound {
+                entity: "host",
+                id: profile.host_id.0.clone(),
+            },
+            other => other,
+        }
+    })?;
+    Ok(profile)
+}
+
 impl ConnectionProfileRepository for SqliteStorage {
     fn get_connection_profile(
         &self,
@@ -342,85 +438,10 @@ impl ConnectionProfileRepository for SqliteStorage {
 
     fn save_connection_profile(
         &self,
-        mut profile: ConnectionProfile,
+        profile: ConnectionProfile,
     ) -> Result<ConnectionProfile, StorageError> {
-        profile.validate()?;
-        profile.updated_at = now_unix_timestamp();
-        let environment = to_json(
-            &profile
-                .environment
-                .iter()
-                .map(|e| EnvDto {
-                    name: e.name.clone(),
-                    value: e.value.clone(),
-                })
-                .collect::<Vec<_>>(),
-        )?;
-        let rules = to_json(
-            &profile
-                .forwarding_rules
-                .iter()
-                .map(|r| RuleDto {
-                    id: r.id.clone(),
-                    label: r.label.clone(),
-                    kind: r.kind.as_str().to_owned(),
-                    bind_address: r.bind_address.clone(),
-                    bind_port: r.bind_port,
-                    target_host: r.target_host.clone(),
-                    target_port: r.target_port,
-                    allow_non_loopback: r.allow_non_loopback,
-                    auto_start: r.auto_start,
-                })
-                .collect::<Vec<_>>(),
-        )?;
-        let jumps = to_json(
-            &profile
-                .jump_host_ids
-                .iter()
-                .map(|h| h.0.clone())
-                .collect::<Vec<_>>(),
-        )?;
         let conn = self.lock_conn()?;
-        conn.execute(
-            &format!(
-                "INSERT INTO connection_profiles ({PROFILE_COLUMNS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
-                 ON CONFLICT(host_id) DO UPDATE SET \
-                 connect_timeout_secs = excluded.connect_timeout_secs, \
-                 keepalive_interval_secs = excluded.keepalive_interval_secs, \
-                 preferred_auth = excluded.preferred_auth, \
-                 terminal_type = excluded.terminal_type, \
-                 compression = excluded.compression, \
-                 environment_json = excluded.environment_json, \
-                 forwarding_rules_json = excluded.forwarding_rules_json, \
-                 jump_host_ids_json = excluded.jump_host_ids_json, \
-                 proxy_command = excluded.proxy_command, \
-                 updated_at = excluded.updated_at"
-            ),
-            params![
-                profile.host_id.0,
-                profile.connect_timeout_secs,
-                profile.keepalive_interval_secs,
-                profile.preferred_auth.as_str(),
-                profile.terminal_type,
-                profile.compression,
-                environment,
-                rules,
-                jumps,
-                profile.proxy_command,
-                profile.updated_at
-            ],
-        )
-        .map_err(|e| {
-            match map_sqlite_error(e, "connection_profile", &profile.host_id.0) {
-                StorageError::ForeignKeyViolation(_) => StorageError::NotFound {
-                    entity: "host",
-                    id: profile.host_id.0.clone(),
-                },
-                other => other,
-            }
-        })?;
-        Ok(profile)
+        save_connection_profile_on_conn(&conn, profile)
     }
 
     fn delete_connection_profile(&self, host_id: &HostId) -> Result<(), StorageError> {

@@ -10,15 +10,15 @@ use app_core::{AppController, AppError};
 use backup::{
     ArchiveLimits, BackupArchive, BackupError, BackupPassword, ConflictResolution, ExportKind,
     ExportOptions, GroupConflict, HostConflict, ImportPreview, KeyConflict,
-    PrivateKeyExportConfirmation, RestoreSelection, read_backup_file, validate_backup_file_name,
-    write_backup_file,
+    PrivateKeyExportConfirmation, ProfileConflict, RestoreSelection, SnippetConflict,
+    read_backup_file, validate_backup_file_name, write_backup_file,
 };
 use crypto::SecretBytes;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use storage::{GroupId, HostId, HostSort, KeyId, now_unix_timestamp};
+use storage::{GroupId, HostId, HostSort, KeyId, SnippetId, now_unix_timestamp};
 
 /// Callback used to refresh the rest of the UI after data was restored.
 pub type DataChangedFn = Rc<dyn Fn(&MainWindow)>;
@@ -50,6 +50,7 @@ struct Loaded {
     hosts: Vec<ImportRow<HostId>>,
     groups: Vec<ImportRow<GroupId>>,
     keys: Vec<ImportRow<KeyId>>,
+    snippets: Vec<ImportRow<SnippetId>>,
 }
 
 #[derive(Debug, Default)]
@@ -126,6 +127,93 @@ pub fn install(
     bind!(on_export_clicked, |win, ctx, overwrite: bool| {
         export_backup(&win, ctx, overwrite);
     });
+    {
+        let weak = window.as_weak();
+        let dialog_open = Rc::new(Cell::new(false));
+        ui.on_browse_export_path(move || {
+            if dialog_open.replace(true) {
+                return;
+            }
+            let current = weak
+                .upgrade()
+                .map(|w| expand_path(&w.global::<BackupUi>().get_export_path()))
+                .unwrap_or_else(|| expand_path(&default_export_path()));
+            let mut dialog = rfd::AsyncFileDialog::new()
+                .set_title("Save Terbax Backup")
+                .add_filter("Terbax Backup (*.sshx)", &["sshx"]);
+            if let Some(parent) = current.parent().filter(|p| p.is_dir()) {
+                dialog = dialog.set_directory(parent);
+            }
+            if let Some(name) = current.file_name().and_then(|n| n.to_str()) {
+                dialog = dialog.set_file_name(name);
+            }
+            let weak = weak.clone();
+            let done = Rc::clone(&dialog_open);
+            if slint::spawn_local(async move {
+                let picked = dialog.save_file().await;
+                done.set(false);
+                if let Some(handle) = picked
+                    && let Some(win) = weak.upgrade()
+                {
+                    let mut chosen = handle.path().to_path_buf();
+                    if chosen
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_none_or(|e| !e.eq_ignore_ascii_case("sshx"))
+                    {
+                        chosen.set_extension("sshx");
+                    }
+                    let ui = win.global::<BackupUi>();
+                    ui.set_export_path(chosen.display().to_string().into());
+                    ui.set_export_overwrite_pending(false);
+                }
+            })
+            .is_err()
+            {
+                dialog_open.set(false);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let dialog_open = Rc::new(Cell::new(false));
+        ui.on_browse_import_path(move || {
+            if dialog_open.replace(true) {
+                return;
+            }
+            let current = weak
+                .upgrade()
+                .map(|w| expand_path(&w.global::<BackupUi>().get_import_path()))
+                .unwrap_or_default();
+            let mut dialog = rfd::AsyncFileDialog::new()
+                .set_title("Open Terbax Backup")
+                .add_filter("Terbax Backup (*.sshx)", &["sshx"]);
+            if let Some(dir) = current
+                .parent()
+                .filter(|p| p.is_dir())
+                .map(PathBuf::from)
+                .or_else(home_dir)
+            {
+                dialog = dialog.set_directory(dir);
+            }
+            let weak = weak.clone();
+            let done = Rc::clone(&dialog_open);
+            if slint::spawn_local(async move {
+                let picked = dialog.pick_file().await;
+                done.set(false);
+                if let Some(handle) = picked
+                    && let Some(win) = weak.upgrade()
+                {
+                    let ui = win.global::<BackupUi>();
+                    ui.set_import_path(handle.path().display().to_string().into());
+                }
+            })
+            .is_err()
+            {
+                dialog_open.set(false);
+            }
+        });
+    }
 
     bind!(on_open_backup_clicked, |win, ctx| {
         open_backup(&win, ctx);
@@ -149,7 +237,8 @@ pub fn install(
             match kind {
                 0 => toggle(&mut loaded.hosts, i),
                 1 => toggle(&mut loaded.groups, i),
-                _ => toggle(&mut loaded.keys, i),
+                2 => toggle(&mut loaded.keys, i),
+                _ => toggle(&mut loaded.snippets, i),
             }
         }
         clear_pending_confirmation(&win);
@@ -162,7 +251,8 @@ pub fn install(
             match kind {
                 0 => cycle(&mut loaded.hosts, i),
                 1 => cycle(&mut loaded.groups, i),
-                _ => cycle(&mut loaded.keys, i),
+                2 => cycle(&mut loaded.keys, i),
+                _ => cycle(&mut loaded.snippets, i),
             }
         }
         clear_pending_confirmation(&win);
@@ -173,7 +263,8 @@ pub fn install(
             match kind {
                 0 => loaded.hosts.iter_mut().for_each(|r| r.selected = on),
                 1 => loaded.groups.iter_mut().for_each(|r| r.selected = on),
-                _ => loaded.keys.iter_mut().for_each(|r| r.selected = on),
+                2 => loaded.keys.iter_mut().for_each(|r| r.selected = on),
+                _ => loaded.snippets.iter_mut().for_each(|r| r.selected = on),
             }
         }
         clear_pending_confirmation(&win);
@@ -400,11 +491,12 @@ fn export_backup(win: &MainWindow, ctx: &Ctx, overwrite_confirmed: bool) {
         }
         4 => ExportOptions::ssh_keys(),
         5 => ExportOptions::settings(),
+        6 => ExportOptions::snippets(),
         _ => ExportOptions::full(),
     };
     drop(state);
 
-    if ui.get_export_mode() != 5 && ui.get_include_private_keys() {
+    if !matches!(ui.get_export_mode(), 5 | 6) && ui.get_include_private_keys() {
         options = options.with_private_keys(if ui.get_private_key_consent() {
             PrivateKeyExportConfirmation::ExplicitlyConfirmed
         } else {
@@ -456,6 +548,12 @@ fn export_backup(win: &MainWindow, ctx: &Ctx, overwrite_confirmed: bool) {
     }
     if s.known_hosts > 0 {
         parts.push(format!("{} known host(s)", s.known_hosts));
+    }
+    if s.profiles > 0 {
+        parts.push(format!("{} profile(s)", s.profiles));
+    }
+    if s.snippets > 0 {
+        parts.push(format!("{} snippet(s)", s.snippets));
     }
     if s.preferences {
         parts.push("settings".to_owned());
@@ -563,6 +661,12 @@ fn load_preview(win: &MainWindow, ctx: &Ctx, archive: BackupArchive, preview: &I
         }
         if contents.keys > 0 {
             parts.push(format!("{} SSH key(s)", contents.keys));
+        }
+        if contents.profiles > 0 {
+            parts.push(format!("{} profile(s)", contents.profiles));
+        }
+        if contents.snippets > 0 {
+            parts.push(format!("{} snippet(s)", contents.snippets));
         }
         if contents.preferences {
             parts.push("settings".to_owned());
@@ -720,11 +824,82 @@ fn load_preview(win: &MainWindow, ctx: &Ctx, archive: BackupArchive, preview: &I
         })
         .collect();
 
+    let snippets = preview
+        .snippets
+        .iter()
+        .map(|p| {
+            let mut subtitle = if p.snippet.category.is_empty() {
+                p.snippet.command.lines().next().unwrap_or("").to_owned()
+            } else {
+                format!(
+                    "{} · {}",
+                    p.snippet.category,
+                    p.snippet.command.lines().next().unwrap_or("")
+                )
+            };
+            if subtitle.chars().count() > 72 {
+                subtitle = format!("{}…", subtitle.chars().take(71).collect::<String>());
+            }
+            let (badge, kind, allowed) = match &p.conflict {
+                None => (String::new(), 0, vec![]),
+                Some(SnippetConflict::SameId {
+                    identical: true, ..
+                }) => ("Already present".to_owned(), 1, vec![]),
+                Some(SnippetConflict::SameId { existing, .. }) => (
+                    format!("Duplicate ID · local “{}”", existing.name),
+                    2,
+                    vec![
+                        ConflictResolution::Skip,
+                        ConflictResolution::Overwrite,
+                        ConflictResolution::KeepBoth,
+                    ],
+                ),
+                Some(SnippetConflict::SameName { existing }) => (
+                    format!("Same name · local “{}”", existing.name),
+                    2,
+                    vec![
+                        ConflictResolution::Skip,
+                        ConflictResolution::Overwrite,
+                        ConflictResolution::KeepBoth,
+                    ],
+                ),
+            };
+            ImportRow {
+                id: p.snippet.id.clone(),
+                title: p.snippet.name.clone(),
+                subtitle,
+                selected: true,
+                badge,
+                badge_kind: kind,
+                allowed,
+                resolution: ConflictResolution::Skip,
+            }
+        })
+        .collect();
+
     let count = |n: usize| i32::try_from(n).unwrap_or(i32::MAX);
     ui.set_import_title(title.into());
     ui.set_import_details(details.into());
     ui.set_import_warnings(preview.warnings.join(" ").into());
     ui.set_import_conflict_count(count(preview.conflict_count()));
+    ui.set_import_profiles_count(count(preview.profiles.len()));
+    ui.set_import_profiles_conflicts(count(
+        preview
+            .profiles
+            .iter()
+            .filter(|p| {
+                matches!(
+                    p.conflict,
+                    Some(ProfileConflict::Existing {
+                        identical: false,
+                        ..
+                    })
+                )
+            })
+            .count(),
+    ));
+    ui.set_import_profiles(!preview.profiles.is_empty());
+    ui.set_import_profiles_overwrite(false);
     ui.set_import_known_hosts_count(count(preview.known_hosts.len()));
     ui.set_import_known_hosts_conflicts(count(
         preview
@@ -751,6 +926,7 @@ fn load_preview(win: &MainWindow, ctx: &Ctx, archive: BackupArchive, preview: &I
         hosts,
         groups,
         keys,
+        snippets,
     });
     ui.set_import_loaded(true);
     render_import_lists(win, &ctx.state.borrow());
@@ -770,6 +946,9 @@ fn render_import_lists(win: &MainWindow, state: &BackupUiState) {
     ui.set_import_keys(ModelRc::new(VecModel::from(
         loaded.keys.iter().map(pick_item).collect::<Vec<_>>(),
     )));
+    ui.set_import_snippets(ModelRc::new(VecModel::from(
+        loaded.snippets.iter().map(pick_item).collect::<Vec<_>>(),
+    )));
 }
 
 fn build_selection(win: &MainWindow, loaded: &Loaded, confirmed: bool) -> RestoreSelection {
@@ -778,6 +957,12 @@ fn build_selection(win: &MainWindow, loaded: &Loaded, confirmed: bool) -> Restor
         import_private_keys: ui.get_import_private_keys(),
         known_hosts: ui.get_import_known_hosts(),
         settings: ui.get_import_settings(),
+        profiles: ui.get_import_profiles(),
+        profile_resolution: if ui.get_import_profiles_overwrite() {
+            ConflictResolution::Overwrite
+        } else {
+            ConflictResolution::Skip
+        },
         overwrite_confirmed: confirmed,
         ..RestoreSelection::default()
     };
@@ -797,6 +982,12 @@ fn build_selection(win: &MainWindow, loaded: &Loaded, confirmed: bool) -> Restor
         selection.keys.insert(row.id.clone());
         selection
             .key_resolutions
+            .insert(row.id.clone(), row.resolution);
+    }
+    for row in loaded.snippets.iter().filter(|r| r.selected) {
+        selection.snippets.insert(row.id.clone());
+        selection
+            .snippet_resolutions
             .insert(row.id.clone(), row.resolution);
     }
     selection

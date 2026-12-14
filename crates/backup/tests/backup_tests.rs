@@ -7,8 +7,8 @@
 use backup::{
     ArchiveLimits, BackupError, BackupManager, BackupPassword, BackupService, ConflictResolution,
     ExportKind, ExportOptions, GroupConflict, HostConflict, KdfParams, KeyConflict, LocalState,
-    PrivateKeyExportConfirmation, RestoreOp, RestoreSelection, RestoreStore, apply_op,
-    read_backup_file, write_backup_file,
+    PrivateKeyExportConfirmation, ProfileConflict, RestoreOp, RestoreSelection, RestoreStore,
+    SnippetConflict, apply_op, read_backup_file, write_backup_file,
 };
 use crypto::SecretBytes;
 use platform::{InMemorySecretStore, PlatformError, SecretStoreBackend, SecureSecretStore};
@@ -20,8 +20,10 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use storage::{
-    AppSettings, AuthenticationMethod, GroupId, GroupRepository, HostId, HostRepository, KeyId,
-    KnownHostRecord, KnownHostsRepository, SettingsRepository, SqliteStorage, SshGroup, SshHost,
+    AppSettings, AuthenticationMethod, ConnectionProfile, ConnectionProfileRepository,
+    EnvironmentVariable, ForwardingKind, ForwardingRule, GroupId, GroupRepository, HostId,
+    HostRepository, KeyId, KnownHostRecord, KnownHostsRepository, PreferredAuthentication,
+    SettingsRepository, Snippet, SnippetId, SnippetRepository, SqliteStorage, SshGroup, SshHost,
     StorageError, ThemePreference,
 };
 
@@ -1903,4 +1905,356 @@ fn restore_report_summary_is_readable() {
     let summary = report.summary();
     assert!(summary.contains("3 server(s) added"), "{summary}");
     let _ = BTreeMap::<u8, u8>::new();
+}
+
+// ============================================================================
+// Profiles & Snippets (Phase 10 backup integration)
+// ============================================================================
+
+#[test]
+fn full_backup_roundtrips_connection_profiles_and_snippets() {
+    let src = seeded();
+    let host_web = HostId("host-web".to_owned());
+    let host_db = HostId("host-db".to_owned());
+    let host_stage = HostId("host-stage".to_owned());
+
+    let mut profile_api = ConnectionProfile::new(host_web.clone());
+    profile_api.connect_timeout_secs = Some(25);
+    profile_api.keepalive_interval_secs = Some(45);
+    profile_api.preferred_auth = PreferredAuthentication::PublicKey;
+    profile_api.terminal_type = "xterm-256color".to_owned();
+    profile_api.compression = true;
+    profile_api.environment = vec![EnvironmentVariable {
+        name: "APP_ENV".to_owned(),
+        value: "production".to_owned(),
+    }];
+    profile_api.forwarding_rules = vec![
+        ForwardingRule {
+            id: "fwd-db".to_owned(),
+            label: "Postgres".to_owned(),
+            kind: ForwardingKind::Local,
+            bind_address: "127.0.0.1".to_owned(),
+            bind_port: 15432,
+            target_host: "127.0.0.1".to_owned(),
+            target_port: 5432,
+            allow_non_loopback: false,
+            auto_start: true,
+        },
+        ForwardingRule {
+            id: "fwd-socks".to_owned(),
+            label: "SOCKS".to_owned(),
+            kind: ForwardingKind::Dynamic,
+            bind_address: "127.0.0.1".to_owned(),
+            bind_port: 1080,
+            target_host: String::new(),
+            target_port: 0,
+            allow_non_loopback: false,
+            auto_start: false,
+        },
+    ];
+    profile_api.jump_host_ids = vec![host_db.clone()];
+    src.env
+        .storage
+        .save_connection_profile(profile_api.clone())
+        .expect("save api profile");
+
+    let mut profile_proxy = ConnectionProfile::new(host_stage.clone());
+    profile_proxy.proxy_command = Some("cloudflared access ssh --hostname %h".to_owned());
+    src.env
+        .storage
+        .save_connection_profile(profile_proxy.clone())
+        .expect("save proxy profile");
+
+    let snip_logs = Snippet {
+        id: SnippetId("snip-logs".to_owned()),
+        name: "Tail Nginx logs".to_owned(),
+        description: "Follow recent access logs".to_owned(),
+        command: "sudo tail -n 100 -f /var/log/nginx/access.log".to_owned(),
+        category: "Operations".to_owned(),
+        tags: vec!["nginx".to_owned(), "logs".to_owned()],
+        created_at: 1_700_000_000,
+        updated_at: 1_700_000_100,
+    };
+    let snip_disk = Snippet {
+        id: SnippetId("snip-disk".to_owned()),
+        name: "Disk usage".to_owned(),
+        description: String::new(),
+        command: "df -h".to_owned(),
+        category: "Diagnostics".to_owned(),
+        tags: vec!["storage".to_owned()],
+        created_at: 1_700_000_050,
+        updated_at: 1_700_000_050,
+    };
+    src.env
+        .storage
+        .create_snippet(snip_logs.clone())
+        .expect("create snip-logs");
+    src.env
+        .storage
+        .create_snippet(snip_disk.clone())
+        .expect("create snip-disk");
+
+    let exported = src
+        .env
+        .backup
+        .export(&fast(
+            ExportOptions::full().encrypted(password("super secret pass")),
+        ))
+        .expect("export full");
+    assert_eq!(exported.summary.profiles, 2);
+    assert_eq!(exported.summary.snippets, 2);
+
+    let dest = Env::new();
+    let archive = dest
+        .backup
+        .open(&exported.bytes, Some(&pw("super secret pass")))
+        .expect("open");
+    assert_eq!(archive.profiles.len(), 2);
+    assert_eq!(archive.snippets.len(), 2);
+
+    let report = dest
+        .backup
+        .restore(&archive, &RestoreSelection::all(&archive))
+        .expect("restore");
+    assert_eq!(report.profiles_created, 2);
+    assert_eq!(report.snippets_created, 2);
+    assert!(report.summary().contains("2 profile(s) added"));
+    assert!(report.summary().contains("2 snippet(s) added"));
+
+    let restored_api = dest
+        .storage
+        .get_connection_profile(&host_web)
+        .expect("get api")
+        .expect("api profile present");
+    assert_eq!(restored_api.connect_timeout_secs, Some(25));
+    assert_eq!(restored_api.keepalive_interval_secs, Some(45));
+    assert_eq!(restored_api.preferred_auth, PreferredAuthentication::PublicKey);
+    assert!(restored_api.compression);
+    assert_eq!(restored_api.environment, profile_api.environment);
+    assert_eq!(restored_api.forwarding_rules, profile_api.forwarding_rules);
+    assert_eq!(restored_api.jump_host_ids, vec![host_db]);
+
+    let restored_proxy = dest
+        .storage
+        .get_connection_profile(&host_stage)
+        .expect("get proxy")
+        .expect("proxy profile present");
+    assert_eq!(
+        restored_proxy.proxy_command.as_deref(),
+        Some("cloudflared access ssh --hostname %h")
+    );
+
+    let restored_snippets = dest.storage.list_snippets().expect("list snippets");
+    assert_eq!(restored_snippets.len(), 2);
+    let restored_logs = dest
+        .storage
+        .get_snippet(&SnippetId("snip-logs".to_owned()))
+        .expect("get")
+        .expect("snip-logs present");
+    assert_eq!(restored_logs.command, snip_logs.command);
+    assert_eq!(restored_logs.tags, vec!["logs", "nginx"]);
+}
+
+#[test]
+fn profile_and_snippet_conflicts_and_host_id_remapping() {
+    let src = seeded();
+    let host_web = HostId("host-web".to_owned());
+    let host_db = HostId("host-db".to_owned());
+
+    let mut profile = ConnectionProfile::new(host_web.clone());
+    profile.keepalive_interval_secs = Some(20);
+    profile.jump_host_ids = vec![host_db.clone()];
+    src.env
+        .storage
+        .save_connection_profile(profile)
+        .expect("save src profile");
+
+    let snip = Snippet {
+        id: SnippetId("snip-check".to_owned()),
+        name: "Check uptime".to_owned(),
+        description: "From backup".to_owned(),
+        command: "uptime -p".to_owned(),
+        category: "Ops".to_owned(),
+        tags: vec!["health".to_owned()],
+        created_at: 100,
+        updated_at: 100,
+    };
+    src.env.storage.create_snippet(snip).expect("create snip");
+
+    let exported = src
+        .env
+        .backup
+        .export(&ExportOptions::full())
+        .expect("export");
+
+    // Seed destination with conflicting hosts, profile, and snippet.
+    let dest = seeded();
+    let mut local_profile = ConnectionProfile::new(host_web.clone());
+    local_profile.keepalive_interval_secs = Some(99);
+    dest.env
+        .storage
+        .save_connection_profile(local_profile)
+        .expect("save dest profile");
+
+    let local_snip = Snippet {
+        id: SnippetId("snip-local-other".to_owned()),
+        name: "Check uptime".to_owned(),
+        description: "Local version".to_owned(),
+        command: "uptime".to_owned(),
+        category: "Ops".to_owned(),
+        tags: vec![],
+        created_at: 50,
+        updated_at: 50,
+    };
+    dest.env
+        .storage
+        .create_snippet(local_snip)
+        .expect("create local snip");
+
+    let archive = dest.env.backup.open(&exported.bytes, None).expect("open");
+    let preview = dest.env.backup.preview(&archive).expect("preview");
+    assert_eq!(preview.profiles.len(), 1);
+    assert!(matches!(
+        preview.profiles[0].conflict,
+        Some(ProfileConflict::Existing {
+            identical: false,
+            ..
+        })
+    ));
+    assert_eq!(preview.snippets.len(), 1);
+    assert!(matches!(
+        preview.snippets[0].conflict,
+        Some(SnippetConflict::SameName { .. })
+    ));
+
+    // Overwriting a conflicting profile requires confirmation.
+    let mut sel = RestoreSelection::all(&archive);
+    sel.profile_resolution = ConflictResolution::Overwrite;
+    sel.snippet_resolutions
+        .insert(SnippetId("snip-check".to_owned()), ConflictResolution::KeepBoth);
+    assert!(matches!(
+        dest.env.backup.restore(&archive, &sel),
+        Err(BackupError::ConfirmationRequired(_))
+    ));
+
+    // Confirming overwrite replaces the profile and keeps both snippets with unique name.
+    sel.overwrite_confirmed = true;
+    let report = dest.env.backup.restore(&archive, &sel).expect("restore");
+    assert_eq!(report.profiles_updated, 1);
+    assert_eq!(report.snippets_created, 1);
+
+    let updated_profile = dest
+        .env
+        .storage
+        .get_connection_profile(&host_web)
+        .expect("get")
+        .expect("exists");
+    assert_eq!(updated_profile.keepalive_interval_secs, Some(20));
+
+    let all_snips = dest.env.storage.list_snippets().expect("list");
+    assert_eq!(all_snips.len(), 2);
+    assert!(all_snips.iter().any(|s| s.name == "Check uptime"));
+    assert!(all_snips.iter().any(|s| s.name == "Check uptime (imported)"));
+
+    // KeepBoth on hosts remaps the imported profile and its jump-host reference to the fresh IDs.
+    let dest_keep = seeded();
+    let archive2 = dest_keep
+        .env
+        .backup
+        .open(&exported.bytes, None)
+        .expect("open");
+    let mut sel2 = RestoreSelection::all(&archive2);
+    sel2.host_resolutions
+        .insert(host_web.clone(), ConflictResolution::KeepBoth);
+    sel2.host_resolutions
+        .insert(host_db.clone(), ConflictResolution::KeepBoth);
+    let report2 = dest_keep
+        .env
+        .backup
+        .restore(&archive2, &sel2)
+        .expect("restore keep both");
+    assert_eq!(report2.hosts_created, 2);
+    assert_eq!(report2.profiles_created, 1);
+    let profiles = dest_keep
+        .env
+        .storage
+        .list_connection_profiles()
+        .expect("profiles");
+    assert_eq!(profiles.len(), 1);
+    assert_ne!(profiles[0].host_id, host_web);
+    assert_eq!(profiles[0].jump_host_ids.len(), 1);
+    assert_ne!(profiles[0].jump_host_ids[0], host_db);
+}
+
+#[test]
+fn snippets_only_export_and_selected_server_profile_export() {
+    let src = seeded();
+    let host_web = HostId("host-web".to_owned());
+    let host_db = HostId("host-db".to_owned());
+
+    let mut profile = ConnectionProfile::new(host_web.clone());
+    profile.jump_host_ids = vec![host_db];
+    src.env
+        .storage
+        .save_connection_profile(profile)
+        .expect("save profile");
+    src.env
+        .storage
+        .create_snippet(Snippet {
+            id: SnippetId("snip-only".to_owned()),
+            name: "Restart service".to_owned(),
+            description: String::new(),
+            command: "sudo systemctl restart app".to_owned(),
+            category: "Systemd".to_owned(),
+            tags: vec![],
+            created_at: 10,
+            updated_at: 10,
+        })
+        .expect("create snippet");
+
+    // Snippets-only export
+    let snip_export = src
+        .env
+        .backup
+        .export(&ExportOptions::snippets())
+        .expect("snippets export");
+    assert_eq!(snip_export.summary.kind, ExportKind::Snippets);
+    assert_eq!(snip_export.summary.hosts, 0);
+    assert_eq!(snip_export.summary.snippets, 1);
+
+    let dest = Env::new();
+    let report = import_all(&dest, &snip_export.bytes, None);
+    assert_eq!(report.snippets_created, 1);
+    assert_eq!(dest.storage.list_snippets().expect("list").len(), 1);
+
+    // Selected-server export warns when a jump host isn't included, and drops that hop on restore.
+    let sel_export = src
+        .env
+        .backup
+        .export(&ExportOptions::selected_servers(vec![host_web.clone()]))
+        .expect("selected export");
+    assert_eq!(sel_export.summary.profiles, 1);
+    assert!(
+        sel_export
+            .warnings
+            .iter()
+            .any(|w| w.contains("jump hosts")),
+        "{:?}",
+        sel_export.warnings
+    );
+
+    let dest2 = Env::new();
+    let report2 = import_all(&dest2, &sel_export.bytes, None);
+    assert_eq!(report2.profiles_created, 1);
+    assert!(
+        report2.warnings.iter().any(|w| w.contains("jump-host")),
+        "{:?}",
+        report2.warnings
+    );
+    let restored = dest2
+        .storage
+        .get_connection_profile(&host_web)
+        .expect("get")
+        .expect("exists");
+    assert!(restored.jump_host_ids.is_empty());
 }

@@ -18,8 +18,8 @@ use ssh_keys::{SSH_KEY_SECRET_SERVICE, private_key_secret_account};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use storage::{
-    AppSettings, GroupId, HostId, KeyId, KnownHostRecord, SshGroup, SshHost, SshKeyMetadata,
-    now_unix_timestamp,
+    AppSettings, ConnectionProfile, GroupId, HostId, KeyId, KnownHostRecord, Snippet, SnippetId,
+    SshGroup, SshHost, SshKeyMetadata, now_unix_timestamp,
 };
 
 /// How to resolve a conflict between an imported record and existing local data.
@@ -83,6 +83,35 @@ pub enum KeyConflict {
     },
 }
 
+/// Conflict between an imported connection profile and an existing local profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProfileConflict {
+    /// The target host already has a saved connection profile locally.
+    Existing {
+        /// The local profile.
+        existing: ConnectionProfile,
+        /// Whether all connection profile fields are identical.
+        identical: bool,
+    },
+}
+
+/// Conflict between an imported command snippet and a local one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SnippetConflict {
+    /// A local snippet has the same identifier.
+    SameId {
+        /// The local snippet.
+        existing: Snippet,
+        /// Whether all content fields are identical.
+        identical: bool,
+    },
+    /// A local snippet with a different identifier has the same name (case-insensitive).
+    SameName {
+        /// The local snippet.
+        existing: Snippet,
+    },
+}
+
 /// Preview of one imported server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostPreview {
@@ -140,6 +169,26 @@ pub struct SettingsPreview {
     pub differs: bool,
 }
 
+/// Preview of one imported connection profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfilePreview {
+    /// The profile as stored in the backup.
+    pub profile: ConnectionProfile,
+    /// Display name of the target host (from the backup or local data), if known.
+    pub host_name: Option<String>,
+    /// Conflict with an existing local profile for the same host, if any.
+    pub conflict: Option<ProfileConflict>,
+}
+
+/// Preview of one imported command snippet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetPreview {
+    /// The snippet as stored in the backup.
+    pub snippet: Snippet,
+    /// Conflict with local snippets, if any.
+    pub conflict: Option<SnippetConflict>,
+}
+
 /// Everything a restore would touch, with conflicts, computed without modifying anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportPreview {
@@ -153,6 +202,10 @@ pub struct ImportPreview {
     pub known_hosts: Vec<KnownHostPreview>,
     /// Settings, if included.
     pub settings: Option<SettingsPreview>,
+    /// Per-host connection profiles.
+    pub profiles: Vec<ProfilePreview>,
+    /// Reusable command snippets.
+    pub snippets: Vec<SnippetPreview>,
     /// Non-fatal observations.
     pub warnings: Vec<String>,
 }
@@ -192,6 +245,32 @@ impl ImportPreview {
                 .iter()
                 .filter(|k| k.conflicting_fingerprint.is_some())
                 .count()
+            + self
+                .profiles
+                .iter()
+                .filter(|p| {
+                    !matches!(
+                        p.conflict,
+                        None | Some(ProfileConflict::Existing {
+                            identical: true,
+                            ..
+                        })
+                    )
+                })
+                .count()
+            + self
+                .snippets
+                .iter()
+                .filter(|s| {
+                    !matches!(
+                        s.conflict,
+                        None | Some(SnippetConflict::SameId {
+                            identical: true,
+                            ..
+                        })
+                    )
+                })
+                .count()
     }
 }
 
@@ -210,14 +289,22 @@ pub struct RestoreSelection {
     pub known_hosts: bool,
     /// Replace local settings with the backup's settings (an overwrite).
     pub settings: bool,
+    /// Import per-host connection profiles contained in the backup.
+    pub profiles: bool,
+    /// Backup command snippet ids to import.
+    pub snippets: BTreeSet<SnippetId>,
     /// Per-server conflict resolutions (keyed by backup id).
     pub host_resolutions: BTreeMap<HostId, ConflictResolution>,
     /// Per-group conflict resolutions (keyed by backup id).
     pub group_resolutions: BTreeMap<GroupId, ConflictResolution>,
     /// Per-key conflict resolutions (keyed by backup id).
     pub key_resolutions: BTreeMap<KeyId, ConflictResolution>,
+    /// Per-snippet conflict resolutions (keyed by backup id).
+    pub snippet_resolutions: BTreeMap<SnippetId, ConflictResolution>,
     /// Resolution for known-host fingerprints that differ locally (`Skip` or `Overwrite`).
     pub known_host_resolution: ConflictResolution,
+    /// Resolution for connection profiles that already exist locally (`Skip` or `Overwrite`).
+    pub profile_resolution: ConflictResolution,
     /// Resolution used for conflicts without an explicit entry.
     pub default_resolution: ConflictResolution,
     /// Explicit user confirmation that existing data may be overwritten.
@@ -236,6 +323,8 @@ impl RestoreSelection {
             import_private_keys: true,
             known_hosts: !archive.known_hosts.is_empty(),
             settings: false,
+            profiles: !archive.profiles.is_empty(),
+            snippets: archive.snippets.iter().map(|s| s.id.clone()).collect(),
             ..Self::default()
         }
     }
@@ -256,6 +345,13 @@ impl RestoreSelection {
 
     fn key_resolution(&self, id: &KeyId) -> ConflictResolution {
         self.key_resolutions
+            .get(id)
+            .copied()
+            .unwrap_or(self.default_resolution)
+    }
+
+    fn snippet_resolution(&self, id: &SnippetId) -> ConflictResolution {
+        self.snippet_resolutions
             .get(id)
             .copied()
             .unwrap_or(self.default_resolution)
@@ -298,6 +394,18 @@ pub struct RestoreReport {
     pub known_hosts_added: usize,
     /// Known-host fingerprints replaced.
     pub known_hosts_updated: usize,
+    /// Connection profiles created.
+    pub profiles_created: usize,
+    /// Connection profiles overwritten.
+    pub profiles_updated: usize,
+    /// Connection profiles skipped.
+    pub profiles_skipped: usize,
+    /// Command snippets created.
+    pub snippets_created: usize,
+    /// Command snippets overwritten.
+    pub snippets_updated: usize,
+    /// Command snippets skipped.
+    pub snippets_skipped: usize,
     /// Whether settings were replaced.
     pub settings_restored: bool,
     /// Non-fatal notes.
@@ -321,6 +429,10 @@ impl RestoreReport {
         push(self.keys_created, "key(s) added");
         push(self.keys_updated, "key(s) updated");
         push(self.private_keys_restored, "private key(s) restored");
+        push(self.profiles_created, "profile(s) added");
+        push(self.profiles_updated, "profile(s) replaced");
+        push(self.snippets_created, "snippet(s) added");
+        push(self.snippets_updated, "snippet(s) replaced");
         push(
             self.known_hosts_added + self.known_hosts_updated,
             "known host(s) trusted",
@@ -405,6 +517,80 @@ fn key_conflict(local: &LocalState, key: &SshKeyMetadata) -> Option<KeyConflict>
         })
 }
 
+fn profiles_identical(a: &ConnectionProfile, b: &ConnectionProfile) -> bool {
+    a.connect_timeout_secs == b.connect_timeout_secs
+        && a.keepalive_interval_secs == b.keepalive_interval_secs
+        && a.preferred_auth == b.preferred_auth
+        && a.terminal_type == b.terminal_type
+        && a.environment == b.environment
+        && a.compression == b.compression
+        && a.forwarding_rules == b.forwarding_rules
+        && a.jump_host_ids == b.jump_host_ids
+        && a.proxy_command == b.proxy_command
+}
+
+fn snippets_identical(a: &Snippet, b: &Snippet) -> bool {
+    a.name == b.name
+        && a.description == b.description
+        && a.command == b.command
+        && a.category == b.category
+        && {
+            let mut ta = a.tags.clone();
+            let mut tb = b.tags.clone();
+            ta.sort();
+            tb.sort();
+            ta == tb
+        }
+}
+
+fn snippet_conflict(local: &LocalState, snippet: &Snippet) -> Option<SnippetConflict> {
+    if let Some(existing) = local.snippets.iter().find(|s| s.id == snippet.id) {
+        return Some(SnippetConflict::SameId {
+            identical: snippets_identical(existing, snippet),
+            existing: existing.clone(),
+        });
+    }
+    let needle = snippet.name.trim();
+    local
+        .snippets
+        .iter()
+        .find(|s| s.name.trim().eq_ignore_ascii_case(needle))
+        .map(|existing| SnippetConflict::SameName {
+            existing: existing.clone(),
+        })
+}
+
+fn preview_profile_conflict(
+    archive: &BackupArchive,
+    local: &LocalState,
+    profile: &ConnectionProfile,
+) -> Option<ProfileConflict> {
+    let target_local_id = if local.hosts.iter().any(|h| h.id == profile.host_id) {
+        Some(&profile.host_id)
+    } else {
+        archive
+            .hosts
+            .iter()
+            .find(|h| h.id == profile.host_id)
+            .and_then(|incoming| {
+                local
+                    .hosts
+                    .iter()
+                    .find(|l| same_configuration(l, incoming))
+                    .map(|l| &l.id)
+            })
+    };
+    let target_id = target_local_id?;
+    local
+        .profiles
+        .iter()
+        .find(|p| &p.host_id == target_id)
+        .map(|existing| ProfileConflict::Existing {
+            identical: profiles_identical(existing, profile),
+            existing: existing.clone(),
+        })
+}
+
 /// Computes the import preview of `archive` against `local`.
 pub(crate) fn build_preview(archive: &BackupArchive, local: &LocalState) -> ImportPreview {
     let group_name = |id: &GroupId| {
@@ -479,6 +665,31 @@ pub(crate) fn build_preview(archive: &BackupArchive, local: &LocalState) -> Impo
         incoming: s.clone(),
         differs: s != &local.settings,
     });
+    let host_name = |id: &HostId| {
+        archive
+            .hosts
+            .iter()
+            .find(|h| &h.id == id)
+            .or_else(|| local.hosts.iter().find(|h| &h.id == id))
+            .map(|h| h.name.clone())
+    };
+    let profiles = archive
+        .profiles
+        .iter()
+        .map(|p| ProfilePreview {
+            profile: p.clone(),
+            host_name: host_name(&p.host_id),
+            conflict: preview_profile_conflict(archive, local, p),
+        })
+        .collect();
+    let snippets = archive
+        .snippets
+        .iter()
+        .map(|s| SnippetPreview {
+            snippet: s.clone(),
+            conflict: snippet_conflict(local, s),
+        })
+        .collect();
 
     let mut warnings = archive.warnings.clone();
     let omitted = archive
@@ -498,6 +709,8 @@ pub(crate) fn build_preview(archive: &BackupArchive, local: &LocalState) -> Impo
         keys,
         known_hosts,
         settings,
+        profiles,
+        snippets,
         warnings,
     }
 }
@@ -579,12 +792,25 @@ fn plan_restore(
             "the backup does not contain settings".to_owned(),
         ));
     }
+    for id in &selection.snippets {
+        if !archive.snippets.iter().any(|s| &s.id == id) {
+            return Err(BackupError::InvalidSelection(format!(
+                "snippet `{}` is not in the backup",
+                id.0
+            )));
+        }
+    }
     if matches!(
         selection.known_host_resolution,
         ConflictResolution::KeepBoth
     ) {
         return Err(BackupError::InvalidResolution(
             "known hosts can only be skipped or overwritten".to_owned(),
+        ));
+    }
+    if matches!(selection.profile_resolution, ConflictResolution::KeepBoth) {
+        return Err(BackupError::InvalidResolution(
+            "connection profiles can only be skipped or overwritten".to_owned(),
         ));
     }
 
@@ -830,10 +1056,20 @@ fn plan_restore(
 
     // ---- Hosts --------------------------------------------------------------------
     let local_group_ids: BTreeSet<&GroupId> = local.groups.iter().map(|g| &g.id).collect();
+    let mut host_map: BTreeMap<HostId, HostId> = BTreeMap::new();
+    let mut planned_host_ids: BTreeSet<HostId> = local.hosts.iter().map(|h| h.id.clone()).collect();
+    let mut host_labels: BTreeMap<HostId, String> = local
+        .hosts
+        .iter()
+        .map(|h| (h.id.clone(), h.name.clone()))
+        .collect();
     let mut dropped_refs = 0_usize;
     let mut overwritten_hosts: BTreeSet<HostId> = BTreeSet::new();
     for host in &archive.hosts {
         if !selection.hosts.contains(&host.id) {
+            if let Some(existing) = local.hosts.iter().find(|h| h.id == host.id) {
+                host_map.insert(host.id.clone(), existing.id.clone());
+            }
             report.hosts_skipped += 1;
             continue;
         }
@@ -863,6 +1099,9 @@ fn plan_restore(
         let resolution = selection.host_resolution(&host.id);
         match host_conflict(local, host) {
             None => {
+                planned_host_ids.insert(incoming.id.clone());
+                host_labels.insert(incoming.id.clone(), incoming.name.clone());
+                host_map.insert(host.id.clone(), incoming.id.clone());
                 ops.push(RestoreOp::InsertHost(incoming));
                 report.hosts_created += 1;
             }
@@ -871,11 +1110,15 @@ fn plan_restore(
                 identical,
             }) => {
                 if identical && resolution != ConflictResolution::KeepBoth {
+                    host_map.insert(host.id.clone(), existing.id.clone());
                     report.hosts_skipped += 1;
                     continue;
                 }
                 match resolution {
-                    ConflictResolution::Skip => report.hosts_skipped += 1,
+                    ConflictResolution::Skip => {
+                        host_map.insert(host.id.clone(), existing.id.clone());
+                        report.hosts_skipped += 1;
+                    }
                     ConflictResolution::Overwrite => {
                         if !overwritten_hosts.insert(existing.id.clone()) {
                             return Err(BackupError::InvalidResolution(format!(
@@ -884,6 +1127,8 @@ fn plan_restore(
                             )));
                         }
                         overwrites.push(format!("server `{}`", existing.name));
+                        host_labels.insert(existing.id.clone(), incoming.name.clone());
+                        host_map.insert(host.id.clone(), existing.id.clone());
                         ops.push(RestoreOp::UpdateHost(SshHost {
                             id: existing.id.clone(),
                             created_at: existing.created_at,
@@ -893,8 +1138,12 @@ fn plan_restore(
                         report.hosts_updated += 1;
                     }
                     ConflictResolution::KeepBoth => {
+                        let fresh_id = HostId(new_id("host")?);
+                        planned_host_ids.insert(fresh_id.clone());
+                        host_labels.insert(fresh_id.clone(), incoming.name.clone());
+                        host_map.insert(host.id.clone(), fresh_id.clone());
                         ops.push(RestoreOp::InsertHost(SshHost {
-                            id: HostId(new_id("host")?),
+                            id: fresh_id,
                             ..incoming
                         }));
                         report.hosts_created += 1;
@@ -902,7 +1151,10 @@ fn plan_restore(
                 }
             }
             Some(HostConflict::SameConfiguration { existing }) => match resolution {
-                ConflictResolution::Skip => report.hosts_skipped += 1,
+                ConflictResolution::Skip => {
+                    host_map.insert(host.id.clone(), existing.id.clone());
+                    report.hosts_skipped += 1;
+                }
                 ConflictResolution::Overwrite => {
                     if !overwritten_hosts.insert(existing.id.clone()) {
                         return Err(BackupError::InvalidResolution(format!(
@@ -911,6 +1163,8 @@ fn plan_restore(
                         )));
                     }
                     overwrites.push(format!("server `{}`", existing.name));
+                    host_labels.insert(existing.id.clone(), incoming.name.clone());
+                    host_map.insert(host.id.clone(), existing.id.clone());
                     ops.push(RestoreOp::UpdateHost(SshHost {
                         id: existing.id.clone(),
                         created_at: existing.created_at,
@@ -920,6 +1174,9 @@ fn plan_restore(
                     report.hosts_updated += 1;
                 }
                 ConflictResolution::KeepBoth => {
+                    planned_host_ids.insert(incoming.id.clone());
+                    host_labels.insert(incoming.id.clone(), incoming.name.clone());
+                    host_map.insert(host.id.clone(), incoming.id.clone());
                     ops.push(RestoreOp::InsertHost(incoming));
                     report.hosts_created += 1;
                 }
@@ -930,6 +1187,202 @@ fn plan_restore(
         report.warnings.push(format!(
             "{dropped_refs} server(s) reference groups or SSH keys that were not restored; those links were cleared."
         ));
+    }
+
+    // ---- Connection profiles ------------------------------------------------------
+    if selection.profiles {
+        let mut dropped_profiles = 0_usize;
+        let mut dropped_jump_hops = 0_usize;
+        let mut overwritten_profiles: BTreeSet<HostId> = BTreeSet::new();
+        for profile in &archive.profiles {
+            let target_host_id = host_map.get(&profile.host_id).cloned().or_else(|| {
+                planned_host_ids
+                    .contains(&profile.host_id)
+                    .then(|| profile.host_id.clone())
+            });
+            let Some(target_host_id) = target_host_id else {
+                dropped_profiles += 1;
+                report.profiles_skipped += 1;
+                continue;
+            };
+
+            let mut remapped_jumps = Vec::with_capacity(profile.jump_host_ids.len());
+            let mut seen_jumps: BTreeSet<HostId> = BTreeSet::new();
+            for hop in &profile.jump_host_ids {
+                let resolved = host_map
+                    .get(hop)
+                    .cloned()
+                    .or_else(|| planned_host_ids.contains(hop).then(|| hop.clone()));
+                match resolved {
+                    Some(id) if id != target_host_id && seen_jumps.insert(id.clone()) => {
+                        remapped_jumps.push(id);
+                    }
+                    _ => {
+                        dropped_jump_hops += 1;
+                    }
+                }
+            }
+
+            let incoming = ConnectionProfile {
+                host_id: target_host_id.clone(),
+                jump_host_ids: remapped_jumps,
+                updated_at: now,
+                ..profile.clone()
+            };
+
+            match local.profiles.iter().find(|p| p.host_id == target_host_id) {
+                None => {
+                    ops.push(RestoreOp::SaveProfile(incoming));
+                    report.profiles_created += 1;
+                }
+                Some(existing) if profiles_identical(existing, &incoming) => {
+                    report.profiles_skipped += 1;
+                }
+                Some(_) => match selection.profile_resolution {
+                    ConflictResolution::Skip => {
+                        report.profiles_skipped += 1;
+                    }
+                    ConflictResolution::Overwrite => {
+                        if !overwritten_profiles.insert(target_host_id.clone()) {
+                            return Err(BackupError::InvalidResolution(format!(
+                                "connection profile for `{}` would be overwritten twice",
+                                target_host_id.0
+                            )));
+                        }
+                        let label = host_labels
+                            .get(&target_host_id)
+                            .map(String::as_str)
+                            .unwrap_or(&target_host_id.0);
+                        overwrites.push(format!("connection profile for `{label}`"));
+                        ops.push(RestoreOp::SaveProfile(incoming));
+                        report.profiles_updated += 1;
+                    }
+                    ConflictResolution::KeepBoth => {
+                        return Err(BackupError::InvalidResolution(
+                            "connection profiles can only be skipped or overwritten".to_owned(),
+                        ));
+                    }
+                },
+            }
+        }
+        if dropped_profiles > 0 {
+            report.warnings.push(format!(
+                "{dropped_profiles} connection profile(s) were skipped because their servers were not restored."
+            ));
+        }
+        if dropped_jump_hops > 0 {
+            report.warnings.push(format!(
+                "{dropped_jump_hops} jump-host hop(s) referenced servers that were not restored and were omitted."
+            ));
+        }
+    }
+
+    // ---- Command snippets ---------------------------------------------------------
+    let mut taken_snippet_names: BTreeSet<String> =
+        local.snippets.iter().map(|s| s.name.clone()).collect();
+    let mut planned_snippet_ids: BTreeSet<SnippetId> =
+        local.snippets.iter().map(|s| s.id.clone()).collect();
+    let mut overwritten_snippets: BTreeSet<SnippetId> = BTreeSet::new();
+    for snippet in &archive.snippets {
+        if !selection.snippets.contains(&snippet.id) {
+            report.snippets_skipped += 1;
+            continue;
+        }
+        let resolution = selection.snippet_resolution(&snippet.id);
+        match snippet_conflict(local, snippet) {
+            None => {
+                taken_snippet_names.insert(snippet.name.clone());
+                planned_snippet_ids.insert(snippet.id.clone());
+                ops.push(RestoreOp::InsertSnippet(snippet.clone()));
+                report.snippets_created += 1;
+            }
+            Some(SnippetConflict::SameId {
+                existing,
+                identical,
+            }) => {
+                if identical && resolution != ConflictResolution::KeepBoth {
+                    report.snippets_skipped += 1;
+                    continue;
+                }
+                match resolution {
+                    ConflictResolution::Skip => report.snippets_skipped += 1,
+                    ConflictResolution::Overwrite => {
+                        if !overwritten_snippets.insert(existing.id.clone()) {
+                            return Err(BackupError::InvalidResolution(format!(
+                                "snippet `{}` would be overwritten twice",
+                                existing.name
+                            )));
+                        }
+                        overwrites.push(format!("snippet `{}`", existing.name));
+                        ops.push(RestoreOp::UpdateSnippet(Snippet {
+                            id: existing.id.clone(),
+                            created_at: existing.created_at,
+                            updated_at: now,
+                            ..snippet.clone()
+                        }));
+                        report.snippets_updated += 1;
+                    }
+                    ConflictResolution::KeepBoth => {
+                        let id = SnippetId(new_id("snip")?);
+                        let name = if taken_snippet_names
+                            .iter()
+                            .any(|n| n.eq_ignore_ascii_case(&snippet.name))
+                        {
+                            unique_name(&snippet.name, &taken_snippet_names)
+                        } else {
+                            snippet.name.clone()
+                        };
+                        taken_snippet_names.insert(name.clone());
+                        planned_snippet_ids.insert(id.clone());
+                        ops.push(RestoreOp::InsertSnippet(Snippet {
+                            id,
+                            name,
+                            ..snippet.clone()
+                        }));
+                        report.snippets_created += 1;
+                    }
+                }
+            }
+            Some(SnippetConflict::SameName { existing }) => match resolution {
+                ConflictResolution::Skip => report.snippets_skipped += 1,
+                ConflictResolution::Overwrite => {
+                    if !overwritten_snippets.insert(existing.id.clone()) {
+                        return Err(BackupError::InvalidResolution(format!(
+                            "snippet `{}` would be overwritten twice",
+                            existing.name
+                        )));
+                    }
+                    if snippets_identical(&existing, snippet) {
+                        report.snippets_skipped += 1;
+                    } else {
+                        overwrites.push(format!("snippet `{}`", existing.name));
+                        ops.push(RestoreOp::UpdateSnippet(Snippet {
+                            id: existing.id.clone(),
+                            created_at: existing.created_at,
+                            updated_at: now,
+                            ..snippet.clone()
+                        }));
+                        report.snippets_updated += 1;
+                    }
+                }
+                ConflictResolution::KeepBoth => {
+                    let id = if planned_snippet_ids.contains(&snippet.id) {
+                        SnippetId(new_id("snip")?)
+                    } else {
+                        snippet.id.clone()
+                    };
+                    let name = unique_name(&snippet.name, &taken_snippet_names);
+                    taken_snippet_names.insert(name.clone());
+                    planned_snippet_ids.insert(id.clone());
+                    ops.push(RestoreOp::InsertSnippet(Snippet {
+                        id,
+                        name,
+                        ..snippet.clone()
+                    }));
+                    report.snippets_created += 1;
+                }
+            },
+        }
     }
 
     // ---- Known hosts --------------------------------------------------------------

@@ -2087,6 +2087,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             drop(ctrl);
             server_adapter::dispatch_ui_server_refresh(win);
+            advanced_adapter::dispatch_ui_refresh(win);
         });
         backup_adapter::install(&window, Rc::clone(&controller), on_data_changed);
     }

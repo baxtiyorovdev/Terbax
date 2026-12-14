@@ -9,8 +9,9 @@ use crate::format::ENTRY_SCHEMA_VERSION;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use storage::{
-    AppSettings, AuthenticationMethod, GroupId, HostId, KeyId, KnownHostRecord, SshGroup, SshHost,
-    SshKeyMetadata, SshKeyType, ThemePreference,
+    AppSettings, AuthenticationMethod, ConnectionProfile, EnvironmentVariable, ForwardingKind,
+    ForwardingRule, GroupId, HostId, KeyId, KnownHostRecord, PreferredAuthentication, Snippet,
+    SnippetId, SshGroup, SshHost, SshKeyMetadata, SshKeyType, ThemePreference,
 };
 
 /// Maximum length of identifiers stored in archives.
@@ -55,6 +56,88 @@ pub(crate) struct KeysFile {
 pub(crate) struct KnownHostsFile {
     pub schema_version: u32,
     pub known_hosts: Vec<KnownHostEntry>,
+}
+
+/// `extensions/profiles.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct ProfilesFile {
+    pub schema_version: u32,
+    pub profiles: Vec<ProfileRecord>,
+}
+
+/// `extensions/snippets.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct SnippetsFile {
+    pub schema_version: u32,
+    pub snippets: Vec<SnippetRecord>,
+}
+
+/// Serialized environment variable inside a connection profile.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct EnvVarRecord {
+    pub name: String,
+    pub value: String,
+}
+
+/// Serialized port-forwarding rule inside a connection profile.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct ForwardingRuleRecord {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    pub kind: String,
+    pub bind_address: String,
+    pub bind_port: u16,
+    #[serde(default)]
+    pub target_host: String,
+    #[serde(default)]
+    pub target_port: u16,
+    #[serde(default)]
+    pub allow_non_loopback: bool,
+    #[serde(default)]
+    pub auto_start: bool,
+}
+
+/// Serialized per-host connection profile.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct ProfileRecord {
+    pub host_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect_timeout_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive_interval_secs: Option<u32>,
+    #[serde(default)]
+    pub preferred_auth: String,
+    #[serde(default)]
+    pub terminal_type: String,
+    #[serde(default)]
+    pub environment: Vec<EnvVarRecord>,
+    #[serde(default)]
+    pub compression: bool,
+    #[serde(default)]
+    pub forwarding_rules: Vec<ForwardingRuleRecord>,
+    #[serde(default)]
+    pub jump_host_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_command: Option<String>,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// Serialized reusable command snippet.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct SnippetRecord {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub command: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 /// Serialized saved host.
@@ -209,6 +292,60 @@ impl From<&KnownHostRecord> for KnownHostEntry {
             host_pattern: k.host_pattern.clone(),
             algorithm: k.algorithm.clone(),
             fingerprint: k.fingerprint.clone(),
+        }
+    }
+}
+
+impl From<&ConnectionProfile> for ProfileRecord {
+    fn from(p: &ConnectionProfile) -> Self {
+        Self {
+            host_id: p.host_id.0.clone(),
+            connect_timeout_secs: p.connect_timeout_secs,
+            keepalive_interval_secs: p.keepalive_interval_secs,
+            preferred_auth: p.preferred_auth.as_str().to_owned(),
+            terminal_type: p.terminal_type.clone(),
+            environment: p
+                .environment
+                .iter()
+                .map(|e| EnvVarRecord {
+                    name: e.name.clone(),
+                    value: e.value.clone(),
+                })
+                .collect(),
+            compression: p.compression,
+            forwarding_rules: p
+                .forwarding_rules
+                .iter()
+                .map(|r| ForwardingRuleRecord {
+                    id: r.id.clone(),
+                    label: r.label.clone(),
+                    kind: r.kind.as_str().to_owned(),
+                    bind_address: r.bind_address.clone(),
+                    bind_port: r.bind_port,
+                    target_host: r.target_host.clone(),
+                    target_port: r.target_port,
+                    allow_non_loopback: r.allow_non_loopback,
+                    auto_start: r.auto_start,
+                })
+                .collect(),
+            jump_host_ids: p.jump_host_ids.iter().map(|h| h.0.clone()).collect(),
+            proxy_command: p.proxy_command.clone(),
+            updated_at: p.updated_at,
+        }
+    }
+}
+
+impl From<&Snippet> for SnippetRecord {
+    fn from(s: &Snippet) -> Self {
+        Self {
+            id: s.id.0.clone(),
+            name: s.name.clone(),
+            description: s.description.clone(),
+            command: s.command.clone(),
+            category: s.category.clone(),
+            tags: s.tags.clone(),
+            created_at: s.created_at,
+            updated_at: s.updated_at,
         }
     }
 }
@@ -393,6 +530,118 @@ impl KnownHostEntry {
             algorithm: self.algorithm,
             fingerprint: self.fingerprint,
         })
+    }
+}
+
+impl ProfileRecord {
+    pub(crate) fn into_domain(self, entry: &str) -> Result<ConnectionProfile, BackupError> {
+        check_id(entry, "host_id", &self.host_id)?;
+        let preferred_auth = PreferredAuthentication::parse(&self.preferred_auth)
+            .map_err(|err| invalid(entry, err.to_string()))?;
+        let terminal_type = if self.terminal_type.is_empty() {
+            ConnectionProfile::DEFAULT_TERMINAL_TYPE.to_owned()
+        } else {
+            check_text(entry, "terminal_type", &self.terminal_type, MAX_SHORT_TEXT)?;
+            self.terminal_type
+        };
+        if let Some(cmd) = &self.proxy_command {
+            check_text(entry, "proxy_command", cmd, MAX_LONG_TEXT)?;
+        }
+        let mut environment = Vec::with_capacity(self.environment.len());
+        for env in self.environment {
+            check_text(entry, "environment.name", &env.name, MAX_SHORT_TEXT)?;
+            check_text(entry, "environment.value", &env.value, MAX_LONG_TEXT)?;
+            environment.push(EnvironmentVariable {
+                name: env.name,
+                value: env.value,
+            });
+        }
+        let mut forwarding_rules = Vec::with_capacity(self.forwarding_rules.len());
+        for rule in self.forwarding_rules {
+            check_id(entry, "forwarding_rules.id", &rule.id)?;
+            check_text(entry, "forwarding_rules.label", &rule.label, MAX_SHORT_TEXT)?;
+            check_text(
+                entry,
+                "forwarding_rules.bind_address",
+                &rule.bind_address,
+                MAX_SHORT_TEXT,
+            )?;
+            check_text(
+                entry,
+                "forwarding_rules.target_host",
+                &rule.target_host,
+                MAX_SHORT_TEXT,
+            )?;
+            let kind = ForwardingKind::parse(&rule.kind)
+                .map_err(|err| invalid(entry, err.to_string()))?;
+            forwarding_rules.push(ForwardingRule {
+                id: rule.id,
+                label: rule.label,
+                kind,
+                bind_address: rule.bind_address,
+                bind_port: rule.bind_port,
+                target_host: rule.target_host,
+                target_port: rule.target_port,
+                allow_non_loopback: rule.allow_non_loopback,
+                auto_start: rule.auto_start,
+            });
+        }
+        let mut jump_host_ids = Vec::with_capacity(self.jump_host_ids.len());
+        for jid in self.jump_host_ids {
+            check_id(entry, "jump_host_ids", &jid)?;
+            jump_host_ids.push(HostId(jid));
+        }
+        let profile = ConnectionProfile {
+            host_id: HostId(self.host_id),
+            connect_timeout_secs: self.connect_timeout_secs,
+            keepalive_interval_secs: self.keepalive_interval_secs,
+            preferred_auth,
+            terminal_type,
+            environment,
+            compression: self.compression,
+            forwarding_rules,
+            jump_host_ids,
+            proxy_command: self.proxy_command,
+            updated_at: self.updated_at,
+        };
+        profile
+            .validate()
+            .map_err(|err| invalid(entry, err.to_string()))?;
+        Ok(profile)
+    }
+}
+
+impl SnippetRecord {
+    pub(crate) fn into_domain(self, entry: &str) -> Result<Snippet, BackupError> {
+        check_id(entry, "id", &self.id)?;
+        check_text(entry, "name", &self.name, MAX_SHORT_TEXT)?;
+        check_text(entry, "description", &self.description, MAX_LONG_TEXT)?;
+        check_text(entry, "command", &self.command, MAX_LONG_TEXT)?;
+        check_text(entry, "category", &self.category, MAX_SHORT_TEXT)?;
+        if self.tags.len() > MAX_TAGS {
+            return Err(invalid(
+                entry,
+                format!("snippet has more than {MAX_TAGS} tags"),
+            ));
+        }
+        for tag in &self.tags {
+            check_text(entry, "tags", tag, MAX_SHORT_TEXT)?;
+        }
+        let snippet = Snippet {
+            id: SnippetId(self.id),
+            name: self.name,
+            description: self.description,
+            command: self.command,
+            category: self.category,
+            tags: self.tags,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+        .normalized();
+        snippet
+            .validate()
+            .map_err(|err| invalid(entry, err.to_string()))?;
+        Ok(snippet)
     }
 }
 
