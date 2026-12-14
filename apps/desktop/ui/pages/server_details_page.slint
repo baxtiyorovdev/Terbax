@@ -3,6 +3,7 @@ import { HostItem } from "../models.slint";
 import { AppButton } from "../components/button.slint";
 import { IconButton } from "../components/icon_button.slint";
 import { StatusIndicator } from "../components/status_indicator.slint";
+import { IconTile, GroupTag, Palette } from "../components/ui_kit.slint";
 
 component DetailRow inherits HorizontalLayout {
     in property <string> label;
@@ -11,21 +12,20 @@ component DetailRow inherits HorizontalLayout {
 
     spacing: Theme.space-md;
     alignment: space-between;
-    min-height: 28px;
+    min-height: 36px;
 
     Text {
         text: root.label;
-        color: Theme.text-muted;
-        font-size: Theme.font-sm;
+        color: Theme.text-secondary;
+        font-size: Theme.font-md;
         vertical-alignment: center;
     }
 
     Text {
         text: root.value;
         color: Theme.text-primary;
-        font-size: Theme.font-sm;
+        font-size: root.monospace ? Theme.font-sm : Theme.font-md;
         font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
-        font-weight: 500;
         vertical-alignment: center;
         horizontal-alignment: right;
         overflow: elide;
@@ -48,8 +48,8 @@ export component ServerDetailsPage inherits Flickable {
 
     body := VerticalLayout {
         width: parent.width;
-        padding: root.compact ? Theme.space-md : Theme.space-lg;
-        spacing: Theme.space-lg;
+        padding: root.compact ? Theme.space-md : 28px;
+        spacing: 16px;
 
         // Top bar with Back + actions
         HorizontalLayout {
@@ -57,7 +57,8 @@ export component ServerDetailsPage inherits Flickable {
             alignment: space-between;
 
             AppButton {
-                label: "← Back to Servers";
+                label: "Back to Hosts";
+                icon: "arrow-left";
                 variant: "ghost";
                 size: "sm";
                 touch-friendly: root.compact;
@@ -68,7 +69,8 @@ export component ServerDetailsPage inherits Flickable {
                 spacing: Theme.space-xs;
 
                 IconButton {
-                    glyph: root.host.favorite ? "★" : "☆";
+                    icon: "star";
+                    accent-icon: root.host.favorite;
                     active: root.host.favorite;
                     touch-friendly: root.compact;
                     clicked => { root.toggle-favorite(root.host.id); }
@@ -76,6 +78,7 @@ export component ServerDetailsPage inherits Flickable {
 
                 AppButton {
                     label: "Edit";
+                    icon: "edit";
                     variant: "secondary";
                     size: "sm";
                     touch-friendly: root.compact;
@@ -84,6 +87,7 @@ export component ServerDetailsPage inherits Flickable {
 
                 AppButton {
                     label: "Duplicate";
+                    icon: "copy";
                     variant: "secondary";
                     size: "sm";
                     touch-friendly: root.compact;
@@ -92,7 +96,8 @@ export component ServerDetailsPage inherits Flickable {
 
                 AppButton {
                     label: "Delete";
-                    variant: "danger";
+                    icon: "trash";
+                    variant: "danger-ghost";
                     size: "sm";
                     touch-friendly: root.compact;
                     clicked => { root.delete-requested(root.host.id); }
@@ -105,25 +110,32 @@ export component ServerDetailsPage inherits Flickable {
             background: Theme.bg-surface;
             border-width: 1px;
             border-color: Theme.border-subtle;
-            border-radius: Theme.radius-md;
+            border-radius: Theme.radius-xl;
 
             VerticalLayout {
                 padding: Theme.space-lg;
                 spacing: Theme.space-md;
 
                 HorizontalLayout {
-                    spacing: Theme.space-md;
-                    alignment: space-between;
+                    spacing: 14px;
+
+                    IconTile {
+                        y: (parent.height - self.height) / 2;
+                        icon: "server";
+                        size: 44px;
+                        solid: false;
+                    }
 
                     VerticalLayout {
                         horizontal-stretch: 1;
                         spacing: 4px;
+                        alignment: center;
 
                         Text {
                             text: root.host.name;
                             color: Theme.text-primary;
                             font-size: Theme.font-xl;
-                            font-weight: 700;
+                            font-weight: 600;
                             overflow: elide;
                         }
 
@@ -136,7 +148,14 @@ export component ServerDetailsPage inherits Flickable {
                         }
                     }
 
+                    if root.host.group != "" : GroupTag {
+                        horizontal-stretch: 0;
+                        name: root.host.group;
+                    }
+
                     StatusIndicator {
+                        horizontal-stretch: 0;
+                        y: (parent.height - self.height) / 2;
                         status: root.host.status;
                         label: root.host.status-label;
                         pill: true;
@@ -145,11 +164,13 @@ export component ServerDetailsPage inherits Flickable {
 
                 HorizontalLayout {
                     spacing: Theme.space-sm;
+                    alignment: start;
 
                     AppButton {
+                        size: "lg";
                         label: root.host.status == 2 ? "Connecting..."
                             : root.host.status == 1 ? "Focus Active Terminal" : "Connect SSH";
-                        glyph: ">_";
+                        icon: "terminal";
                         variant: "primary";
                         disabled: root.host.status == 2;
                         touch-friendly: root.compact;
@@ -157,8 +178,9 @@ export component ServerDetailsPage inherits Flickable {
                     }
 
                     if root.host.status == 1 : AppButton {
+                        size: "lg";
                         label: "Open New Session";
-                        glyph: "+";
+                        icon: "plus";
                         variant: "secondary";
                         touch-friendly: root.compact;
                         clicked => { root.new-session-terminal(root.host.id); }
@@ -176,17 +198,17 @@ export component ServerDetailsPage inherits Flickable {
                 background: Theme.bg-surface;
                 border-width: 1px;
                 border-color: Theme.border-subtle;
-                border-radius: Theme.radius-md;
+                border-radius: Theme.radius-xl;
 
                 VerticalLayout {
                     padding: Theme.space-lg;
                     spacing: Theme.space-sm;
 
                     Text {
-                        text: "CONNECTION PROFILE";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-2xs;
-                        font-weight: 700;
+                        text: "Connection";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-subheading;
+                        font-weight: 600;
                     }
 
                     DetailRow { label: "Hostname"; value: root.host.hostname; monospace: true; }
@@ -202,17 +224,17 @@ export component ServerDetailsPage inherits Flickable {
                 background: Theme.bg-surface;
                 border-width: 1px;
                 border-color: Theme.border-subtle;
-                border-radius: Theme.radius-md;
+                border-radius: Theme.radius-xl;
 
                 VerticalLayout {
                     padding: Theme.space-lg;
                     spacing: Theme.space-sm;
 
                     Text {
-                        text: "AUTHENTICATION & HISTORY";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-2xs;
-                        font-weight: 700;
+                        text: "Authentication & history";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-subheading;
+                        font-weight: 600;
                     }
 
                     DetailRow { label: "Auth Method"; value: root.host.auth-type; }
@@ -239,17 +261,17 @@ export component ServerDetailsPage inherits Flickable {
                 background: Theme.bg-surface;
                 border-width: 1px;
                 border-color: Theme.border-subtle;
-                border-radius: Theme.radius-md;
+                border-radius: Theme.radius-xl;
 
                 VerticalLayout {
                     padding: Theme.space-md;
                     spacing: Theme.space-xs;
 
                     Text {
-                        text: "CONNECTION PROFILE";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-2xs;
-                        font-weight: 700;
+                        text: "Connection";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-subheading;
+                        font-weight: 600;
                     }
 
                     DetailRow { label: "Hostname"; value: root.host.hostname; monospace: true; }
@@ -267,30 +289,30 @@ export component ServerDetailsPage inherits Flickable {
             background: Theme.bg-surface;
             border-width: 1px;
             border-color: Theme.border-subtle;
-            border-radius: Theme.radius-md;
+            border-radius: Theme.radius-xl;
 
             VerticalLayout {
                 padding: Theme.space-lg;
                 spacing: Theme.space-sm;
 
                 Text {
-                    text: "TAGS & NOTES";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-2xs;
-                    font-weight: 700;
+                    text: "Tags & notes";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-subheading;
+                    font-weight: 600;
                 }
 
                 Text {
                     text: root.host.tags == "" ? "No tags assigned" : root.host.tags;
-                    color: Theme.accent-text;
-                    font-size: Theme.font-xs;
+                    color: Theme.accent;
+                    font-size: Theme.font-sm;
                     font-family: Theme.font-mono;
                 }
 
                 Text {
                     text: root.host.notes == "" ? "No operator notes recorded for this server." : root.host.notes;
                     color: Theme.text-secondary;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.font-md;
                     wrap: word-wrap;
                 }
             }

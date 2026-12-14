@@ -413,12 +413,16 @@ component MobileTab inherits Rectangle {
         spacing: 4px;
         alignment: start;
 
-        Icon {
-            x: (parent.width - self.width) / 2;
-            name: root.icon;
-            size: 22px;
-            stroke: 1.9;
-            color: root.active ? Theme.accent : Theme.text-secondary;
+        Rectangle {
+            height: 22px;
+
+            Icon {
+                x: (parent.width - self.width) / 2;
+                name: root.icon;
+                size: 22px;
+                stroke: 1.9;
+                color: root.active ? Theme.accent : Theme.text-secondary;
+            }
         }
 
         Text {

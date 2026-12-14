@@ -113,6 +113,7 @@ export component MainWindow inherits Window {
     in-out property <int> keys-subview: 0;
     // Settings sub-view: 0=Settings, 1=Import / Export
     in-out property <int> settings-subview: 0;
+    property <int> settings-tab: 0;
     // Terminal sub-view: 0=Sessions, 1=Snippets, 2=Profiles & Forwarding
     in-out property <int> terminal-subview: 0;
     callback terminal-subview-changed(int);
@@ -408,7 +409,7 @@ export component MainWindow inherits Window {
         : root.active-nav == "ports" ? ProfileUi.rules.length + (ProfileUi.rules.length == 1 ? " rule · " : " rules · ") + ProfileUi.forwards.length + (ProfileUi.forwards.length == 1 ? " active tunnel" : " active tunnels")
         : root.active-nav == "sftp" ? (SftpUi.connected ? "Local ↔ " + SftpUi.host-label : "Local ↔ remote")
         : root.active-nav == "backup" ? "Import / Export · .sshx"
-        : "General";
+        : root.settings-tab == 1 ? "Terminal & SSH" : (root.settings-tab == 2 ? "About" : "General");
 
     callback navigate(string);
     navigate(id) => {
@@ -929,6 +930,7 @@ export component MainWindow inherits Window {
                         font-size-pt: root.terminal-font-size;
                         scrollback-limit: root.terminal-scrollback-limit;
                         compact: root.is-compact;
+                        tab <=> root.settings-tab;
                         theme-changed(dark) => {
                             root.show-toast(dark ? "Dark theme active" : "Light theme active", 0);
                         }
