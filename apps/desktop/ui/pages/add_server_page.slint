@@ -65,7 +65,7 @@ component PopupRow inherits Rectangle {
             name: "check";
             size: 14px;
             stroke: 2.2;
-            color: Theme.accent;
+            color: Theme.accent-text;
         }
     }
 }
@@ -172,7 +172,7 @@ export component AddServerPage inherits Flickable {
                     y: 12px;
                     name: "server";
                     size: 18px;
-                    color: Theme.accent;
+                    color: Theme.accent-text;
                 }
             }
 
@@ -217,12 +217,12 @@ export component AddServerPage inherits Flickable {
                         name: "star";
                         size: 12px;
                         filled: true;
-                        color: Theme.accent;
+                        color: Theme.star-active;
                     }
 
                     Text {
                         text: "Pinned";
-                        color: Theme.accent;
+                        color: Theme.accent-text;
                         font-size: Theme.font-sm;
                         vertical-alignment: center;
                     }
@@ -316,7 +316,7 @@ export component AddServerPage inherits Flickable {
                                             border-color: Theme.border-subtle;
                                             drop-shadow-offset-y: 12px;
                                             drop-shadow-blur: 32px;
-                                            drop-shadow-color: #00000080;
+                                            drop-shadow-color: Theme.shadow-floating;
 
                                             VerticalLayout {
                                                 padding: 6px;
@@ -429,7 +429,7 @@ export component AddServerPage inherits Flickable {
                                         y: (parent.height - self.height) / 2;
                                         name: "key";
                                         size: 14px;
-                                        color: Theme.accent;
+                                        color: Theme.accent-text;
                                     }
 
                                     if root.key-id == "" : Text {
@@ -473,7 +473,7 @@ export component AddServerPage inherits Flickable {
                                             border-color: Theme.border-subtle;
                                             drop-shadow-offset-y: 12px;
                                             drop-shadow-blur: 32px;
-                                            drop-shadow-color: #00000080;
+                                            drop-shadow-color: Theme.shadow-floating;
 
                                             VerticalLayout {
                                                 padding: 6px;
@@ -699,7 +699,7 @@ export component AddServerPage inherits Flickable {
                                     name: root.name-ok && root.host-ok && root.user-ok ? "check" : "info";
                                     size: 16px;
                                     stroke: 2;
-                                    color: root.name-ok && root.host-ok && root.user-ok ? Theme.status-online : Theme.accent;
+                                    color: root.name-ok && root.host-ok && root.user-ok ? Theme.status-online : Theme.accent-text;
                                 }
 
                                 VerticalLayout {
@@ -708,7 +708,7 @@ export component AddServerPage inherits Flickable {
 
                                     Text {
                                         text: root.name-ok && root.host-ok && root.user-ok ? "All required fields set" : "Fill in the required fields";
-                                        color: root.name-ok && root.host-ok && root.user-ok ? Theme.status-online : Theme.text-primary;
+                                        color: root.name-ok && root.host-ok && root.user-ok ? Theme.status-online-text : Theme.text-primary;
                                         font-size: Theme.font-md;
                                         font-weight: 600;
                                     }

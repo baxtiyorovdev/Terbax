@@ -333,6 +333,7 @@ export component MainWindow inherits Window {
 
     // SSH Key Manager callbacks
     callback create-ssh-key(string, string, string);
+    callback browse-key-file(int);
     callback load-key-file(string);
     callback import-private-key(string, string, string);
     callback import-public-key(string, string);
@@ -376,6 +377,7 @@ export component MainWindow inherits Window {
 
     callback confirm-dialog-accepted();
     callback show-toast(string, int);
+    callback theme-changed(bool);
 
     // Responsive viewport breakpoints
     property <bool> is-compact: root.width < Theme.breakpoint-compact;
@@ -936,6 +938,7 @@ export component MainWindow inherits Window {
                         compact: root.is-compact;
                         tab <=> root.settings-tab;
                         theme-changed(dark) => {
+                            root.theme-changed(dark);
                             root.show-toast(dark ? "Dark theme active" : "Light theme active", 0);
                         }
                         open-import-export => { root.settings-subview = 1; }
@@ -999,6 +1002,7 @@ export component MainWindow inherits Window {
         backup-passphrase <=> root.import-key-backup-passphrase;
         error-message <=> root.import-key-error;
         closed => { root.import-key-modal-open = false; }
+        browse-file-clicked(mode) => { root.browse-key-file(mode); }
         load-file-clicked(path) => { root.load-key-file(path); }
         import-private-submitted(name, pem, pass) => {
             root.import-private-key(name, pem, pass);

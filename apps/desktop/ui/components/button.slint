@@ -21,7 +21,7 @@ export component AppButton inherits Rectangle {
     property <bool> is-outline: root.variant == "outline";
     property <color> fg: root.disabled ? Theme.text-faint
         : root.is-primary ? Theme.text-on-accent
-        : root.is-danger ? (touch.has-hover ? #ffffff : Theme.status-error)
+        : root.is-danger ? (touch.has-hover ? Theme.text-on-danger : Theme.status-error)
         : root.is-danger-ghost ? Theme.status-error
         : root.is-ghost ? (touch.has-hover ? Theme.text-primary : Theme.text-secondary)
         : Theme.text-primary;
@@ -39,7 +39,7 @@ export component AppButton inherits Rectangle {
         : root.is-danger ? (touch.has-hover ? Theme.status-error : Theme.status-error-soft)
         : root.is-ghost ? (touch.has-hover ? Theme.bg-hover : transparent)
         : root.is-outline ? (touch.has-hover ? Theme.bg-hover : transparent)
-        : (touch.has-hover ? Theme.border-subtle : Theme.bg-surface-elevated);
+        : (touch.has-hover ? Theme.bg-button-secondary-hover : Theme.bg-button-secondary);
 
     touch := TouchArea {
         enabled: !root.disabled;

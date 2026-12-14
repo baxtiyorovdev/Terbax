@@ -17,7 +17,7 @@ component StatCard inherits Card {
 
     height: 110px;
     preferred-width: 10px;
-    background: stat-touch.has-hover ? #1c1c20 : Theme.bg-surface;
+    background: stat-touch.has-hover ? Theme.bg-row-hover : Theme.bg-surface;
 
     stat-touch := TouchArea {
         mouse-cursor: pointer;
@@ -54,7 +54,7 @@ component StatCard inherits Card {
 
         Text {
             text: root.value;
-            color: root.live ? Theme.accent : Theme.text-primary;
+            color: root.live ? Theme.accent-text : Theme.text-primary;
             font-size: Theme.font-display;
             font-weight: 600;
         }
@@ -65,7 +65,7 @@ component StatCard inherits Card {
 
             if root.caption-accent != "" : Text {
                 text: root.caption-accent;
-                color: Theme.status-online;
+                color: Theme.status-online-text;
                 font-size: Theme.font-md;
                 overflow: elide;
             }
@@ -85,7 +85,7 @@ component SmallConnectButton inherits Rectangle {
     width: 72px;
     height: 28px;
     border-radius: Theme.radius-md;
-    background: btn-touch.has-hover ? Theme.border-subtle : Theme.bg-input;
+    background: btn-touch.has-hover ? Theme.bg-hover : Theme.bg-input;
     border-width: 1px;
     border-color: Theme.border-subtle;
 
@@ -187,7 +187,7 @@ component RecentCard inherits Card {
 
             for host[i] in root.recent-hosts : Rectangle {
                 height: i < 2 && host.status == 1 ? 40px : 51px;
-                background: row-touch.has-hover ? #1c1c20 : transparent;
+                background: row-touch.has-hover ? Theme.bg-row-hover : transparent;
 
                 Divider { y: 0px; }
 
@@ -331,7 +331,7 @@ component FavoritesCard inherits Card {
                             name: "star";
                             size: 14px;
                             filled: true;
-                            color: Theme.accent;
+                            color: Theme.star-active;
                         }
                         TouchArea {
                             mouse-cursor: pointer;
@@ -412,7 +412,7 @@ component SessionsCard inherits Card {
             for sess in root.active-session-items : Rectangle {
                 height: 38px;
                 border-radius: Theme.radius-md;
-                background: sess-touch.has-hover ? Theme.bg-elevated : #1c1c20;
+                background: sess-touch.has-hover ? Theme.bg-elevated : Theme.bg-card-inset;
                 border-width: 1px;
                 border-color: Theme.border-subtle;
 
@@ -449,7 +449,7 @@ component SessionsCard inherits Card {
 
                     Text {
                         text: sess.status-label;
-                        color: sess.status == 1 ? Theme.status-online : sess.status == 3 ? Theme.status-error : Theme.text-secondary;
+                        color: sess.status == 1 ? Theme.status-online-text : sess.status == 3 ? Theme.status-error : Theme.text-secondary;
                         font-size: Theme.font-sm;
                         vertical-alignment: center;
                     }
@@ -523,7 +523,7 @@ component VaultCard inherits Card {
                     y: (parent.height - self.height) / 2;
                     name: root.key-count > 0 ? "warning" : "info";
                     size: 15px;
-                    color: Theme.accent;
+                    color: Theme.accent-text;
                 }
                 Text {
                     horizontal-stretch: 1;
@@ -631,7 +631,7 @@ export component DashboardPage inherits Flickable {
                             name: "terminal";
                             size: 15px;
                             stroke: 2;
-                            color: Theme.accent;
+                            color: Theme.accent-text;
                         }
 
                         Text {

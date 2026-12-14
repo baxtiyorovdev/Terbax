@@ -228,6 +228,24 @@ impl SftpBrowserContext {
         ))
     }
 
+    /// Starts recursively uploading local folder `local_dir` into `remote_dir`.
+    pub fn start_upload_dir(
+        &self,
+        local_dir: PathBuf,
+        remote_dir: &RemotePath,
+        overwrite: OverwritePolicy,
+        notify: Option<TransferNotifyFn>,
+    ) -> Result<TransferHandle, SftpError> {
+        let target = Self::upload_target(&local_dir, remote_dir)?;
+        Ok(self.manager.start_upload_dir(
+            Arc::clone(&self.session),
+            local_dir,
+            target,
+            overwrite,
+            notify,
+        ))
+    }
+
     /// Computes the traversal-safe local download destination for `remote` in `local_dir`.
     pub fn download_target(remote: &RemotePath, local_dir: &Path) -> Result<PathBuf, SftpError> {
         let name = remote
@@ -243,6 +261,31 @@ impl SftpBrowserContext {
         Ok(std::fs::symlink_metadata(target).is_ok())
     }
 
+    /// Returns the kind of the existing local download destination, if any.
+    pub fn download_conflict_kind(
+        remote: &RemotePath,
+        local_dir: &Path,
+    ) -> Result<Option<EntryKind>, SftpError> {
+        let target = Self::download_target(remote, local_dir)?;
+        match std::fs::symlink_metadata(&target) {
+            Ok(meta) => {
+                let ft = meta.file_type();
+                let kind = if ft.is_symlink() {
+                    EntryKind::Symlink
+                } else if ft.is_dir() {
+                    EntryKind::Directory
+                } else if ft.is_file() {
+                    EntryKind::File
+                } else {
+                    EntryKind::Other
+                };
+                Ok(Some(kind))
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(SftpError::from_local_io(&err, &target)),
+        }
+    }
+
     /// Starts downloading `remote` into `local_dir`.
     pub fn start_download(
         &self,
@@ -253,6 +296,24 @@ impl SftpBrowserContext {
     ) -> Result<TransferHandle, SftpError> {
         let target = Self::download_target(remote, local_dir)?;
         Ok(self.manager.start_download(
+            Arc::clone(&self.session),
+            remote.clone(),
+            target,
+            overwrite,
+            notify,
+        ))
+    }
+
+    /// Starts recursively downloading remote folder `remote` into `local_dir`.
+    pub fn start_download_dir(
+        &self,
+        remote: &RemotePath,
+        local_dir: &Path,
+        overwrite: OverwritePolicy,
+        notify: Option<TransferNotifyFn>,
+    ) -> Result<TransferHandle, SftpError> {
+        let target = Self::download_target(remote, local_dir)?;
+        Ok(self.manager.start_download_dir(
             Arc::clone(&self.session),
             remote.clone(),
             target,

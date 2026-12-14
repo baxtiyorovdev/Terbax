@@ -365,7 +365,7 @@ export component ConnectionProfilePage inherits Rectangle {
 
                         for rule[i] in ProfileUi.rules : Rectangle {
                             height: 52px;
-                            background: row-touch.has-hover ? #ffffff05 : transparent;
+                            background: row-touch.has-hover ? Theme.bg-row-hover : transparent;
 
                             row-touch := TouchArea {}
 
@@ -442,7 +442,7 @@ export component ConnectionProfilePage inherits Rectangle {
                                 Text {
                                     width: 70px;
                                     text: rule.auto-start ? "Auto" : "Manual";
-                                    color: rule.auto-start ? Theme.status-online : Theme.text-secondary;
+                                    color: rule.auto-start ? Theme.status-online-text : Theme.text-secondary;
                                     font-size: Theme.font-sm;
                                     vertical-alignment: center;
                                 }
@@ -508,7 +508,7 @@ export component ConnectionProfilePage inherits Rectangle {
 
                                 Text {
                                     text: ProfileUi.has-session ? "Live session · " + ProfileUi.session-label : "Not connected — open a terminal to this server to start tunnels";
-                                    color: ProfileUi.has-session ? Theme.status-online : Theme.text-secondary;
+                                    color: ProfileUi.has-session ? Theme.status-online-text : Theme.text-secondary;
                                     font-size: Theme.font-sm;
                                     vertical-alignment: center;
                                     overflow: elide;
@@ -536,7 +536,7 @@ export component ConnectionProfilePage inherits Rectangle {
                             border-radius: Theme.radius-md;
                             background: Theme.bg-input;
                             border-width: 1px;
-                            border-color: fwd.state == 2 ? #EF444466 : Theme.border-subtle;
+                            border-color: fwd.state == 2 ? Theme.status-error-border : Theme.border-subtle;
 
                             HorizontalLayout {
                                 padding-left: 12px;
@@ -713,7 +713,7 @@ export component ConnectionProfilePage inherits Rectangle {
 
                                     Text {
                                         text: (idx + 1) + ".";
-                                        color: Theme.accent;
+                                        color: Theme.accent-text;
                                         font-family: Theme.font-mono;
                                         font-size: Theme.font-sm;
                                         vertical-alignment: center;

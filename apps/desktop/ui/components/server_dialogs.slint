@@ -113,7 +113,7 @@ export component ConnectionFailureDialog inherits Modal {
                         padding-right: 7px;
                         Text {
                             text: root.failure-category;
-                            color: #ffffff;
+                            color: Theme.text-on-danger;
                             font-size: Theme.font-2xs;
                             font-weight: 700;
                             vertical-alignment: center;
@@ -283,7 +283,7 @@ export component AuthCredentialDialog inherits Modal {
 
                     Text {
                         text: root.save-password ? "✓" : "";
-                        color: #ffffff;
+                        color: Theme.text-on-accent;
                         font-size: 11px;
                         font-weight: 700;
                         horizontal-alignment: center;
@@ -341,7 +341,7 @@ export component AuthCredentialDialog inherits Modal {
 
         if root.available-keys.length == 0 : Text {
             text: "No managed SSH private keys available. Generate or import one in the Keys section.";
-            color: Theme.status-connecting;
+            color: Theme.status-connecting-text;
             font-size: Theme.font-xs;
             wrap: word-wrap;
         }
@@ -354,7 +354,7 @@ export component AuthCredentialDialog inherits Modal {
                 border-radius: Theme.radius-sm;
                 background: root.selected-key-id == key.id ? Theme.accent-soft : Theme.bg-input;
                 border-width: 1px;
-                border-color: root.selected-key-id == key.id ? Theme.accent : Theme.border-subtle;
+                border-color: root.selected-key-id == key.id ? Theme.accent-border : Theme.border-subtle;
 
                 TouchArea {
                     mouse-cursor: pointer;

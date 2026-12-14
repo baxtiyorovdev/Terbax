@@ -17,7 +17,7 @@ export component IconButton inherits Rectangle {
 
     property <color> fg: root.disabled ? Theme.text-faint
         : root.danger ? Theme.status-error
-        : root.active || root.accent-icon ? Theme.accent
+        : root.active || root.accent-icon ? Theme.accent-text
         : touch.has-hover ? Theme.text-primary
         : Theme.text-secondary;
 
@@ -25,7 +25,7 @@ export component IconButton inherits Rectangle {
     height: self.width;
     border-radius: Theme.radius-md;
     border-width: root.subtle && !root.active ? 0px : 1px;
-    border-color: root.active ? Theme.accent : Theme.border-subtle;
+    border-color: root.active ? Theme.accent-border : Theme.border-subtle;
     background: root.disabled ? transparent
         : root.active ? Theme.accent-soft
         : root.danger && touch.has-hover ? Theme.status-error-soft

@@ -26,14 +26,21 @@ export global Palette {
         if status == 3 { return Theme.status-error; }
         return Theme.status-offline;
     }
+
+    public pure function status-text-color(status: int) -> color {
+        if status == 1 { return Theme.status-online-text; }
+        if status == 2 { return Theme.status-connecting-text; }
+        if status == 3 { return Theme.status-error; }
+        return Theme.text-secondary;
+    }
 }
 
-// Card surface: #18181B, 1px border, 12px radius, no shadow (e0).
+// Card surface: 1px border, 12px radius, no shadow (e0).
 export component Card inherits Rectangle {
     in property <bool> highlighted: false;
     background: Theme.bg-surface;
     border-width: 1px;
-    border-color: root.highlighted ? Theme.accent : Theme.border-subtle;
+    border-color: root.highlighted ? Theme.accent-border : Theme.border-subtle;
     border-radius: Theme.radius-lg;
 }
 
@@ -101,7 +108,7 @@ export component StatusText inherits HorizontalLayout {
             : root.status == 2 ? "Connecting"
             : root.status == 3 ? "Error"
             : "Idle";
-        color: root.status == 0 ? Theme.text-secondary : Palette.status-color(root.status);
+        color: root.status == 0 ? Theme.text-secondary : Palette.status-text-color(root.status);
         font-size: Theme.font-sm;
         vertical-alignment: center;
     }
@@ -140,13 +147,19 @@ export component Chip inherits Rectangle {
     height: 22px;
     min-width: chip-label.preferred-width + 16px;
     border-radius: root.accent ? Theme.radius-xs : Theme.radius-sm;
-    background: root.solid ? Theme.accent : root.success ? Theme.status-online : root.accent ? transparent : Theme.bg-surface;
+    background: root.solid ? Theme.accent
+        : root.success ? Theme.status-online-solid
+        : root.accent ? (Theme.dark-mode ? transparent : Theme.accent-soft)
+        : Theme.bg-surface;
     border-width: root.solid || root.success ? 0px : 1px;
-    border-color: root.accent ? Theme.accent : Theme.border-subtle;
+    border-color: root.accent ? Theme.accent-border : Theme.border-subtle;
 
     chip-label := Text {
         text: root.text;
-        color: root.solid || root.success ? Theme.text-on-accent : root.accent ? Theme.accent : Theme.text-secondary;
+        color: root.solid ? Theme.text-on-accent
+            : root.success ? Theme.text-on-success
+            : root.accent ? Theme.accent-text
+            : Theme.text-secondary;
         font-family: root.mono ? Theme.font-mono : Theme.font-ui;
         font-size: root.accent || root.solid || root.success ? 10px : Theme.font-2xs;
         font-weight: root.accent || root.solid || root.success ? 700 : 500;
@@ -172,7 +185,7 @@ export component Toggle inherits Rectangle {
     width: 34px;
     height: 20px;
     border-radius: 10px;
-    background: root.checked ? Theme.accent : Theme.border-subtle;
+    background: root.checked ? Theme.accent : Theme.toggle-track-off;
     opacity: root.enabled ? 1.0 : 0.5;
 
     Rectangle {
@@ -181,7 +194,7 @@ export component Toggle inherits Rectangle {
         width: 14px;
         height: 14px;
         border-radius: 7px;
-        background: root.checked ? Theme.text-on-accent : #71717A;
+        background: root.checked ? Theme.text-on-accent : Theme.toggle-knob-off;
         animate x { duration: 120ms; easing: ease-out; }
     }
 
@@ -271,7 +284,7 @@ export component Segmented inherits Rectangle {
 
     height: 36px;
     border-radius: Theme.radius-md;
-    background: root.accent ? Theme.bg-input : Theme.bg-input;
+    background: Theme.bg-segmented-track;
     border-width: 1px;
     border-color: Theme.border-subtle;
 
@@ -283,7 +296,7 @@ export component Segmented inherits Rectangle {
             horizontal-stretch: root.stretch ? 1 : 0;
             min-width: seg-text.preferred-width + 26px;
             border-radius: Theme.radius-sm;
-            background: i == root.selected ? (root.accent ? Theme.accent : Theme.bg-elevated) : (seg-touch.has-hover ? #18181B : transparent);
+            background: i == root.selected ? (root.accent ? Theme.accent : Theme.bg-segmented-active) : (seg-touch.has-hover ? Theme.bg-segmented-hover : transparent);
 
             seg-touch := TouchArea {
                 mouse-cursor: pointer;
@@ -333,7 +346,7 @@ export component SelectBox inherits Rectangle {
             y: (parent.height - self.height) / 2;
             name: root.icon;
             size: 14px;
-            color: Theme.accent;
+            color: Theme.accent-text;
         }
 
         Text {
@@ -390,7 +403,7 @@ export component RadioDot inherits Rectangle {
     width: 14px;
     height: 14px;
     border-radius: 7px;
-    background: root.checked ? Theme.accent : #F5F5F5;
+    background: root.checked ? Theme.accent : Theme.bg-input;
     border-width: root.checked ? 0px : 1px;
     border-color: Theme.border-strong;
 
@@ -408,7 +421,7 @@ export component RadioDot inherits Rectangle {
 export component LinkText inherits Text {
     in property <bool> danger: false;
     callback clicked();
-    color: root.danger ? Theme.status-error : (link-touch.has-hover ? Theme.accent-hover : Theme.accent);
+    color: root.danger ? Theme.status-error : (link-touch.has-hover ? Theme.accent-text-hover : Theme.accent-text);
     font-size: Theme.font-sm;
     font-weight: 500;
     vertical-alignment: center;
@@ -438,7 +451,7 @@ export component IconTile inherits Rectangle {
         name: root.icon;
         size: root.size > 32px ? 18px : 14px;
         stroke: 2;
-        color: root.solid ? Theme.text-on-accent : Theme.accent;
+        color: root.solid ? Theme.text-on-accent : Theme.accent-text;
     }
 }
 
@@ -491,7 +504,7 @@ export component SideListItem inherits Rectangle {
 
     height: 34px;
     border-radius: Theme.radius-md;
-    background: root.active ? Theme.bg-elevated : (side-touch.has-hover ? #18181B : transparent);
+    background: root.active ? Theme.bg-elevated : (side-touch.has-hover ? Theme.bg-sidebar-hover : transparent);
 
     side-touch := TouchArea {
         mouse-cursor: pointer;
@@ -516,7 +529,7 @@ export component SideListItem inherits Rectangle {
             name: root.icon;
             size: 14px;
             filled: root.icon == "star";
-            color: root.icon == "star" ? Theme.accent : Theme.text-secondary;
+            color: root.icon == "star" ? Theme.star-active : Theme.text-secondary;
         }
 
         Text {

@@ -39,5 +39,5 @@ pub use path::{
 };
 pub use transfer::{
     OverwritePolicy, TransferControl, TransferDirection, TransferId, TransferNotifyFn,
-    TransferProgress, TransferState, download_file, upload_file,
+    TransferProgress, TransferState, download_dir, download_file, upload_dir, upload_file,
 };

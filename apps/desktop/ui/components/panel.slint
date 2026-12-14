@@ -95,7 +95,7 @@ export component PanelCheck inherits Rectangle {
                 name: "check";
                 size: 12px;
                 stroke: 3;
-                color: Theme.text-on-accent;
+                color: root.danger ? Theme.text-on-danger : Theme.text-on-accent;
             }
         }
 
@@ -122,7 +122,7 @@ export component PanelCheck inherits Rectangle {
 // Inline notice line: kind 0 info, 1 success, 2 error.
 export component PanelNotice inherits Text {
     in property <int> kind: 0;
-    color: root.kind == 2 ? Theme.status-error : (root.kind == 1 ? Theme.status-online : Theme.text-secondary);
+    color: root.kind == 2 ? Theme.status-error : (root.kind == 1 ? Theme.status-online-text : Theme.text-secondary);
     font-size: Theme.font-sm;
     wrap: word-wrap;
 }

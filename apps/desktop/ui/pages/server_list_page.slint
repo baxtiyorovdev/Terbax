@@ -34,7 +34,7 @@ component MenuItem inherits Rectangle {
             y: (parent.height - self.height) / 2;
             name: root.icon;
             size: 14px;
-            color: root.danger ? Theme.status-error : (root.icon == "terminal" ? Theme.accent : Theme.text-secondary);
+            color: root.danger ? Theme.status-error : (root.icon == "terminal" ? Theme.accent-text : Theme.text-secondary);
         }
 
         Text {
@@ -79,7 +79,7 @@ component RowButton inherits Rectangle {
     height: 28px;
     width: btn-text.preferred-width + 28px;
     border-radius: Theme.radius-md;
-    background: root.primary ? (btn-touch.has-hover ? Theme.accent-hover : Theme.accent) : (btn-touch.has-hover ? Theme.border-subtle : Theme.bg-input);
+    background: root.primary ? (btn-touch.has-hover ? Theme.accent-hover : Theme.accent) : (btn-touch.has-hover ? Theme.bg-hover : Theme.bg-input);
     border-width: root.primary ? 0px : 1px;
     border-color: Theme.border-subtle;
 
@@ -220,7 +220,7 @@ export component ServerListPage inherits Rectangle {
                 Rectangle {
                     height: 34px;
                     border-radius: Theme.radius-md;
-                    background: ng-touch.has-hover ? #18181B : transparent;
+                    background: ng-touch.has-hover ? Theme.bg-sidebar-hover : transparent;
 
                     ng-touch := TouchArea {
                         mouse-cursor: pointer;
@@ -404,7 +404,7 @@ export component ServerListPage inherits Rectangle {
 
                         for host in root.hosts : Rectangle {
                             height: 49px;
-                            background: host.id == root.selected-host-id || row-touch.has-hover ? #1c1c20 : transparent;
+                            background: host.id == root.selected-host-id ? Theme.bg-row-selected : (row-touch.has-hover ? Theme.bg-row-hover : transparent);
 
                             Divider { y: 0px; }
 
@@ -436,7 +436,7 @@ export component ServerListPage inherits Rectangle {
                                             name: "star";
                                             size: 14px;
                                             filled: host.favorite;
-                                            color: host.favorite ? Theme.accent : #3A3A40;
+                                            color: host.favorite ? Theme.star-active : Theme.star-inactive;
                                         }
 
                                         TouchArea {
@@ -481,7 +481,7 @@ export component ServerListPage inherits Rectangle {
                                 if root.wide : Text {
                                     horizontal-stretch: 0.6; preferred-width: 0px; min-width: 0px;
                                     text: host.port;
-                                    color: host.port != 22 ? Theme.accent : Theme.text-primary;
+                                    color: host.port != 22 ? Theme.accent-text : Theme.text-primary;
                                     font-size: Theme.font-md;
                                     vertical-alignment: center;
                                 }
@@ -515,7 +515,7 @@ export component ServerListPage inherits Rectangle {
                                         height: 28px;
                                         border-radius: Theme.radius-md;
                                         border-width: 1px;
-                                        border-color: more-touch.has-hover || row-touch.has-hover ? Theme.accent : Theme.border-subtle;
+                                        border-color: more-touch.has-hover || row-touch.has-hover ? Theme.accent-border : Theme.border-subtle;
                                         background: more-touch.has-hover ? Theme.bg-elevated : transparent;
                                         visible: row-touch.has-hover || more-touch.has-hover || host.id == root.selected-host-id;
 
@@ -548,7 +548,7 @@ export component ServerListPage inherits Rectangle {
                                     border-color: Theme.border-subtle;
                                     drop-shadow-offset-y: 12px;
                                     drop-shadow-blur: 32px;
-                                    drop-shadow-color: #00000080;
+                                    drop-shadow-color: Theme.shadow-floating;
 
                                     VerticalLayout {
                                         padding: 6px;

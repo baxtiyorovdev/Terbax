@@ -50,7 +50,7 @@ export component SshKeysPage inherits Flickable {
                 border-radius: Theme.radius-md;
                 background: Theme.bg-surface;
                 border-width: 1px;
-                border-color: root.secret-store-available ? Theme.border-subtle : Theme.accent;
+                border-color: root.secret-store-available ? Theme.border-subtle : Theme.accent-border;
 
                 HorizontalLayout {
                     padding-left: 14px;
@@ -61,7 +61,7 @@ export component SshKeysPage inherits Flickable {
                         y: (parent.height - self.height) / 2;
                         name: root.secret-store-available ? "shield" : "lock";
                         size: 15px;
-                        color: root.secret-store-available ? Theme.status-online : Theme.accent;
+                        color: root.secret-store-available ? Theme.status-online : Theme.accent-text;
                     }
 
                     Text {
@@ -174,7 +174,7 @@ export component SshKeysPage inherits Flickable {
 
                         for key in root.keys : Rectangle {
                             height: 61px;
-                            background: key.id == root.selected-key.id || key-touch.has-hover ? #1c1c20 : transparent;
+                            background: key.id == root.selected-key.id ? Theme.bg-row-selected : (key-touch.has-hover ? Theme.bg-row-hover : transparent);
 
                             Divider { y: 0px; }
 
@@ -256,7 +256,7 @@ export component SshKeysPage inherits Flickable {
 
                                     Text {
                                         text: !key.has-private-key ? "Public only" : key.passphrase-protected ? "Passphrase" : "Vault only";
-                                        color: key.passphrase-protected && key.has-private-key ? Theme.status-online : Theme.text-secondary;
+                                        color: key.passphrase-protected && key.has-private-key ? Theme.status-online-text : Theme.text-secondary;
                                         font-size: Theme.font-md;
                                         vertical-alignment: center;
                                         overflow: elide;
@@ -410,7 +410,7 @@ export component SshKeysPage inherits Flickable {
                             KeyValueRow {
                                 key: "Passphrase";
                                 value: root.selected-key.passphrase-protected ? "Protected" : "None";
-                                value-color: root.selected-key.passphrase-protected ? Theme.status-online : Theme.text-primary;
+                                value-color: root.selected-key.passphrase-protected ? Theme.status-online-text : Theme.text-primary;
                             }
                             KeyValueRow { key: "Private key"; value: root.selected-key.has-private-key ? "Stored" : "Not stored (public only)"; }
                             KeyValueRow { key: "Storage"; value: root.selected-key.storage-backend; }

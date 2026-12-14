@@ -13,6 +13,11 @@ export component StatusIndicator inherits Rectangle {
         : root.status == 3 ? Theme.status-error
         : Theme.status-offline;
 
+    property <color> text-color: root.status == 1 ? Theme.status-online-text
+        : root.status == 2 ? Theme.status-connecting-text
+        : root.status == 3 ? Theme.status-error
+        : Theme.text-secondary;
+
     property <color> pill-bg: root.status == 1 ? Theme.status-online-soft
         : root.status == 2 ? Theme.status-connecting-soft
         : root.status == 3 ? Theme.status-error-soft
@@ -46,7 +51,7 @@ export component StatusIndicator inherits Rectangle {
 
         if root.show-label : Text {
             text: root.resolved-label;
-            color: root.status == 0 ? Theme.text-secondary : root.dot-color;
+            color: root.text-color;
             font-size: Theme.font-sm;
             font-weight: 400;
             vertical-alignment: center;

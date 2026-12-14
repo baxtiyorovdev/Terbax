@@ -68,14 +68,14 @@ export component ServerListItem inherits Rectangle {
 
                     if root.host.favorite : Text {
                         text: "★";
-                        color: Theme.status-connecting;
+                        color: Theme.star-active;
                         font-size: Theme.font-xs;
                         vertical-alignment: center;
                     }
 
                     if root.host.status == 1 : Text {
                         text: "(" + root.host.active-sessions + " active)";
-                        color: Theme.status-online;
+                        color: Theme.status-online-text;
                         font-size: Theme.font-2xs;
                         font-weight: 600;
                         vertical-alignment: center;

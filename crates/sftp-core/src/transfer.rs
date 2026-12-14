@@ -14,11 +14,12 @@
 
 use crate::client::SftpClient;
 use crate::error::SftpError;
-use crate::local::validate_local_file_name;
+use crate::local::{safe_local_child, validate_local_file_name};
 use crate::model::EntryKind;
 use crate::path::{MAX_FILE_NAME_LEN, RemotePath};
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use ssh_core::CancellationToken;
+use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -89,23 +90,29 @@ impl TransferState {
     }
 }
 
-/// Progress snapshot for a single file transfer.
+/// Progress snapshot for a single file or folder transfer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferProgress {
     /// Transfer identifier.
     pub id: TransferId,
     /// Transfer direction.
     pub direction: TransferDirection,
-    /// Display file name.
+    /// `true` when transferring a directory tree recursively.
+    pub is_dir: bool,
+    /// Display file or folder name.
     pub file_name: String,
-    /// Local file path.
+    /// Local file or folder path.
     pub local_path: PathBuf,
-    /// Remote file path.
+    /// Remote file or folder path.
     pub remote_path: RemotePath,
     /// Bytes transferred so far.
     pub bytes_transferred: u64,
     /// Total expected bytes, if known.
     pub total_bytes: Option<u64>,
+    /// Number of files completed so far (for directory transfers).
+    pub files_transferred: usize,
+    /// Total number of files in the directory transfer once enumerated.
+    pub total_files: Option<usize>,
     /// Average throughput in bytes per second.
     pub bytes_per_second: u64,
     /// Current lifecycle state.
@@ -113,11 +120,32 @@ pub struct TransferProgress {
 }
 
 impl TransferProgress {
-    /// Creates a queued progress record.
+    /// Creates a queued progress record for a single file transfer.
     #[must_use]
     pub fn new(
         id: TransferId,
         direction: TransferDirection,
+        local_path: PathBuf,
+        remote_path: RemotePath,
+    ) -> Self {
+        Self::new_with_kind(id, direction, false, local_path, remote_path)
+    }
+
+    /// Creates a queued progress record for a recursive directory transfer.
+    #[must_use]
+    pub fn new_dir(
+        id: TransferId,
+        direction: TransferDirection,
+        local_path: PathBuf,
+        remote_path: RemotePath,
+    ) -> Self {
+        Self::new_with_kind(id, direction, true, local_path, remote_path)
+    }
+
+    fn new_with_kind(
+        id: TransferId,
+        direction: TransferDirection,
+        is_dir: bool,
         local_path: PathBuf,
         remote_path: RemotePath,
     ) -> Self {
@@ -131,30 +159,43 @@ impl TransferProgress {
         Self {
             id,
             direction,
+            is_dir,
             file_name,
             local_path,
             remote_path,
             bytes_transferred: 0,
             total_bytes: None,
+            files_transferred: 0,
+            total_files: None,
             bytes_per_second: 0,
             state: TransferState::Queued,
         }
     }
 
-    /// Completion ratio in `0.0..=1.0` when the total size is known.
+    /// Completion ratio in `0.0..=1.0` when the total size (or file count) is known.
     #[must_use]
     pub fn fraction(&self) -> Option<f32> {
         match self.total_bytes {
-            Some(0) => Some(if self.state == TransferState::Completed {
-                1.0
-            } else {
-                0.0
-            }),
+            Some(0) => {
+                if self.state == TransferState::Completed {
+                    Some(1.0)
+                } else if let Some(total_files) = self.total_files
+                    && total_files > 0
+                {
+                    #[allow(clippy::cast_precision_loss)]
+                    Some((self.files_transferred as f64 / total_files as f64).clamp(0.0, 1.0) as f32)
+                } else {
+                    Some(0.0)
+                }
+            }
             #[allow(clippy::cast_precision_loss)]
             Some(total) => {
                 Some((self.bytes_transferred as f64 / total as f64).clamp(0.0, 1.0) as f32)
             }
-            None => None,
+            None => self.total_files.filter(|&n| n > 0).map(|total_files| {
+                #[allow(clippy::cast_precision_loss)]
+                ((self.files_transferred as f64 / total_files as f64).clamp(0.0, 1.0) as f32)
+            }),
         }
     }
 }
@@ -221,6 +262,22 @@ impl TransferControl {
 
     fn set_total(&self, total: Option<u64>) {
         self.progress.send_modify(|p| p.total_bytes = total);
+        self.emit(true);
+    }
+
+    fn set_dir_totals(&self, total_bytes: Option<u64>, total_files: Option<usize>) {
+        self.progress.send_modify(|p| {
+            p.is_dir = true;
+            p.total_bytes = total_bytes;
+            p.total_files = total_files;
+        });
+        self.emit(true);
+    }
+
+    fn inc_files(&self) {
+        self.progress.send_modify(|p| {
+            p.files_transferred = p.files_transferred.saturating_add(1);
+        });
         self.emit(true);
     }
 
@@ -328,6 +385,17 @@ pub async fn upload_file(
     overwrite: OverwritePolicy,
     control: &TransferControl,
 ) -> Result<u64, SftpError> {
+    upload_single_file(client, local_path, remote_path, overwrite, control, true).await
+}
+
+async fn upload_single_file(
+    client: &SftpClient,
+    local_path: &Path,
+    remote_path: &RemotePath,
+    overwrite: OverwritePolicy,
+    control: &TransferControl,
+    manage_lifecycle: bool,
+) -> Result<u64, SftpError> {
     let final_name = remote_path
         .file_name()
         .ok_or_else(|| SftpError::InvalidPath("upload target cannot be /".to_owned()))?
@@ -356,7 +424,9 @@ pub async fn upload_file(
             local_path.display()
         )));
     }
-    control.set_total(Some(local_meta.len()));
+    if manage_lifecycle {
+        control.set_total(Some(local_meta.len()));
+    }
 
     // Remote destination checks.
     let parent_entry = control.guarded(client.stat(&parent)).await?;
@@ -381,7 +451,8 @@ pub async fn upload_file(
     };
 
     let temp_path = parent.join_listed(&remote_temp_name(&final_name))?;
-    let result = upload_into_temp(client, &mut local, &temp_path, control).await;
+    let result =
+        upload_into_temp(client, &mut local, &temp_path, control, manage_lifecycle).await;
     let written = match result {
         Ok(n) => n,
         Err(err) => {
@@ -390,7 +461,9 @@ pub async fn upload_file(
         }
     };
 
-    control.set_state(TransferState::Finalizing);
+    if manage_lifecycle {
+        control.set_state(TransferState::Finalizing);
+    }
     let finalize = async {
         let target_mode = existing_mode
             .map(|m| m & 0o7777)
@@ -423,6 +496,7 @@ async fn upload_into_temp(
     local: &mut tokio::fs::File,
     temp_path: &RemotePath,
     control: &TransferControl,
+    manage_lifecycle: bool,
 ) -> Result<u64, SftpError> {
     let open = async {
         let result = client
@@ -441,7 +515,9 @@ async fn upload_into_temp(
     };
     let mut remote = control.guarded(open).await?;
 
-    control.set_state(TransferState::Running);
+    if manage_lifecycle {
+        control.set_state(TransferState::Running);
+    }
     let mut buf = vec![0u8; client.config().chunk_size.max(4096)];
     let mut written: u64 = 0;
     loop {
@@ -553,6 +629,17 @@ pub async fn download_file(
     overwrite: OverwritePolicy,
     control: &TransferControl,
 ) -> Result<u64, SftpError> {
+    download_single_file(client, remote_path, local_path, overwrite, control, true).await
+}
+
+async fn download_single_file(
+    client: &SftpClient,
+    remote_path: &RemotePath,
+    local_path: &Path,
+    overwrite: OverwritePolicy,
+    control: &TransferControl,
+    manage_lifecycle: bool,
+) -> Result<u64, SftpError> {
     // Local destination validation (prevents traversal and writes through symlinks).
     let local_name = local_path
         .file_name()
@@ -585,7 +672,9 @@ pub async fn download_file(
     if source.kind != EntryKind::File {
         return Err(SftpError::NotAFile(remote_path.to_string()));
     }
-    control.set_total(source.size);
+    if manage_lifecycle {
+        control.set_total(source.size);
+    }
 
     let prefix = format!(".{}.", truncate_for_temp(&local_name));
     let dir_for_temp = local_dir.clone();
@@ -619,7 +708,9 @@ pub async fn download_file(
     };
     let mut remote = control.guarded(open).await?;
 
-    control.set_state(TransferState::Running);
+    if manage_lifecycle {
+        control.set_state(TransferState::Running);
+    }
     let mut buf = vec![0u8; client.config().chunk_size.max(4096)];
     let mut received: u64 = 0;
     loop {
@@ -650,7 +741,9 @@ pub async fn download_file(
     }
     drop(remote);
 
-    control.set_state(TransferState::Finalizing);
+    if manage_lifecycle {
+        control.set_state(TransferState::Finalizing);
+    }
     local
         .flush()
         .await
@@ -692,6 +785,356 @@ pub async fn download_file(
         message: e.to_string(),
     })??;
     Ok(received)
+}
+
+struct LocalTree {
+    remote_dirs: Vec<RemotePath>,
+    files: Vec<(PathBuf, RemotePath, u64)>,
+    total_bytes: u64,
+}
+
+fn collect_local_tree(
+    local_root: &Path,
+    remote_root: &RemotePath,
+    max_depth: usize,
+    max_entries: usize,
+    cancel: &CancellationToken,
+) -> Result<LocalTree, SftpError> {
+    let root_meta =
+        std::fs::metadata(local_root).map_err(|e| SftpError::from_local_io(&e, local_root))?;
+    if !root_meta.is_dir() {
+        return Err(SftpError::NotADirectory(format!(
+            "local {}",
+            local_root.display()
+        )));
+    }
+
+    let mut remote_dirs = vec![remote_root.clone()];
+    let mut files = Vec::new();
+    let mut total_bytes: u64 = 0;
+    let mut queue = VecDeque::new();
+    queue.push_back((local_root.to_path_buf(), remote_root.clone(), 0usize));
+
+    while let Some((cur_local, cur_remote, depth)) = queue.pop_front() {
+        if cancel.is_cancelled() {
+            return Err(SftpError::Cancelled);
+        }
+        let reader =
+            std::fs::read_dir(&cur_local).map_err(|e| SftpError::from_local_io(&e, &cur_local))?;
+        let mut children: Vec<(String, PathBuf)> = Vec::new();
+        for item in reader {
+            let item = item.map_err(|e| SftpError::from_local_io(&e, &cur_local))?;
+            let name = item
+                .file_name()
+                .to_str()
+                .ok_or_else(|| {
+                    SftpError::InvalidPath(format!(
+                        "local file name is not valid UTF-8: {}",
+                        item.path().display()
+                    ))
+                })?
+                .to_owned();
+            children.push((name, item.path()));
+        }
+        children.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for (name, child_local) in children {
+            if cancel.is_cancelled() {
+                return Err(SftpError::Cancelled);
+            }
+            let lmeta = std::fs::symlink_metadata(&child_local)
+                .map_err(|e| SftpError::from_local_io(&e, &child_local))?;
+            let ftype = lmeta.file_type();
+            // Never follow symlinks or transfer special files inside a directory tree.
+            if ftype.is_symlink() || (!ftype.is_dir() && !ftype.is_file()) {
+                continue;
+            }
+            let child_remote = cur_remote.join(&name)?;
+            if ftype.is_dir() {
+                if depth + 1 > max_depth {
+                    return Err(SftpError::LimitExceeded(format!(
+                        "{}: deeper than {max_depth} levels",
+                        local_root.display()
+                    )));
+                }
+                remote_dirs.push(child_remote.clone());
+                queue.push_back((child_local, child_remote, depth + 1));
+            } else {
+                let len = lmeta.len();
+                total_bytes = total_bytes.saturating_add(len);
+                files.push((child_local, child_remote, len));
+            }
+            if remote_dirs.len() + files.len() > max_entries {
+                return Err(SftpError::LimitExceeded(format!(
+                    "{}: more than {max_entries} entries",
+                    local_root.display()
+                )));
+            }
+        }
+    }
+
+    Ok(LocalTree {
+        remote_dirs,
+        files,
+        total_bytes,
+    })
+}
+
+async fn ensure_remote_dir(
+    client: &SftpClient,
+    dir: &RemotePath,
+    allow_existing: bool,
+    control: &TransferControl,
+) -> Result<(), SftpError> {
+    match control.guarded(client.try_lstat(dir)).await? {
+        None => {
+            let create = async {
+                let res = client
+                    .raw()
+                    .create_dir(dir.as_str())
+                    .await
+                    .map_err(|e| SftpError::from_client(e, dir.as_str()));
+                client.track(res)
+            };
+            control.guarded(create).await
+        }
+        Some(entry) if entry.kind == EntryKind::Symlink => {
+            Err(SftpError::SymlinkRefused(dir.to_string()))
+        }
+        Some(entry) if entry.kind != EntryKind::Directory => {
+            Err(SftpError::NotADirectory(dir.to_string()))
+        }
+        Some(_) if !allow_existing => Err(SftpError::AlreadyExists(dir.to_string())),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Recursively uploads local directory `local_dir` to `remote_dir`.
+///
+/// The remote parent directory must exist. Symbolic links and special files inside the
+/// directory tree are skipped (never followed). Individual files are streamed via
+/// exclusive temporary files and committed atomically. Returns total bytes uploaded.
+pub async fn upload_dir(
+    client: &SftpClient,
+    local_dir: &Path,
+    remote_dir: &RemotePath,
+    overwrite: OverwritePolicy,
+    control: &TransferControl,
+) -> Result<u64, SftpError> {
+    let final_name = remote_dir
+        .file_name()
+        .ok_or_else(|| SftpError::InvalidPath("upload target cannot be /".to_owned()))?
+        .to_owned();
+    crate::path::validate_file_name(&final_name)?;
+    let parent = remote_dir
+        .parent()
+        .ok_or_else(|| SftpError::InvalidPath("upload target has no parent".to_owned()))?;
+
+    // Check remote parent and root target before walking the local tree.
+    let parent_entry = control.guarded(client.stat(&parent)).await?;
+    if parent_entry.kind != EntryKind::Directory {
+        return Err(SftpError::NotADirectory(parent.to_string()));
+    }
+    match control.guarded(client.try_lstat(remote_dir)).await? {
+        None => {}
+        Some(entry) if entry.kind == EntryKind::Symlink => {
+            return Err(SftpError::SymlinkRefused(remote_dir.to_string()));
+        }
+        Some(entry) if entry.kind != EntryKind::Directory => {
+            return Err(SftpError::NotADirectory(remote_dir.to_string()));
+        }
+        Some(_) if overwrite == OverwritePolicy::Fail => {
+            return Err(SftpError::AlreadyExists(remote_dir.to_string()));
+        }
+        Some(_) => {}
+    }
+
+    let local_root = local_dir.to_path_buf();
+    let remote_root = remote_dir.clone();
+    let max_depth = client.config().max_recursive_depth;
+    let max_entries = client.config().max_recursive_entries;
+    let cancel = control.cancel_token().clone();
+    let tree = tokio::task::spawn_blocking(move || {
+        collect_local_tree(&local_root, &remote_root, max_depth, max_entries, &cancel)
+    })
+    .await
+    .map_err(|e| SftpError::LocalIo {
+        path: local_dir.display().to_string(),
+        message: e.to_string(),
+    })??;
+
+    control.set_dir_totals(Some(tree.total_bytes), Some(tree.files.len()));
+    control.set_state(TransferState::Running);
+
+    for (idx, dir) in tree.remote_dirs.iter().enumerate() {
+        let allow_existing = overwrite == OverwritePolicy::Overwrite || idx > 0;
+        ensure_remote_dir(client, dir, allow_existing, control).await?;
+    }
+
+    let mut total_written: u64 = 0;
+    for (local_file, remote_file, _len) in &tree.files {
+        let n =
+            upload_single_file(client, local_file, remote_file, overwrite, control, false).await?;
+        total_written = total_written.saturating_add(n);
+        control.inc_files();
+    }
+
+    control.set_state(TransferState::Finalizing);
+    Ok(total_written)
+}
+
+fn check_local_dir_destination(
+    path: &Path,
+    overwrite: OverwritePolicy,
+) -> Result<(), SftpError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(SftpError::SymlinkRefused(format!(
+            "local {}",
+            path.display()
+        ))),
+        Ok(meta) if !meta.is_dir() => Err(SftpError::NotADirectory(format!(
+            "local {}",
+            path.display()
+        ))),
+        Ok(_) if overwrite == OverwritePolicy::Fail => Err(SftpError::AlreadyExists(format!(
+            "local {}",
+            path.display()
+        ))),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(SftpError::from_local_io(&e, path)),
+    }
+}
+
+/// Recursively downloads remote directory `remote_dir` into local directory `local_dir`.
+///
+/// `local_dir` must be a direct child of an existing local directory with a safe file
+/// name. Every remote child name is validated with [`safe_local_child`] to prevent local
+/// path traversal. Symbolic links inside the remote directory tree are skipped.
+/// Returns total bytes downloaded.
+pub async fn download_dir(
+    client: &SftpClient,
+    remote_dir: &RemotePath,
+    local_dir: &Path,
+    overwrite: OverwritePolicy,
+    control: &TransferControl,
+) -> Result<u64, SftpError> {
+    let local_name = local_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| {
+            SftpError::InvalidPath(format!("invalid local target {}", local_dir.display()))
+        })?
+        .to_owned();
+    validate_local_file_name(&local_name)?;
+    let local_parent = local_dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| SftpError::InvalidPath("local target has no parent directory".to_owned()))?
+        .to_path_buf();
+    let parent_meta = std::fs::metadata(&local_parent)
+        .map_err(|e| SftpError::from_local_io(&e, &local_parent))?;
+    if !parent_meta.is_dir() {
+        return Err(SftpError::NotADirectory(format!(
+            "local {}",
+            local_parent.display()
+        )));
+    }
+    check_local_dir_destination(local_dir, overwrite)?;
+
+    // Remote source: follow a top-level symlink only if it resolves to a directory.
+    let mut source = control.guarded(client.lstat(remote_dir)).await?;
+    if source.kind == EntryKind::Symlink {
+        source = control.guarded(client.stat(remote_dir)).await?;
+    }
+    if source.kind != EntryKind::Directory {
+        return Err(SftpError::NotADirectory(remote_dir.to_string()));
+    }
+
+    // Phase 1: Enumerate remote tree (BFS, bounded, never following nested symlinks).
+    let max_depth = client.config().max_recursive_depth;
+    let max_entries = client.config().max_recursive_entries;
+    let mut local_dirs = vec![local_dir.to_path_buf()];
+    let mut files: Vec<(RemotePath, PathBuf, Option<u64>)> = Vec::new();
+    let mut queue = VecDeque::new();
+    queue.push_back((remote_dir.clone(), local_dir.to_path_buf(), 0usize));
+
+    while let Some((cur_remote, cur_local, depth)) = queue.pop_front() {
+        if control.cancel_token().is_cancelled() {
+            return Err(SftpError::Cancelled);
+        }
+        let mut entries = control.guarded(client.list_dir_raw(&cur_remote)).await?;
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        for entry in entries {
+            match entry.kind {
+                EntryKind::Directory => {
+                    if depth + 1 > max_depth {
+                        return Err(SftpError::LimitExceeded(format!(
+                            "{remote_dir}: deeper than {max_depth} levels"
+                        )));
+                    }
+                    let child_local = safe_local_child(&cur_local, &entry.name)?;
+                    local_dirs.push(child_local.clone());
+                    queue.push_back((entry.path, child_local, depth + 1));
+                }
+                EntryKind::File => {
+                    let child_local = safe_local_child(&cur_local, &entry.name)?;
+                    files.push((entry.path, child_local, entry.size));
+                }
+                EntryKind::Symlink | EntryKind::Other => continue,
+            }
+            if local_dirs.len() + files.len() > max_entries {
+                return Err(SftpError::LimitExceeded(format!(
+                    "{remote_dir}: more than {max_entries} entries"
+                )));
+            }
+        }
+    }
+
+    let total_bytes = files
+        .iter()
+        .try_fold(0u64, |acc, (_, _, sz)| sz.map(|n| acc.saturating_add(n)));
+    control.set_dir_totals(total_bytes, Some(files.len()));
+    control.set_state(TransferState::Running);
+
+    // Phase 2: Create local directory hierarchy top-down.
+    let dirs_to_create = local_dirs;
+    tokio::task::spawn_blocking(move || -> Result<(), SftpError> {
+        for (idx, dir) in dirs_to_create.iter().enumerate() {
+            let policy = if idx == 0 {
+                overwrite
+            } else {
+                OverwritePolicy::Overwrite
+            };
+            check_local_dir_destination(dir, policy)?;
+            match std::fs::create_dir(dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    check_local_dir_destination(dir, policy)?;
+                }
+                Err(e) => return Err(SftpError::from_local_io(&e, dir)),
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| SftpError::LocalIo {
+        path: local_dir.display().to_string(),
+        message: e.to_string(),
+    })??;
+
+    // Phase 3: Download each file atomically.
+    let mut total_received: u64 = 0;
+    for (remote_file, local_file, _sz) in &files {
+        let n =
+            download_single_file(client, remote_file, local_file, overwrite, control, false)
+                .await?;
+        total_received = total_received.saturating_add(n);
+        control.inc_files();
+    }
+
+    control.set_state(TransferState::Finalizing);
+    Ok(total_received)
 }
 
 fn truncate_for_temp(name: &str) -> &str {

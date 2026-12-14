@@ -90,8 +90,8 @@ export component Icon {
 // The Terbax mark: chamfered square, "T" and a terminal cursor block.
 export component LogoMark inherits Rectangle {
     in property <length> size: 28px;
-    in property <color> mark-color: #F2C94C;
-    in property <color> glyph-color: #0B0B0C;
+    in property <color> mark-color: Theme.dark-mode ? #F2C94C : #0B0B0C;
+    in property <color> glyph-color: Theme.dark-mode ? #0B0B0C : #F2C94C;
 
     width: root.size;
     height: root.size;

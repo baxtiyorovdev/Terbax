@@ -41,6 +41,13 @@ export global SftpUi {
     in property <[TransferItem]> transfers: [];
     in property <bool> has-finished-transfers: false;
 
+    // External OS drag-and-drop state (driven by winit HoveredFile / DroppedFile events)
+    in property <bool> os-drag-hover: false;
+    in property <string> os-drag-label: "";
+
+    // Dual-pane split ratio (fraction of width allocated to the Local pane, 0.12..0.88).
+    in-out property <float> split-ratio: 0.5;
+
     // Single-field dialog (new folder / rename / permissions)
     in-out property <bool> name-dialog-open: false;
     in property <string> name-dialog-title: "";
@@ -81,6 +88,8 @@ export global SftpUi {
 
     callback upload();
     callback download();
+    callback drop-local-to-remote(string, string);
+    callback drop-remote-to-local(string, string);
     callback new-folder();
     callback rename();
     callback delete();
@@ -111,7 +120,7 @@ component FileIcon {
     }
 
     pure function tint() -> color {
-        if root.is-dir { return Theme.accent; }
+        if root.is-dir { return Theme.accent-text; }
         if root.tone == 6 { return Theme.status-online; }
         if root.tone == 5 { return Theme.status-error; }
         if root.tone == 7 { return Theme.group-testing; }
@@ -152,7 +161,21 @@ component FilePane inherits Rectangle {
     in property <string> empty-text: "This folder is empty";
     in property <string> side-note: "";
     in property <bool> show-targets: false;
+    // Drag-and-drop
+    in property <bool> drag-enabled: false;
+    in property <bool> drop-active: false;
+    in property <bool> drop-can-target-folder: false;
+    in property <string> drop-banner-text: "";
+    in property <length> drag-global-y: -1000px;
+    in property <string> dragging-entry-name: "";
+
     property <bool> editing-path: false;
+    property <length> row-height: root.compact ? 48px : 37px;
+    property <bool> show-permissions: !root.compact && root.width >= 430px;
+    property <bool> show-modified: !root.compact && root.width >= 340px;
+    property <bool> show-size: !root.compact && root.width >= 240px;
+    property <bool> show-side-note: root.side-note != "" && !root.editing-path && !root.compact && root.width >= 360px;
+    out property <string> drop-target-folder: "";
 
     callback select(string);
     callback activate(string);
@@ -161,10 +184,14 @@ component FilePane inherits Rectangle {
     callback refresh();
     callback home();
     callback switch-host();
+    callback drag-started(string, bool, int, length, length);
+    callback drag-moved(length, length);
+    callback drag-dropped(length, length);
+    callback drag-cancelled();
 
     background: Theme.bg-surface;
-    border-width: 1px;
-    border-color: root.live ? Theme.accent : Theme.border-subtle;
+    border-width: root.drop-active ? 2px : 1px;
+    border-color: root.drop-active ? Theme.accent : (root.live ? Theme.accent-border : Theme.border-subtle);
     border-radius: Theme.radius-xl;
     clip: true;
 
@@ -199,10 +226,14 @@ component FilePane inherits Rectangle {
                 font-size: Theme.font-md;
                 font-weight: 600;
                 vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: root.width < 300px ? 1 : 0;
             }
 
-            Text {
+            if root.width >= 300px : Text {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 text: root.subtitle;
                 color: Theme.text-secondary;
                 font-family: root.remote ? Theme.font-mono : Theme.font-ui;
@@ -211,8 +242,8 @@ component FilePane inherits Rectangle {
                 overflow: elide;
             }
 
-            if !root.remote : Text {
-                text: root.entries.length + " items" + (root.selected != "" ? " · 1 selected" : "");
+            if !root.remote && root.width >= 260px : Text {
+                text: root.entries.length + " items" + (root.selected != "" && root.width >= 340px ? " · 1 selected" : "");
                 color: Theme.text-secondary;
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
@@ -358,52 +389,59 @@ component FilePane inherits Rectangle {
             padding-right: 8px;
             spacing: 4px;
 
-            if !root.editing-path : HorizontalLayout {
+            if !root.editing-path : Rectangle {
                 horizontal-stretch: 1;
-                spacing: 2px;
-                alignment: start;
+                min-width: 0px;
+                clip: true;
 
-                for crumb[i] in root.crumbs : HorizontalLayout {
+                HorizontalLayout {
+                    width: parent.width;
+                    height: parent.height;
                     spacing: 2px;
+                    alignment: start;
 
-                    if i > 1 : Text {
-                        text: "/";
-                        color: Theme.text-muted;
-                        font-family: Theme.font-mono;
-                        font-size: Theme.font-sm;
-                        vertical-alignment: center;
-                    }
+                    for crumb[i] in root.crumbs : HorizontalLayout {
+                        spacing: 2px;
 
-                    Rectangle {
-                        border-radius: Theme.radius-xs;
-                        background: crumb-touch.has-hover ? Theme.bg-hover : transparent;
-                        min-width: crumb-text.preferred-width + 8px;
-
-                        crumb-text := Text {
-                            text: crumb.label;
-                            color: i == root.crumbs.length - 1 ? Theme.text-primary : Theme.text-secondary;
+                        if i > 1 : Text {
+                            text: "/";
+                            color: Theme.text-muted;
                             font-family: Theme.font-mono;
                             font-size: Theme.font-sm;
                             vertical-alignment: center;
-                            horizontal-alignment: center;
-                            overflow: elide;
                         }
 
-                        crumb-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.navigate(crumb.path); }
+                        Rectangle {
+                            border-radius: Theme.radius-xs;
+                            background: crumb-touch.has-hover ? Theme.bg-hover : transparent;
+                            min-width: crumb-text.preferred-width + 8px;
+
+                            crumb-text := Text {
+                                text: crumb.label;
+                                color: i == root.crumbs.length - 1 ? Theme.text-primary : Theme.text-secondary;
+                                font-family: Theme.font-mono;
+                                font-size: Theme.font-sm;
+                                vertical-alignment: center;
+                                horizontal-alignment: center;
+                                overflow: elide;
+                            }
+
+                            crumb-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.navigate(crumb.path); }
+                            }
                         }
                     }
-                }
 
-                // Click the empty area to type a path
-                Rectangle {
-                    horizontal-stretch: 1;
-                    TouchArea {
-                        mouse-cursor: text;
-                        clicked => {
-                            if root.enabled {
-                                root.editing-path = true;
+                    // Click the empty area to type a path
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        TouchArea {
+                            mouse-cursor: text;
+                            clicked => {
+                                if root.enabled {
+                                    root.editing-path = true;
+                                }
                             }
                         }
                     }
@@ -446,7 +484,7 @@ component FilePane inherits Rectangle {
                 }
             }
 
-            if root.side-note != "" && !root.editing-path && !root.compact : Text {
+            if root.show-side-note : Text {
                 text: root.side-note;
                 color: Theme.text-secondary;
                 font-size: Theme.font-xs;
@@ -467,9 +505,9 @@ component FilePane inherits Rectangle {
             spacing: 12px;
 
             HeaderCell { text: "NAME"; horizontal-stretch: 1; }
-            HeaderCell { text: "SIZE"; width: 64px; horizontal-alignment: right; }
-            HeaderCell { text: "MODIFIED"; width: 104px; }
-            HeaderCell { text: "PERMISSIONS"; width: 84px; }
+            if root.show-size : HeaderCell { text: "SIZE"; width: 64px; horizontal-alignment: right; }
+            if root.show-modified : HeaderCell { text: "MODIFIED"; width: 104px; }
+            if root.show-permissions : HeaderCell { text: "PERMISSIONS"; width: 84px; }
         }
 
         if !root.compact : Rectangle { height: 1px; background: Theme.border-subtle; }
@@ -490,11 +528,29 @@ component FilePane inherits Rectangle {
         }
 
         // File rows
-        Flickable {
+        rows-flick := Flickable {
+            property <int> hovered-drop-idx: (root.drop-active && root.drop-can-target-folder && !root.loading
+                && root.drag-global-y >= self.absolute-position.y
+                && root.drag-global-y < self.absolute-position.y + self.height)
+                ? Math.floor((root.drag-global-y - self.absolute-position.y - self.content-y) / root.row-height)
+                : -1;
+            property <string> computed-drop-folder: (self.hovered-drop-idx >= 0
+                && self.hovered-drop-idx < root.entries.length
+                && root.entries[self.hovered-drop-idx].is-dir)
+                ? root.entries[self.hovered-drop-idx].name
+                : "";
+            changed computed-drop-folder => {
+                root.drop-target-folder = self.computed-drop-folder;
+            }
+            init => {
+                root.drop-target-folder = "";
+            }
+
             vertical-stretch: 1;
             min-height: 120px;
             max-height: 100000px;
             content-height: rows.preferred-height;
+            mouse-drag-pan-enabled: root.compact;
 
             rows := VerticalLayout {
                 width: parent.width;
@@ -518,10 +574,18 @@ component FilePane inherits Rectangle {
                     vertical-alignment: center;
                 }
 
-                for entry in root.entries : Rectangle {
-                    height: root.compact ? 48px : 37px;
-                    background: root.selected == entry.name ? Theme.bg-elevated
-                        : (entry-touch.has-hover ? #ffffff06 : transparent);
+                for entry[idx] in root.entries : Rectangle {
+                    property <bool> is-folder-drop-target: root.drop-active && root.drop-can-target-folder
+                        && idx == rows-flick.hovered-drop-idx && entry.is-dir;
+                    property <bool> is-dragging-this: root.dragging-entry-name != "" && root.dragging-entry-name == entry.name;
+
+                    height: root.row-height;
+                    background: is-folder-drop-target ? Theme.accent-soft
+                        : (root.selected == entry.name ? Theme.bg-row-selected
+                        : (entry-touch.has-hover ? Theme.bg-row-hover : transparent));
+                    border-width: is-folder-drop-target ? 1px : 0px;
+                    border-color: Theme.accent-border;
+                    opacity: is-dragging-this ? 0.55 : 1.0;
 
                     Rectangle {
                         y: parent.height - 1px;
@@ -530,19 +594,80 @@ component FilePane inherits Rectangle {
                     }
 
                     entry-touch := TouchArea {
-                        mouse-cursor: pointer;
+                        property <bool> press-armed: false;
+                        property <bool> dragging: false;
+                        property <length> press-gx: 0px;
+                        property <length> press-gy: 0px;
+
+                        mouse-cursor: self.dragging ? grabbing : pointer;
                         clicked => {
-                            if root.compact && entry.is-dir {
-                                root.activate(entry.name);
-                            } else {
-                                root.selected = entry.name;
-                                root.select(entry.name);
+                            if !self.dragging {
+                                if root.compact && entry.is-dir {
+                                    root.activate(entry.name);
+                                } else {
+                                    root.selected = entry.name;
+                                    root.select(entry.name);
+                                }
                             }
                         }
                         double-clicked => { root.activate(entry.name); }
+                        pointer-event(ev) => {
+                            if !root.drag-enabled {
+                                return;
+                            }
+                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                self.press-armed = true;
+                                self.dragging = false;
+                                self.press-gx = self.absolute-position.x + self.mouse-x;
+                                self.press-gy = self.absolute-position.y + self.mouse-y;
+                            } else if ev.kind == PointerEventKind.up {
+                                if self.dragging {
+                                    self.dragging = false;
+                                    self.press-armed = false;
+                                    root.drag-dropped(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                } else {
+                                    self.press-armed = false;
+                                }
+                            } else if ev.kind == PointerEventKind.cancel {
+                                if self.dragging {
+                                    root.drag-cancelled();
+                                }
+                                self.dragging = false;
+                                self.press-armed = false;
+                            }
+                        }
+                        moved => {
+                            if !root.drag-enabled || !self.press-armed {
+                                return;
+                            }
+                            if !self.dragging {
+                                if Math.abs((self.absolute-position.x + self.mouse-x - self.press-gx) / 1px) > 8
+                                    || Math.abs((self.absolute-position.y + self.mouse-y - self.press-gy) / 1px) > 8 {
+                                    self.dragging = true;
+                                    root.selected = entry.name;
+                                    root.select(entry.name);
+                                    root.drag-started(
+                                        entry.name,
+                                        entry.is-dir,
+                                        entry.icon-tone,
+                                        self.absolute-position.x + self.mouse-x,
+                                        self.absolute-position.y + self.mouse-y,
+                                    );
+                                }
+                            } else {
+                                root.drag-moved(
+                                    self.absolute-position.x + self.mouse-x,
+                                    self.absolute-position.y + self.mouse-y,
+                                );
+                            }
+                        }
                     }
 
                     HorizontalLayout {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
                         padding-left: 14px;
                         padding-right: 14px;
                         spacing: 12px;
@@ -565,7 +690,7 @@ component FilePane inherits Rectangle {
                                     text: entry.name;
                                     color: Theme.text-primary;
                                     font-size: Theme.font-md;
-                                    font-weight: root.selected == entry.name ? 600 : 400;
+                                    font-weight: root.selected == entry.name || is-folder-drop-target ? 600 : 400;
                                     font-italic: entry.is-link;
                                     overflow: elide;
                                 }
@@ -579,7 +704,12 @@ component FilePane inherits Rectangle {
                             }
                         }
 
-                        if !root.compact : Text {
+                        if is-folder-drop-target : Chip {
+                            y: (parent.height - self.height) / 2;
+                            text: "Drop into folder";
+                        }
+
+                        if root.show-size && !is-folder-drop-target : Text {
                             text: entry.is-dir ? "—" : entry.size;
                             color: Theme.text-primary;
                             font-size: Theme.font-md;
@@ -588,7 +718,7 @@ component FilePane inherits Rectangle {
                             vertical-alignment: center;
                         }
 
-                        if !root.compact : Text {
+                        if root.show-modified && !is-folder-drop-target : Text {
                             text: entry.modified;
                             color: Theme.text-secondary;
                             font-size: Theme.font-md;
@@ -597,7 +727,7 @@ component FilePane inherits Rectangle {
                             overflow: elide;
                         }
 
-                        if !root.compact : Text {
+                        if root.show-permissions && !is-folder-drop-target : Text {
                             text: entry.permissions;
                             color: Theme.text-secondary;
                             font-size: Theme.font-xs;
@@ -606,6 +736,40 @@ component FilePane inherits Rectangle {
                             vertical-alignment: center;
                         }
                     }
+                }
+            }
+        }
+
+        if root.drop-active && root.drop-banner-text != "" : Rectangle {
+            height: 34px;
+            background: Theme.accent-soft;
+
+            Rectangle {
+                y: 0px;
+                height: 1px;
+                background: Theme.accent-border;
+            }
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+                alignment: center;
+
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    name: root.remote ? "upload" : "download";
+                    size: 14px;
+                    color: Theme.accent-text;
+                }
+
+                Text {
+                    text: root.drop-banner-text;
+                    color: Theme.accent-text;
+                    font-size: Theme.font-sm;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
             }
         }
@@ -627,7 +791,7 @@ component TransferRow inherits Rectangle {
             size: 15px;
             stroke: 2;
             name: root.item.failed ? "warning" : (root.item.active ? (root.item.direction == "↑" ? "arrow-up" : "arrow-down") : "check");
-            color: root.item.failed ? Theme.status-error : (root.item.active ? (root.item.direction == "↑" ? Theme.accent : Theme.text-primary) : Theme.status-online);
+            color: root.item.failed ? Theme.status-error : (root.item.active ? (root.item.direction == "↑" ? Theme.accent-text : Theme.text-primary) : Theme.status-online);
         }
 
         VerticalLayout {
@@ -637,6 +801,13 @@ component TransferRow inherits Rectangle {
 
             HorizontalLayout {
                 spacing: 8px;
+
+                if root.item.is-dir : Icon {
+                    y: (parent.height - self.height) / 2;
+                    name: "folder";
+                    size: 14px;
+                    color: Theme.accent-text;
+                }
 
                 Text {
                     text: root.item.name;
@@ -659,7 +830,7 @@ component TransferRow inherits Rectangle {
 
                 Text {
                     text: root.item.active ? root.item.progress : (root.item.failed ? root.item.status : root.item.status + " · " + root.item.progress);
-                    color: root.item.failed ? Theme.status-error : (root.item.active ? Theme.text-secondary : Theme.status-online);
+                    color: root.item.failed ? Theme.status-error : (root.item.active ? Theme.text-secondary : Theme.status-online-text);
                     font-size: Theme.font-sm;
                     vertical-alignment: center;
                     overflow: elide;
@@ -709,7 +880,7 @@ component TransferRow inherits Rectangle {
     }
 }
 
-export component SftpPage inherits VerticalLayout {
+export component SftpPage inherits Rectangle {
     in property <bool> compact: false;
 
     // On mobile/compact: 0 = Remote, 1 = Local
@@ -717,8 +888,36 @@ export component SftpPage inherits VerticalLayout {
     // Desktop: 0 = dual pane, 1 = remote only
     in-out property <int> view-mode: 0;
 
-    padding: root.compact ? Theme.space-md : 24px;
-    spacing: 14px;
+    // In-app dual-pane drag state
+    property <bool> dragging: false;
+    property <bool> drag-from-remote: false;
+    property <string> drag-name: "";
+    property <bool> drag-is-dir: false;
+    property <int> drag-icon-tone: 1;
+    property <length> drag-gx: 0px;
+    property <length> drag-gy: 0px;
+    property <bool> drag-over-remote: false;
+    property <bool> drag-over-local: false;
+
+    function update-drop-state(gx: length, gy: length, over-remote: bool, over-local: bool) {
+        root.drag-gx = gx;
+        root.drag-gy = gy;
+        root.drag-over-remote = over-remote;
+        root.drag-over-local = over-local;
+    }
+
+    function clear-drag() {
+        root.dragging = false;
+        root.drag-name = "";
+        root.drag-over-remote = false;
+        root.drag-over-local = false;
+    }
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        padding: root.compact ? Theme.space-md : 24px;
+        spacing: 14px;
 
     // Action toolbar
     HorizontalLayout {
@@ -816,43 +1015,168 @@ export component SftpPage inherits VerticalLayout {
         stretch: true;
     }
 
-    // Dual-pane desktop view
-    if !root.compact : HorizontalLayout {
+    // Dual-pane desktop view with resizable split divider
+    if !root.compact : desktop-panes := Rectangle {
         vertical-stretch: 1;
-        spacing: 14px;
+        property <length> divider-w: 14px;
+        property <length> avail-w: max(0px, self.width - self.divider-w);
+        property <length> min-pane: min(180px, self.avail-w * 0.25);
+        property <length> local-w: root.view-mode == 0
+            ? clamp(self.avail-w * SftpUi.split-ratio, self.min-pane, max(self.min-pane, self.avail-w - self.min-pane))
+            : 0px;
 
-        if root.view-mode == 0 : FilePane {
-            horizontal-stretch: 1;
+        local-pane := FilePane {
+            visible: root.view-mode == 0;
+            x: 0px;
+            y: 0px;
+            width: desktop-panes.local-w;
+            height: parent.height;
             title: "Local";
             subtitle: "workstation";
+            side-note: SftpUi.connected ? "Drag to remote" : "";
             path-input <=> SftpUi.local-path-input;
             crumbs: SftpUi.local-crumbs;
             entries: SftpUi.local-entries;
             selected <=> SftpUi.local-selected;
             error-text: SftpUi.local-error;
+            drag-enabled: SftpUi.connected && !SftpUi.picker-open && root.view-mode == 0;
+            dragging-entry-name: (root.dragging && !root.drag-from-remote) ? root.drag-name : "";
+            drop-active: root.drag-over-local;
+            drop-can-target-folder: root.drag-over-local;
+            drag-global-y: root.drag-gy;
+            drop-banner-text: local-pane.drop-target-folder != ""
+                ? "Drop to download into " + local-pane.drop-target-folder + "/"
+                : "Drop to download to " + SftpUi.local-path;
             select(n) => { SftpUi.local-select(n); }
             activate(n) => { SftpUi.local-activate(n); }
             navigate(p) => { SftpUi.local-navigate(p); }
             up => { SftpUi.local-up(); }
             refresh => { SftpUi.local-refresh(); }
             home => { SftpUi.local-home(); }
+            drag-started(name, is-dir, tone, gx, gy) => {
+                root.dragging = true;
+                root.drag-from-remote = false;
+                root.drag-name = name;
+                root.drag-is-dir = is-dir;
+                root.drag-icon-tone = tone;
+                root.update-drop-state(
+                    gx,
+                    gy,
+                    SftpUi.connected && !SftpUi.picker-open
+                        && gx >= remote-pane.absolute-position.x
+                        && gx <= remote-pane.absolute-position.x + remote-pane.width
+                        && gy >= remote-pane.absolute-position.y
+                        && gy <= remote-pane.absolute-position.y + remote-pane.height,
+                    false,
+                );
+            }
+            drag-moved(gx, gy) => {
+                root.update-drop-state(
+                    gx,
+                    gy,
+                    SftpUi.connected && !SftpUi.picker-open
+                        && gx >= remote-pane.absolute-position.x
+                        && gx <= remote-pane.absolute-position.x + remote-pane.width
+                        && gy >= remote-pane.absolute-position.y
+                        && gy <= remote-pane.absolute-position.y + remote-pane.height,
+                    false,
+                );
+            }
+            drag-dropped(gx, gy) => {
+                root.update-drop-state(
+                    gx,
+                    gy,
+                    SftpUi.connected && !SftpUi.picker-open
+                        && gx >= remote-pane.absolute-position.x
+                        && gx <= remote-pane.absolute-position.x + remote-pane.width
+                        && gy >= remote-pane.absolute-position.y
+                        && gy <= remote-pane.absolute-position.y + remote-pane.height,
+                    false,
+                );
+                if root.drag-over-remote {
+                    SftpUi.drop-local-to-remote(root.drag-name, remote-pane.drop-target-folder);
+                }
+                root.clear-drag();
+            }
+            drag-cancelled => { root.clear-drag(); }
         }
 
-        FilePane {
-            horizontal-stretch: 1;
+        // Draggable split divider (double-click to reset 50/50)
+        if root.view-mode == 0 : Rectangle {
+            x: desktop-panes.local-w;
+            y: 0px;
+            width: desktop-panes.divider-w;
+            height: parent.height;
+
+            // Subtle vertical guide on hover/drag
+            if split-touch.has-hover || split-touch.pressed : Rectangle {
+                x: (parent.width - 2px) / 2;
+                y: 8px;
+                width: 2px;
+                height: max(0px, parent.height - 16px);
+                border-radius: 1px;
+                background: split-touch.pressed ? Theme.accent : Theme.accent-border;
+                opacity: split-touch.pressed ? 0.9 : 0.45;
+            }
+
+            // Center grip pill
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 4px;
+                height: 44px;
+                border-radius: 2px;
+                background: split-touch.pressed ? Theme.accent
+                    : (split-touch.has-hover ? Theme.accent-border : Theme.border-strong);
+            }
+
+            split-touch := TouchArea {
+                mouse-cursor: col-resize;
+                double-clicked => {
+                    SftpUi.split-ratio = 0.5;
+                }
+                moved => {
+                    if self.pressed && desktop-panes.avail-w > 0px {
+                        SftpUi.split-ratio = clamp(
+                            (self.absolute-position.x + self.mouse-x - desktop-panes.absolute-position.x - desktop-panes.divider-w / 2) / desktop-panes.avail-w,
+                            0.12,
+                            0.88,
+                        );
+                    }
+                }
+            }
+        }
+
+        remote-pane := FilePane {
+            x: root.view-mode == 0 ? desktop-panes.local-w + desktop-panes.divider-w : 0px;
+            y: 0px;
+            width: root.view-mode == 0
+                ? max(0px, parent.width - desktop-panes.local-w - desktop-panes.divider-w)
+                : parent.width;
+            height: parent.height;
             title: SftpUi.connected ? SftpUi.host-label : "Remote";
             subtitle: SftpUi.connected ? SftpUi.status-detail : (SftpUi.status-detail != "" ? SftpUi.status-detail : "Not connected");
             remote: true;
             live: SftpUi.connected;
             enabled: SftpUi.connected;
-            side-note: SftpUi.connected ? "Double-click to open" : "";
+            side-note: SftpUi.connected ? "Drop files or folders here" : "";
             path-input <=> SftpUi.remote-path-input;
             crumbs: SftpUi.remote-crumbs;
             entries: SftpUi.remote-entries;
             selected <=> SftpUi.remote-selected;
             loading: SftpUi.remote-loading;
             error-text: SftpUi.remote-error;
-            empty-text: SftpUi.connected ? "This folder is empty" : "Connect to a host to browse remote files";
+            empty-text: SftpUi.connected ? "This folder is empty — drop files or folders here to upload" : "Connect to a host to browse remote files";
+            drag-enabled: SftpUi.connected && !SftpUi.picker-open && root.view-mode == 0;
+            dragging-entry-name: (root.dragging && root.drag-from-remote) ? root.drag-name : "";
+            drop-active: root.drag-over-remote || (SftpUi.os-drag-hover && SftpUi.connected && !SftpUi.picker-open);
+            drop-can-target-folder: root.drag-over-remote;
+            drag-global-y: root.drag-gy;
+            drop-banner-text: SftpUi.os-drag-hover
+                ? (SftpUi.os-drag-label != "" ? SftpUi.os-drag-label : "Drop to upload to " + SftpUi.remote-path)
+                : (remote-pane.drop-target-folder != ""
+                    ? "Drop to upload into " + remote-pane.drop-target-folder + "/"
+                    : "Drop to upload to " + SftpUi.remote-path);
             select(n) => { SftpUi.remote-select(n); }
             activate(n) => { SftpUi.remote-activate(n); }
             navigate(p) => { SftpUi.remote-navigate(p); }
@@ -861,6 +1185,52 @@ export component SftpPage inherits VerticalLayout {
             home => { SftpUi.remote-home(); }
             show-targets: SftpUi.picker-open;
             switch-host => { SftpUi.open-picker(); }
+            drag-started(name, is-dir, tone, gx, gy) => {
+                root.dragging = true;
+                root.drag-from-remote = true;
+                root.drag-name = name;
+                root.drag-is-dir = is-dir;
+                root.drag-icon-tone = tone;
+                root.update-drop-state(
+                    gx,
+                    gy,
+                    false,
+                    root.view-mode == 0
+                        && gx >= local-pane.absolute-position.x
+                        && gx <= local-pane.absolute-position.x + local-pane.width
+                        && gy >= local-pane.absolute-position.y
+                        && gy <= local-pane.absolute-position.y + local-pane.height,
+                );
+            }
+            drag-moved(gx, gy) => {
+                root.update-drop-state(
+                    gx,
+                    gy,
+                    false,
+                    root.view-mode == 0
+                        && gx >= local-pane.absolute-position.x
+                        && gx <= local-pane.absolute-position.x + local-pane.width
+                        && gy >= local-pane.absolute-position.y
+                        && gy <= local-pane.absolute-position.y + local-pane.height,
+                );
+            }
+            drag-dropped(gx, gy) => {
+                root.update-drop-state(
+                    gx,
+                    gy,
+                    false,
+                    root.view-mode == 0
+                        && gx >= local-pane.absolute-position.x
+                        && gx <= local-pane.absolute-position.x + local-pane.width
+                        && gy >= local-pane.absolute-position.y
+                        && gy <= local-pane.absolute-position.y + local-pane.height,
+                );
+                if root.drag-over-local {
+                    SftpUi.drop-remote-to-local(root.drag-name, local-pane.drop-target-folder);
+                }
+                root.clear-drag();
+            }
+            drag-cancelled => { root.clear-drag(); }
         }
     }
 
@@ -880,6 +1250,8 @@ export component SftpPage inherits VerticalLayout {
         loading: SftpUi.remote-loading;
         error-text: SftpUi.remote-error;
         empty-text: SftpUi.connected ? "This folder is empty" : "Connect to a host to browse remote files";
+        drop-active: SftpUi.os-drag-hover && SftpUi.connected && !SftpUi.picker-open;
+        drop-banner-text: SftpUi.os-drag-label != "" ? SftpUi.os-drag-label : "Drop to upload to " + SftpUi.remote-path;
         select(n) => { SftpUi.remote-select(n); }
         activate(n) => { SftpUi.remote-activate(n); }
         navigate(p) => { SftpUi.remote-navigate(p); }
@@ -945,7 +1317,7 @@ export component SftpPage inherits VerticalLayout {
             }
 
             if SftpUi.transfers.length == 0 : Text {
-                text: "No transfers yet. Select a local file and Upload, or a remote file and Download.";
+                text: "No transfers yet. Drag files or folders between panes, drop from your system, or use Upload / Download.";
                 color: Theme.text-secondary;
                 font-size: Theme.font-sm;
                 wrap: word-wrap;
@@ -964,6 +1336,52 @@ export component SftpPage inherits VerticalLayout {
                         compact: root.compact;
                     }
                 }
+            }
+        }
+    }
+    }
+
+    // Floating drag ghost pill (follows cursor during dual-pane drag)
+    if root.dragging : Rectangle {
+        property <length> pill-w: min(max(ghost-content.preferred-width + 24px, 140px), 340px);
+        x: clamp(root.drag-gx - root.absolute-position.x + 14px, 8px, max(8px, root.width - self.pill-w - 8px));
+        y: clamp(root.drag-gy - root.absolute-position.y - 18px, 8px, max(8px, root.height - 44px));
+        width: self.pill-w;
+        height: 36px;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-elevated;
+        border-width: 1.5px;
+        border-color: (root.drag-over-remote || root.drag-over-local) ? Theme.accent : Theme.border-strong;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: Theme.shadow-floating;
+        drop-shadow-offset-y: 4px;
+
+        ghost-content := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 12px;
+            spacing: 8px;
+
+            FileIcon {
+                y: (parent.height - self.height) / 2;
+                is-dir: root.drag-is-dir;
+                tone: root.drag-icon-tone;
+            }
+
+            Text {
+                text: root.drag-name;
+                color: Theme.text-primary;
+                font-size: Theme.font-sm;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+
+            if root.drag-over-remote || root.drag-over-local : Icon {
+                y: (parent.height - self.height) / 2;
+                name: root.drag-over-remote ? "upload" : "download";
+                size: 13px;
+                color: Theme.accent-text;
             }
         }
     }

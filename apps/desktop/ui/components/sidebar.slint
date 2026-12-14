@@ -15,7 +15,7 @@ component SidebarItem inherits Rectangle {
 
     height: 34px;
     border-radius: Theme.radius-md;
-    background: root.active ? Theme.bg-elevated : (touch.has-hover ? #18181B : transparent);
+    background: root.active ? Theme.bg-elevated : (touch.has-hover ? Theme.bg-sidebar-hover : transparent);
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -32,7 +32,7 @@ component SidebarItem inherits Rectangle {
         Icon {
             name: root.icon;
             size: 16px;
-            color: root.active ? Theme.accent : Theme.text-secondary;
+            color: root.active ? Theme.accent-text : Theme.text-secondary;
             y: (parent.height - self.height) / 2;
         }
 
@@ -75,7 +75,7 @@ component SidebarItem inherits Rectangle {
         y: (parent.height - self.height) / 2;
         name: root.icon;
         size: 18px;
-        color: root.active ? Theme.accent : Theme.text-secondary;
+        color: root.active ? Theme.accent-text : Theme.text-secondary;
     }
 }
 
@@ -280,7 +280,7 @@ export component Sidebar inherits Rectangle {
             for session[idx] in root.sessions : Rectangle {
                 height: 30px;
                 border-radius: Theme.radius-md;
-                background: session-touch.has-hover ? Theme.bg-elevated : transparent;
+                background: session-touch.has-hover ? Theme.bg-sidebar-hover : transparent;
 
                 session-touch := TouchArea {
                     mouse-cursor: pointer;
@@ -329,7 +329,7 @@ export component Sidebar inherits Rectangle {
         if !root.compact-rail : Rectangle {
             height: 52px;
             border-radius: 10px;
-            background: vault-touch.has-hover ? Theme.bg-elevated : Theme.bg-surface;
+            background: vault-touch.has-hover ? Theme.bg-row-hover : Theme.bg-surface;
             border-width: 1px;
             border-color: Theme.border-subtle;
 
@@ -421,13 +421,13 @@ component MobileTab inherits Rectangle {
                 name: root.icon;
                 size: 22px;
                 stroke: 1.9;
-                color: root.active ? Theme.accent : Theme.text-secondary;
+                color: root.active ? Theme.accent-text : Theme.text-secondary;
             }
         }
 
         Text {
             text: root.label;
-            color: root.active ? Theme.accent : Theme.text-secondary;
+            color: root.active ? Theme.accent-text : Theme.text-secondary;
             font-size: 10px;
             font-weight: 500;
             horizontal-alignment: center;

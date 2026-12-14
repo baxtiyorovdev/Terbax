@@ -12,9 +12,11 @@ use sftp_core::{
     TransferDirection, TransferNotifyFn, TransferProgress, TransferState, format_octal_permissions,
     format_size, list_local_dir, parse_octal_permissions,
 };
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use ssh_core::{ConnectionState, SharedRuntime, SshSession};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -40,11 +42,22 @@ enum ConfirmAction {
     OverwriteUpload {
         local: PathBuf,
         remote_dir: RemotePath,
+        is_dir: bool,
     },
     OverwriteDownload {
         remote: RemotePath,
         local_dir: PathBuf,
+        is_dir: bool,
     },
+}
+
+/// Queued confirmation prompt so multi-file drops never overwrite each other's dialog.
+#[derive(Debug, Clone)]
+struct PendingConfirm {
+    action: ConfirmAction,
+    title: String,
+    message: String,
+    label: String,
 }
 
 /// UI-thread state of the SFTP page.
@@ -60,6 +73,7 @@ pub struct SftpUiState {
     local_entries: Vec<LocalEntry>,
     name_action: Option<NameAction>,
     confirm_action: Option<ConfirmAction>,
+    pending_confirms: VecDeque<PendingConfirm>,
     /// Incremented per remote listing request so stale async results are discarded.
     listing_seq: u64,
 }
@@ -222,13 +236,41 @@ fn local_crumbs(path: &Path) -> Vec<SftpCrumb> {
 fn transfer_item(p: &TransferProgress) -> TransferItem {
     let total = p.total_bytes.map(format_size);
     let done = format_size(p.bytes_transferred);
-    let progress = match (&p.state, total) {
-        (TransferState::Running, Some(total)) => {
-            format!("{done} / {total} · {}/s", format_size(p.bytes_per_second))
+    let progress = if p.is_dir {
+        match (&p.state, p.total_files, total) {
+            (TransferState::Running, Some(tf), Some(total)) => format!(
+                "{}/{tf} files · {done} / {total} · {}/s",
+                p.files_transferred,
+                format_size(p.bytes_per_second)
+            ),
+            (TransferState::Running, Some(tf), None) => {
+                format!("{}/{tf} files · {done}", p.files_transferred)
+            }
+            (TransferState::Running, None, _) => "Scanning folder…".to_owned(),
+            (TransferState::Completed, Some(tf), Some(total)) => {
+                let noun = if tf == 1 { "file" } else { "files" };
+                format!("{tf} {noun} · {total}")
+            }
+            (TransferState::Completed, Some(tf), None) => {
+                let noun = if tf == 1 { "file" } else { "files" };
+                format!("{tf} {noun} · {done}")
+            }
+            (_, Some(tf), Some(total)) => {
+                format!("{}/{tf} files · {done} / {total}", p.files_transferred)
+            }
+            (_, Some(tf), None) => format!("{}/{tf} files · {done}", p.files_transferred),
+            (_, None, Some(total)) => format!("{done} / {total}"),
+            (_, None, None) => done,
         }
-        (TransferState::Completed, Some(total)) => total,
-        (_, Some(total)) => format!("{done} / {total}"),
-        (_, None) => done,
+    } else {
+        match (&p.state, total) {
+            (TransferState::Running, Some(total)) => {
+                format!("{done} / {total} · {}/s", format_size(p.bytes_per_second))
+            }
+            (TransferState::Completed, Some(total)) => total,
+            (_, Some(total)) => format!("{done} / {total}"),
+            (_, None) => done,
+        }
     };
     let status = match &p.state {
         TransferState::Failed(err) => format!("Failed: {}", error_message(err)),
@@ -237,6 +279,7 @@ fn transfer_item(p: &TransferProgress) -> TransferItem {
     TransferItem {
         id: i32::try_from(p.id.0).unwrap_or(i32::MAX),
         name: p.file_name.as_str().into(),
+        is_dir: p.is_dir,
         direction: match p.direction {
             TransferDirection::Upload => "↑",
             TransferDirection::Download => "↓",
@@ -824,8 +867,10 @@ fn transfer_notifier(window: &MainWindow, ctx: &Context) -> TransferNotifyFn {
 }
 
 fn watch_transfer(window: &MainWindow, ctx: &Context, handle: sftp_core::TransferHandle) {
-    let direction = handle.progress().direction;
-    let name = handle.progress().file_name;
+    let snapshot = handle.progress();
+    let direction = snapshot.direction;
+    let is_dir = snapshot.is_dir;
+    let name = snapshot.file_name;
     render_transfers(window, &ctx.controller.borrow());
     spawn_ui(
         &ctx.runtime,
@@ -834,13 +879,14 @@ fn watch_transfer(window: &MainWindow, ctx: &Context, handle: sftp_core::Transfe
         move |win, result| {
             with_ctx(|ctx| {
                 render_transfers(win, &ctx.controller.borrow());
+                let kind_prefix = if is_dir { "folder " } else { "" };
                 match (result, direction) {
                     (Ok(_), TransferDirection::Upload) => {
-                        toast(win, &format!("Uploaded {name}"), 0);
+                        toast(win, &format!("Uploaded {kind_prefix}{name}"), 0);
                         refresh_remote(win, ctx);
                     }
                     (Ok(_), TransferDirection::Download) => {
-                        toast(win, &format!("Downloaded {name}"), 0);
+                        toast(win, &format!("Downloaded {kind_prefix}{name}"), 0);
                         let dir = current_local_dir(ctx);
                         load_local(win, ctx, dir);
                     }
@@ -857,13 +903,19 @@ fn begin_upload(
     ctx: &Context,
     local: PathBuf,
     remote_dir: RemotePath,
+    is_dir: bool,
     overwrite: OverwritePolicy,
 ) {
     let Some(browser) = ctx.state.borrow().context.clone() else {
         return;
     };
     let notify = transfer_notifier(window, ctx);
-    match browser.start_upload(local, &remote_dir, overwrite, Some(notify)) {
+    let started = if is_dir {
+        browser.start_upload_dir(local, &remote_dir, overwrite, Some(notify))
+    } else {
+        browser.start_upload(local, &remote_dir, overwrite, Some(notify))
+    };
+    match started {
         Ok(handle) => watch_transfer(window, ctx, handle),
         Err(err) => toast(window, &error_message(&err), 2),
     }
@@ -874,68 +926,133 @@ fn begin_download(
     ctx: &Context,
     remote: RemotePath,
     local_dir: PathBuf,
+    is_dir: bool,
     overwrite: OverwritePolicy,
 ) {
     let Some(browser) = ctx.state.borrow().context.clone() else {
         return;
     };
     let notify = transfer_notifier(window, ctx);
-    match browser.start_download(&remote, &local_dir, overwrite, Some(notify)) {
+    let started = if is_dir {
+        browser.start_download_dir(&remote, &local_dir, overwrite, Some(notify))
+    } else {
+        browser.start_download(&remote, &local_dir, overwrite, Some(notify))
+    };
+    match started {
         Ok(handle) => watch_transfer(window, ctx, handle),
         Err(err) => toast(window, &error_message(&err), 2),
     }
 }
 
 fn request_upload(window: &MainWindow, ctx: &Context) {
-    let (Some(browser), Some(remote_dir)) = (
-        ctx.state.borrow().context.clone(),
-        ctx.state.borrow().remote_path.clone(),
-    ) else {
+    let Some(remote_dir) = ctx.state.borrow().remote_path.clone() else {
         toast(window, "Open a remote folder first", 1);
         return;
     };
     let Some(local) = selected_local(window, ctx) else {
-        toast(window, "Select a local file to upload", 1);
+        toast(window, "Select a local file or folder to upload", 1);
         return;
     };
-    if local.is_navigable_dir() || local.kind == EntryKind::Other {
-        toast(window, "Only regular files can be uploaded", 1);
+    if local.kind == EntryKind::Other {
+        toast(window, "Only regular files and folders can be uploaded", 1);
         return;
     }
-    let local_path = local.path.clone();
+    request_upload_path(window, ctx, local.path, remote_dir);
+}
+
+fn request_upload_path(
+    window: &MainWindow,
+    ctx: &Context,
+    local_path: PathBuf,
+    remote_dir: RemotePath,
+) {
+    let Some(browser) = ctx.state.borrow().context.clone() else {
+        toast(window, "Connect to a remote host first", 1);
+        return;
+    };
+    let meta = match std::fs::metadata(&local_path) {
+        Ok(meta) => meta,
+        Err(err) => {
+            toast(
+                window,
+                &error_message(&SftpError::from_local_io(&err, &local_path)),
+                2,
+            );
+            return;
+        }
+    };
+    let is_dir = if meta.is_dir() {
+        true
+    } else if meta.is_file() {
+        false
+    } else {
+        toast(window, "Only regular files and folders can be uploaded", 1);
+        return;
+    };
     let check_path = local_path.clone();
     let check_dir = remote_dir.clone();
-    // Check for an existing destination first so overwrites are always confirmed.
+    // Check for an existing destination first so overwrites/merges are always confirmed.
     spawn_ui(
         &ctx.runtime,
         window.as_weak(),
         async move { browser.upload_conflict(&check_path, &check_dir).await },
         move |win, result| {
             with_ctx(|ctx| match result {
-                Ok(None) => begin_upload(win, ctx, local_path, remote_dir, OverwritePolicy::Fail),
-                Ok(Some(existing)) if existing.kind == EntryKind::File => {
-                    ctx.state.borrow_mut().confirm_action = Some(ConfirmAction::OverwriteUpload {
-                        local: local_path,
-                        remote_dir,
-                    });
-                    open_confirm(
+                Ok(None) => begin_upload(
+                    win,
+                    ctx,
+                    local_path,
+                    remote_dir,
+                    is_dir,
+                    OverwritePolicy::Fail,
+                ),
+                Ok(Some(existing)) if !is_dir && existing.kind == EntryKind::File => {
+                    queue_confirm(
                         win,
-                        "Replace remote file?",
-                        &format!(
-                            "“{}” already exists in {} ({}). Replace it with your local file?",
-                            existing.name,
-                            existing.path.parent().unwrap_or_else(RemotePath::root),
-                            existing
-                                .size
-                                .map_or_else(|| "unknown size".to_owned(), format_size)
-                        ),
-                        "Replace",
+                        ctx,
+                        PendingConfirm {
+                            action: ConfirmAction::OverwriteUpload {
+                                local: local_path,
+                                remote_dir,
+                                is_dir: false,
+                            },
+                            title: "Replace remote file?".to_owned(),
+                            message: format!(
+                                "“{}” already exists in {} ({}). Replace it with your local file?",
+                                existing.name,
+                                existing.path.parent().unwrap_or_else(RemotePath::root),
+                                existing
+                                    .size
+                                    .map_or_else(|| "unknown size".to_owned(), format_size)
+                            ),
+                            label: "Replace".to_owned(),
+                        },
+                    );
+                }
+                Ok(Some(existing)) if is_dir && existing.kind == EntryKind::Directory => {
+                    queue_confirm(
+                        win,
+                        ctx,
+                        PendingConfirm {
+                            action: ConfirmAction::OverwriteUpload {
+                                local: local_path,
+                                remote_dir,
+                                is_dir: true,
+                            },
+                            title: "Merge with remote folder?".to_owned(),
+                            message: format!(
+                                "Folder “{}” already exists in {}. Upload into it and replace any conflicting files?",
+                                existing.name,
+                                existing.path.parent().unwrap_or_else(RemotePath::root),
+                            ),
+                            label: "Merge & Replace".to_owned(),
+                        },
                     );
                 }
                 Ok(Some(existing)) => toast(
                     win,
                     &format!(
-                        "“{}” exists remotely and is not a regular file",
+                        "“{}” exists remotely with a different type and cannot be replaced",
                         existing.name
                     ),
                     2,
@@ -948,34 +1065,207 @@ fn request_upload(window: &MainWindow, ctx: &Context) {
 
 fn request_download(window: &MainWindow, ctx: &Context, entry: Option<RemoteEntry>) {
     let Some(entry) = entry.or_else(|| selected_remote(window, ctx)) else {
-        toast(window, "Select a remote file to download", 1);
+        toast(window, "Select a remote file or folder to download", 1);
         return;
     };
-    if entry.is_navigable_dir() || entry.kind == EntryKind::Directory {
+    let local_dir = current_local_dir(ctx);
+    request_download_to(window, ctx, entry, local_dir);
+}
+
+fn request_download_to(
+    window: &MainWindow,
+    ctx: &Context,
+    entry: RemoteEntry,
+    local_dir: PathBuf,
+) {
+    if entry.kind == EntryKind::Symlink && entry.link_target_kind.is_none() {
+        toast(window, "This link is broken or its target is inaccessible", 1);
+        return;
+    }
+    if entry.kind == EntryKind::Other {
         toast(
             window,
-            "Folder downloads are not supported; select a file",
+            "Only regular files and folders can be downloaded",
             1,
         );
         return;
     }
-    let local_dir = current_local_dir(ctx);
-    match SftpBrowserContext::download_conflict(&entry.path, &local_dir) {
-        Ok(false) => begin_download(window, ctx, entry.path, local_dir, OverwritePolicy::Fail),
-        Ok(true) => {
+    let is_dir = entry.is_navigable_dir() || entry.kind == EntryKind::Directory;
+    match SftpBrowserContext::download_conflict_kind(&entry.path, &local_dir) {
+        Ok(None) => begin_download(
+            window,
+            ctx,
+            entry.path,
+            local_dir,
+            is_dir,
+            OverwritePolicy::Fail,
+        ),
+        Ok(Some(EntryKind::File)) if !is_dir => {
             let message = format!(
                 "“{}” already exists in {}. Replace it with the remote file?",
                 entry.name,
                 local_dir.display()
             );
-            ctx.state.borrow_mut().confirm_action = Some(ConfirmAction::OverwriteDownload {
-                remote: entry.path,
-                local_dir,
-            });
-            open_confirm(window, "Replace local file?", &message, "Replace");
+            queue_confirm(
+                window,
+                ctx,
+                PendingConfirm {
+                    action: ConfirmAction::OverwriteDownload {
+                        remote: entry.path,
+                        local_dir,
+                        is_dir: false,
+                    },
+                    title: "Replace local file?".to_owned(),
+                    message,
+                    label: "Replace".to_owned(),
+                },
+            );
         }
+        Ok(Some(EntryKind::Directory)) if is_dir => {
+            let message = format!(
+                "Folder “{}” already exists in {}. Download into it and replace any conflicting files?",
+                entry.name,
+                local_dir.display()
+            );
+            queue_confirm(
+                window,
+                ctx,
+                PendingConfirm {
+                    action: ConfirmAction::OverwriteDownload {
+                        remote: entry.path,
+                        local_dir,
+                        is_dir: true,
+                    },
+                    title: "Merge with local folder?".to_owned(),
+                    message,
+                    label: "Merge & Replace".to_owned(),
+                },
+            );
+        }
+        Ok(Some(_)) => toast(
+            window,
+            &format!(
+                "“{}” exists locally with a different type and cannot be replaced",
+                entry.name
+            ),
+            2,
+        ),
         Err(err) => toast(window, &error_message(&err), 2),
     }
+}
+
+fn handle_drop_local_to_remote(
+    window: &MainWindow,
+    ctx: &Context,
+    local_name: &str,
+    target_remote_subdir: &str,
+) {
+    let Some(local_entry) = ctx
+        .state
+        .borrow()
+        .local_entries
+        .iter()
+        .find(|e| e.name == local_name)
+        .cloned()
+    else {
+        return;
+    };
+    if local_entry.kind == EntryKind::Other {
+        toast(window, "Only regular files and folders can be uploaded", 1);
+        return;
+    }
+    let remote_dir = if target_remote_subdir.is_empty() {
+        ctx.state.borrow().remote_path.clone()
+    } else {
+        ctx.state
+            .borrow()
+            .remote_entries
+            .iter()
+            .find(|e| e.name == target_remote_subdir && e.is_navigable_dir())
+            .map(|e| e.path.clone())
+            .or_else(|| ctx.state.borrow().remote_path.clone())
+    };
+    let Some(remote_dir) = remote_dir else {
+        toast(window, "Open a remote folder first", 1);
+        return;
+    };
+    request_upload_path(window, ctx, local_entry.path, remote_dir);
+}
+
+fn handle_drop_remote_to_local(
+    window: &MainWindow,
+    ctx: &Context,
+    remote_name: &str,
+    target_local_subdir: &str,
+) {
+    let Some(remote_entry) = ctx
+        .state
+        .borrow()
+        .remote_entries
+        .iter()
+        .find(|e| e.name == remote_name)
+        .cloned()
+    else {
+        return;
+    };
+    let local_dir = if target_local_subdir.is_empty() {
+        current_local_dir(ctx)
+    } else {
+        ctx.state
+            .borrow()
+            .local_entries
+            .iter()
+            .find(|e| e.name == target_local_subdir && e.is_navigable_dir())
+            .map(|e| e.path.clone())
+            .unwrap_or_else(|| current_local_dir(ctx))
+    };
+    request_download_to(window, ctx, remote_entry, local_dir);
+}
+
+fn handle_os_drag_hover(window: &MainWindow, path: &Path) {
+    if window.get_active_section_index() != 4 {
+        return;
+    }
+    let ui = window.global::<SftpUi>();
+    if !ui.get_connected() || ui.get_picker_open() {
+        return;
+    }
+    let item_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "files".to_owned());
+    let dest = ui.get_remote_path();
+    ui.set_os_drag_label(format!("Drop “{item_name}” to upload to {dest}").into());
+    ui.set_os_drag_hover(true);
+}
+
+fn handle_os_drag_leave(window: &MainWindow) {
+    let ui = window.global::<SftpUi>();
+    if ui.get_os_drag_hover() {
+        ui.set_os_drag_hover(false);
+        ui.set_os_drag_label(SharedString::new());
+    }
+}
+
+fn handle_os_file_dropped(window: &MainWindow, path: PathBuf) {
+    handle_os_drag_leave(window);
+    if window.get_active_section_index() != 4 {
+        return;
+    }
+    with_ctx(|ctx| {
+        let Some(remote_dir) = ctx.state.borrow().remote_path.clone() else {
+            toast(
+                window,
+                "Connect to a remote host first to upload dropped files",
+                1,
+            );
+            return;
+        };
+        if window.global::<SftpUi>().get_picker_open() {
+            window.global::<SftpUi>().set_picker_open(false);
+        }
+        request_upload_path(window, ctx, path, remote_dir);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -989,6 +1279,36 @@ fn open_confirm(window: &MainWindow, title: &str, message: &str, label: &str) {
     ui.set_confirm_label(label.into());
     ui.set_confirm_destructive(true);
     ui.set_confirm_open(true);
+}
+
+fn queue_confirm(window: &MainWindow, ctx: &Context, prompt: PendingConfirm) {
+    let show_now = {
+        let mut st = ctx.state.borrow_mut();
+        if st.confirm_action.is_none() {
+            st.confirm_action = Some(prompt.action.clone());
+            true
+        } else {
+            st.pending_confirms.push_back(prompt.clone());
+            false
+        }
+    };
+    if show_now {
+        open_confirm(window, &prompt.title, &prompt.message, &prompt.label);
+    }
+}
+
+fn show_next_pending_confirm(window: &MainWindow, ctx: &Context) {
+    let next = {
+        let mut st = ctx.state.borrow_mut();
+        let next = st.pending_confirms.pop_front();
+        if let Some(ref prompt) = next {
+            st.confirm_action = Some(prompt.action.clone());
+        }
+        next
+    };
+    if let Some(prompt) = next {
+        open_confirm(window, &prompt.title, &prompt.message, &prompt.label);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1095,11 +1415,33 @@ fn accept_confirm(window: &MainWindow, ctx: &Context) {
         return;
     };
     match action {
-        ConfirmAction::OverwriteUpload { local, remote_dir } => {
-            begin_upload(window, ctx, local, remote_dir, OverwritePolicy::Overwrite);
+        ConfirmAction::OverwriteUpload {
+            local,
+            remote_dir,
+            is_dir,
+        } => {
+            begin_upload(
+                window,
+                ctx,
+                local,
+                remote_dir,
+                is_dir,
+                OverwritePolicy::Overwrite,
+            );
         }
-        ConfirmAction::OverwriteDownload { remote, local_dir } => {
-            begin_download(window, ctx, remote, local_dir, OverwritePolicy::Overwrite);
+        ConfirmAction::OverwriteDownload {
+            remote,
+            local_dir,
+            is_dir,
+        } => {
+            begin_download(
+                window,
+                ctx,
+                remote,
+                local_dir,
+                is_dir,
+                OverwritePolicy::Overwrite,
+            );
         }
         ConfirmAction::Delete { path, recursive } => {
             let Some(browser) = ctx.state.borrow().context.clone() else {
@@ -1132,6 +1474,7 @@ fn accept_confirm(window: &MainWindow, ctx: &Context) {
             );
         }
     }
+    show_next_pending_confirm(window, ctx);
 }
 
 // ---------------------------------------------------------------------------
@@ -1335,6 +1678,18 @@ pub fn install(window: &MainWindow, controller: Rc<RefCell<AppController>>) {
     bind!(on_download, |win, ctx| {
         request_download(&win, ctx, None);
     });
+    bind!(
+        on_drop_local_to_remote,
+        |win, ctx, local_name: SharedString, target_subdir: SharedString| {
+            handle_drop_local_to_remote(&win, ctx, local_name.as_str(), target_subdir.as_str());
+        }
+    );
+    bind!(
+        on_drop_remote_to_local,
+        |win, ctx, remote_name: SharedString, target_subdir: SharedString| {
+            handle_drop_remote_to_local(&win, ctx, remote_name.as_str(), target_subdir.as_str());
+        }
+    );
     bind!(on_new_folder, |win, ctx| {
         let Some(dir) = ctx.state.borrow().remote_path.clone() else {
             toast(&win, "Open a remote folder first", 1);
@@ -1427,11 +1782,19 @@ pub fn install(window: &MainWindow, controller: Rc<RefCell<AppController>>) {
                 false,
             ),
         };
-        ctx.state.borrow_mut().confirm_action = Some(ConfirmAction::Delete {
-            path: entry.path,
-            recursive,
-        });
-        open_confirm(&win, "Delete from server?", &message, "Delete");
+        queue_confirm(
+            &win,
+            ctx,
+            PendingConfirm {
+                action: ConfirmAction::Delete {
+                    path: entry.path,
+                    recursive,
+                },
+                title: "Delete from server?".to_owned(),
+                message,
+                label: "Delete".to_owned(),
+            },
+        );
     });
 
     // Dialogs
@@ -1448,6 +1811,7 @@ pub fn install(window: &MainWindow, controller: Rc<RefCell<AppController>>) {
     bind!(on_confirm_cancelled, |win, ctx| {
         ctx.state.borrow_mut().confirm_action = None;
         win.global::<SftpUi>().set_confirm_open(false);
+        show_next_pending_confirm(&win, ctx);
     });
 
     // Transfers
@@ -1469,6 +1833,34 @@ pub fn install(window: &MainWindow, controller: Rc<RefCell<AppController>>) {
         }
         render_transfers(&win, &ctx.controller.borrow());
     });
+
+    // OS-level drag-and-drop (files & folders dragged from system file manager)
+    {
+        let weak = window.as_weak();
+        window
+            .window()
+            .on_winit_window_event(move |_slint_win, event| {
+                match event {
+                    WindowEvent::HoveredFile(path) => {
+                        if let Some(win) = weak.upgrade() {
+                            handle_os_drag_hover(&win, path);
+                        }
+                    }
+                    WindowEvent::HoveredFileCancelled => {
+                        if let Some(win) = weak.upgrade() {
+                            handle_os_drag_leave(&win);
+                        }
+                    }
+                    WindowEvent::DroppedFile(path) => {
+                        if let Some(win) = weak.upgrade() {
+                            handle_os_file_dropped(&win, path.clone());
+                        }
+                    }
+                    _ => {}
+                }
+                EventResult::Propagate
+            });
+    }
 
     with_ctx(|ctx| {
         render_session(window, &ctx.state.borrow());

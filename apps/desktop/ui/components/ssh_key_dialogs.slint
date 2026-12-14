@@ -87,7 +87,7 @@ component CheckRow inherits Rectangle {
 
             if root.checked : Text {
                 text: "✓";
-                color: Theme.text-on-accent;
+                color: root.danger ? Theme.text-on-danger : Theme.text-on-accent;
                 font-size: Theme.font-2xs;
                 font-weight: 700;
                 horizontal-alignment: center;
@@ -211,6 +211,7 @@ export component ImportKeyDialog inherits Modal {
     in-out property <string> backup-passphrase: "";
     in-out property <string> error-message: "";
 
+    callback browse-file-clicked(int);
     callback load-file-clicked(string);
     callback import-private-submitted(string, string, string);
     callback import-public-submitted(string, string);
@@ -272,17 +273,38 @@ export component ImportKeyDialog inherits Modal {
                 : (root.import-mode == 2 ? "C:\\Users\\you\\key.tbxkey" : "C:\\Users\\you\\.ssh\\id_ed25519");
             monospace: true;
             touch-friendly: root.compact;
+            accepted(path) => {
+                if path != "" {
+                    root.load-file-clicked(path);
+                }
+            }
         }
 
         VerticalLayout {
             alignment: end;
-            AppButton {
-                label: "Load";
-                variant: "secondary";
-                touch-friendly: root.compact;
-                clicked => {
-                    if root.file-path != "" {
-                        root.load-file-clicked(root.file-path);
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+
+                AppButton {
+                    label: "Browse";
+                    icon: "folder";
+                    variant: "secondary";
+                    size: "lg";
+                    touch-friendly: root.compact;
+                    clicked => {
+                        root.browse-file-clicked(root.import-mode);
+                    }
+                }
+
+                AppButton {
+                    label: "Load";
+                    variant: "secondary";
+                    size: "lg";
+                    touch-friendly: root.compact;
+                    clicked => {
+                        if root.file-path != "" {
+                            root.load-file-clicked(root.file-path);
+                        }
                     }
                 }
             }

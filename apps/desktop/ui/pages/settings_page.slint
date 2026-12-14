@@ -44,7 +44,7 @@ component ThemeTile inherits Rectangle {
     border-radius: Theme.radius-lg;
     background: Theme.bg-input;
     border-width: root.active ? 2px : 1px;
-    border-color: root.active ? Theme.accent : (tile-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
+    border-color: root.active ? Theme.accent-border : (tile-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
 
     tile-touch := TouchArea {
         mouse-cursor: pointer;
@@ -411,7 +411,7 @@ export component SettingsPage inherits Rectangle {
                                         border-radius: 3px;
                                         background: c;
                                         border-width: 1px;
-                                        border-color: #ffffff22;
+                                        border-color: Theme.border-subtle;
                                     }
                                 }
                             }
@@ -444,13 +444,13 @@ export component SettingsPage inherits Rectangle {
 
                                     Text {
                                         text: "Preview · " + root.terminal-font-family + " " + root.font-size-pt;
-                                        color: Theme.text-secondary;
+                                        color: Theme.text-terminal-muted;
                                         font-size: Theme.font-xs;
                                         vertical-alignment: center;
                                     }
                                 }
 
-                                Rectangle { height: 1px; background: Theme.border-subtle; }
+                                Rectangle { height: 1px; background: Theme.border-terminal; }
 
                                 VerticalLayout {
                                     padding: 14px;
@@ -465,12 +465,12 @@ export component SettingsPage inherits Rectangle {
                                     }
                                     HorizontalLayout {
                                         alignment: start;
-                                        Text { text: " M "; color: Theme.status-error; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
+                                        Text { text: " M "; color: Theme.term-error; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
                                         Text { text: "terraform/main.tf"; color: Theme.term-fg; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
                                     }
                                     HorizontalLayout {
                                         alignment: start;
-                                        Text { text: "?? "; color: Theme.status-error; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
+                                        Text { text: "?? "; color: Theme.term-error; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
                                         Text { text: "scripts/rotate-keys.sh"; color: Theme.term-dir; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
                                     }
                                     HorizontalLayout {

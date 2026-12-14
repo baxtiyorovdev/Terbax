@@ -1,66 +1,103 @@
 // Terbax Design System Tokens (Brand 02 — Foundations).
 // Names map one-to-one to the design board: Theme.bg-base, Theme.accent, ...
-// Dark is the launch theme; the light values are a neutral fallback only.
+// Full Dark and Light palettes with WCAG-compliant contrast on every surface.
 // Strictly declarative so future Android and iOS shells can share the same tokens.
 
 export global Theme {
     in-out property <bool> dark-mode: true;
 
     // Neutrals
-    // bg-base · app canvas, terminal
-    out property <color> bg-base: root.dark-mode ? #0B0B0C : #f5f5f5;
+    // bg-base · app canvas
+    out property <color> bg-base: root.dark-mode ? #0B0B0C : #F3F3F6;
     // bg-sidebar · nav, side panels, tab bar
-    out property <color> bg-sidebar: root.dark-mode ? #111113 : #ededee;
-    // bg-surface · cards, tables, inputs
-    out property <color> bg-surface: root.dark-mode ? #18181B : #ffffff;
-    // bg-elevated · menus, selected rows, secondary buttons
-    out property <color> bg-surface-elevated: root.dark-mode ? #202024 : #f1f1f3;
+    out property <color> bg-sidebar: root.dark-mode ? #111113 : #ECECF0;
+    // bg-surface · cards, tables, modals, popups
+    out property <color> bg-surface: root.dark-mode ? #18181B : #FFFFFF;
+    // bg-elevated · active nav/list rows, elevated surfaces, progress tracks
+    out property <color> bg-surface-elevated: root.dark-mode ? #202024 : #E5E5EA;
     out property <color> bg-elevated: root.bg-surface-elevated;
-    out property <color> bg-input: root.dark-mode ? #0B0B0C : #ffffff;
-    out property <color> bg-hover: root.dark-mode ? #202024 : #e9e9ec;
-    out property <color> bg-active: root.dark-mode ? #202024 : #e4e4e7;
-    // Dialog scrim #050506 at 72%
-    out property <color> bg-overlay: root.dark-mode ? #050506b8 : #0b0b0c80;
+    // bg-input · recessed inputs, code blocks, pills inside cards
+    out property <color> bg-input: root.dark-mode ? #0B0B0C : #F7F7F9;
+    // bg-hover / bg-active · interactive control states
+    out property <color> bg-hover: root.dark-mode ? #202024 : #ECECF1;
+    out property <color> bg-active: root.dark-mode ? #202024 : #E2E2E8;
+    // Surface-matched row, sidebar, card-inset, button & segmented states
+    out property <color> bg-row-hover: root.dark-mode ? #1C1C20 : #F3F3F6;
+    out property <color> bg-row-selected: root.dark-mode ? #1C1C20 : #EBEBF1;
+    out property <color> bg-sidebar-hover: root.dark-mode ? #18181B : #E2E2E8;
+    out property <color> bg-card-inset: root.dark-mode ? #1C1C20 : #F5F5F8;
+    out property <color> bg-button-secondary: root.dark-mode ? #202024 : #F3F3F6;
+    out property <color> bg-button-secondary-hover: root.dark-mode ? #2B2B30 : #E5E5EC;
+    out property <color> bg-segmented-track: root.dark-mode ? #0B0B0C : #E7E7EC;
+    out property <color> bg-segmented-active: root.dark-mode ? #202024 : #FFFFFF;
+    out property <color> bg-segmented-hover: root.dark-mode ? #18181B : #DCDCE4;
+    // Dialog scrim
+    out property <color> bg-overlay: root.dark-mode ? #050506b8 : #0B0B0C66;
+    // Terminal viewport (always Terbax Dark)
     out property <color> bg-terminal: #0B0B0C;
+    out property <color> bg-terminal-chip: #18181Be0;
 
-    // Border · 1px dividers, outlines, off toggles
-    out property <color> border-subtle: root.dark-mode ? #2B2B30 : #dcdce0;
-    out property <color> border-strong: root.dark-mode ? #3A3A40 : #c4c4ca;
-    out property <color> border-focus: #F2C94C;
+    // Shadows
+    out property <color> shadow-modal: root.dark-mode ? #00000099 : #0B0B0C29;
+    out property <color> shadow-floating: root.dark-mode ? #00000080 : #0B0B0C1F;
+
+    // Borders · 1px dividers, outlines, focus rings
+    out property <color> border-subtle: root.dark-mode ? #2B2B30 : #DCDCE2;
+    out property <color> border-strong: root.dark-mode ? #3A3A40 : #BDBDC6;
+    out property <color> border-focus: root.dark-mode ? #F2C94C : #C99612;
+    out property <color> border-terminal: #2B2B30;
+
+    // Toggle off-state
+    out property <color> toggle-track-off: root.dark-mode ? #2B2B30 : #D4D4DC;
+    out property <color> toggle-knob-off: root.dark-mode ? #71717A : #FFFFFF;
 
     // Text
-    out property <color> text-primary: root.dark-mode ? #F5F5F5 : #0B0B0C;
+    out property <color> text-primary: root.dark-mode ? #F5F5F5 : #111114;
     out property <color> text-secondary: root.dark-mode ? #A1A1AA : #52525B;
-    out property <color> text-muted: root.dark-mode ? #A1A1AA : #71717A;
-    out property <color> text-faint: root.dark-mode ? #71717A : #a1a1aa;
+    out property <color> text-muted: root.dark-mode ? #A1A1AA : #666670;
+    out property <color> text-faint: root.dark-mode ? #71717A : #8E8E98;
     out property <color> text-on-accent: #0B0B0C;
+    out property <color> text-on-danger: #FFFFFF;
+    out property <color> text-on-success: root.dark-mode ? #0B0B0C : #FFFFFF;
+    out property <color> text-on-group: root.dark-mode ? #0B0B0C : #FFFFFF;
+    out property <color> text-code: root.dark-mode ? #D4D4D8 : #18181B;
     out property <color> text-terminal: #D4D4D8;
-    out property <color> text-terminal-muted: #71717A;
+    out property <color> text-terminal-bright: #F5F5F5;
+    out property <color> text-terminal-muted: #A1A1AA;
 
     // Accent — yellow is an accent, not a fill: one primary action per view.
     out property <color> accent: #F2C94C;
-    out property <color> accent-hover: #F7D877;
+    out property <color> accent-hover: root.dark-mode ? #F7D877 : #E8BC38;
     out property <color> accent-pressed: #D9B23F;
-    out property <color> accent-soft: root.dark-mode ? #F2C94C2e : #F2C94C40;
-    out property <color> accent-text: root.dark-mode ? #F2C94C : #8a6d12;
+    out property <color> accent-soft: root.dark-mode ? #F2C94C2E : #F2C94C38;
+    out property <color> accent-subtle: root.dark-mode ? #F2C94C14 : #F2C94C29;
+    out property <color> accent-border: root.dark-mode ? #F2C94C : #D4A11B;
+    out property <color> accent-text: root.dark-mode ? #F2C94C : #9A6F09;
+    out property <color> accent-text-hover: root.dark-mode ? #F7D877 : #785505;
+    out property <color> star-active: root.dark-mode ? #F2C94C : #D99B0C;
+    out property <color> star-inactive: root.dark-mode ? #3A3A40 : #C4C4CE;
 
     // Status
-    out property <color> status-online: #22C55E;
-    out property <color> status-online-soft: #22C55E24;
-    out property <color> status-connecting: #F2C94C;
-    out property <color> status-connecting-soft: #F2C94C24;
+    out property <color> status-online: root.dark-mode ? #22C55E : #16A34A;
+    out property <color> status-online-solid: root.dark-mode ? #22C55E : #15803D;
+    out property <color> status-online-text: root.dark-mode ? #22C55E : #15803D;
+    out property <color> status-online-soft: root.dark-mode ? #22C55E24 : #16A34A1F;
+    out property <color> status-connecting: root.dark-mode ? #F2C94C : #D97706;
+    out property <color> status-connecting-text: root.dark-mode ? #F2C94C : #A16207;
+    out property <color> status-connecting-soft: root.dark-mode ? #F2C94C24 : #F59E0B24;
     out property <color> status-offline: #71717A;
-    out property <color> status-offline-soft: root.dark-mode ? #202024 : #f1f1f3;
-    out property <color> status-error: #EF4444;
-    out property <color> status-error-soft: #EF444424;
+    out property <color> status-offline-soft: root.dark-mode ? #202024 : #E5E5EA;
+    out property <color> status-error: root.dark-mode ? #EF4444 : #DC2626;
+    out property <color> status-error-soft: root.dark-mode ? #EF444424 : #DC26261A;
+    out property <color> status-error-border: root.dark-mode ? #EF444466 : #DC262655;
 
     // Group tags
-    out property <color> group-production: #EF4444;
-    out property <color> group-development: #22C55E;
-    out property <color> group-personal: #FB923C;
-    out property <color> group-testing: #2DD4BF;
-    out property <color> group-infrastructure: #F2C94C;
-    out property <color> group-neutral: #A1A1AA;
+    out property <color> group-production: root.dark-mode ? #EF4444 : #DC2626;
+    out property <color> group-development: root.dark-mode ? #22C55E : #15803D;
+    out property <color> group-personal: root.dark-mode ? #FB923C : #C2410C;
+    out property <color> group-testing: root.dark-mode ? #2DD4BF : #0F766E;
+    out property <color> group-infrastructure: root.dark-mode ? #F2C94C : #B45309;
+    out property <color> group-neutral: root.dark-mode ? #A1A1AA : #71717A;
 
     // Terminal · Terbax Dark
     out property <color> term-fg: #D4D4D8;
@@ -68,6 +105,7 @@ export global Theme {
     out property <color> term-path: #F2C94C;
     out property <color> term-dir: #5FD7D7;
     out property <color> term-cursor: #F2C94C;
+    out property <color> term-error: #EF4444;
 
     // Type families
     out property <string> font-ui: "Inter";

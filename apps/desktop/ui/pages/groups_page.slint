@@ -59,7 +59,7 @@ component GroupCard inherits Card {
     callback open-host(string);
 
     highlighted: root.selected;
-    background: card-touch.has-hover && !root.selected ? #1c1c20 : Theme.bg-surface;
+    background: card-touch.has-hover && !root.selected ? Theme.bg-row-hover : Theme.bg-surface;
 
     card-touch := TouchArea {
         mouse-cursor: pointer;
@@ -87,7 +87,7 @@ component GroupCard inherits Card {
                     name: "folder";
                     size: 16px;
                     stroke: 2;
-                    color: Theme.text-on-accent;
+                    color: Theme.text-on-group;
                 }
             }
 
@@ -186,7 +186,7 @@ component CreateGroupCard inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: create-touch.has-hover ? Theme.border-strong : Theme.border-subtle;
-    background: create-touch.has-hover ? #111113 : transparent;
+    background: create-touch.has-hover ? Theme.bg-sidebar-hover : transparent;
 
     create-touch := TouchArea {
         mouse-cursor: pointer;
@@ -215,7 +215,7 @@ component CreateGroupCard inherits Rectangle {
                     name: "plus";
                     size: 16px;
                     stroke: 2;
-                    color: Theme.accent;
+                    color: Theme.accent-text;
                 }
             }
         }
