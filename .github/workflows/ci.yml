@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-and-test:
+    name: Clippy, Tests & Packaging Checks
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux desktop build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config build-essential \
+            libfontconfig1-dev libxkbcommon-dev libwayland-dev \
+            libgl-dev libegl-dev libx11-dev libxcb1-dev \
+            libxcursor-dev libxi-dev libxrandr-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ci-linux-x64
+
+      - name: Run Clippy (deny warnings)
+        shell: bash
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Run workspace test suite
+        shell: bash
+        run: cargo test --locked --workspace
+
+      - name: Validate packaging scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in \
+            packaging/linux/AppRun \
+            packaging/linux/debian/postinst \
+            packaging/linux/debian/postrm \
+            packaging/linux/install-desktop.sh \
+            packaging/linux/generate_gpg_key.sh \
+            packaging/linux/sign_artifacts.sh \
+            packaging/windows/generate_cert.sh; do
+            bash -n "${script}"
+          done

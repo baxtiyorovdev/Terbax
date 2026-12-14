@@ -408,7 +408,7 @@ impl KeyStore for SshKeyManager {
         let mut record = self
             .metadata_repo
             .get_key(&storage_id)?
-            .ok_or_else(|| SshKeyError::NotFound(meta.id.0))?;
+            .ok_or(SshKeyError::NotFound(meta.id.0))?;
         record.passphrase_protected = now_protected;
 
         match self.metadata_repo.update_key(record) {

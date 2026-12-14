@@ -104,7 +104,7 @@ impl EncryptedFileSecretStore {
     /// Returns `true` if the vault is currently unlocked in memory.
     #[must_use]
     pub fn is_unlocked(&self) -> bool {
-        self.state.read().map_or(false, |guard| guard.is_some())
+        self.state.read().is_ok_and(|guard| guard.is_some())
     }
 
     /// Creates and unlocks a brand-new encrypted vault protected by `passphrase`.
