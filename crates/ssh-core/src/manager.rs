@@ -2,6 +2,7 @@
 
 use crate::auth::{AuthCredentials, AuthenticationProvider};
 use crate::error::SshError;
+use crate::forwarding::LocalBindRegistry;
 use crate::known_hosts::{HostKeyPromptHandler, HostKeyVerifier};
 use crate::runtime::SharedRuntime;
 use crate::session::{
@@ -33,6 +34,7 @@ pub struct SshConnectionManager {
     sessions: Arc<StdRwLock<HashMap<SessionId, Arc<SshSession>>>>,
     events_tx: broadcast::Sender<SessionEvent>,
     next_session_seq: AtomicU64,
+    local_binds: LocalBindRegistry,
 }
 
 impl SshConnectionManager {
@@ -63,6 +65,7 @@ impl SshConnectionManager {
             sessions: Arc::new(StdRwLock::new(HashMap::new())),
             events_tx,
             next_session_seq: AtomicU64::new(1),
+            local_binds: LocalBindRegistry::default(),
         }
     }
 
@@ -109,7 +112,26 @@ impl SshConnectionManager {
         config: ConnectionConfig,
         auth_provider: Arc<dyn AuthenticationProvider>,
     ) -> Result<Arc<SshSession>, SshError> {
+        self.create_session_via_jumps(config, auth_provider, Vec::new())
+    }
+
+    /// Registers a new session that reaches its target through `config.jump_hosts`.
+    ///
+    /// `jump_auth` must contain one provider per jump host, in the same order.
+    pub fn create_session_via_jumps(
+        &self,
+        config: ConnectionConfig,
+        auth_provider: Arc<dyn AuthenticationProvider>,
+        jump_auth: Vec<Arc<dyn AuthenticationProvider>>,
+    ) -> Result<Arc<SshSession>, SshError> {
         config.validate()?;
+        if jump_auth.len() != config.jump_hosts.len() {
+            return Err(SshError::InvalidTarget(format!(
+                "{} jump hosts configured but {} jump credentials supplied",
+                config.jump_hosts.len(),
+                jump_auth.len()
+            )));
+        }
         let session_id = self.allocate_session_id();
         let session = Arc::new(SshSession::new(
             session_id.clone(),
@@ -117,6 +139,8 @@ impl SshConnectionManager {
             auth_provider,
             Arc::clone(&self.verifier),
             self.events_tx.clone(),
+            jump_auth,
+            self.local_binds.clone(),
         ));
 
         let mut guard = self
@@ -149,6 +173,37 @@ impl SshConnectionManager {
     ) -> Result<Arc<SshSession>, SshError> {
         let provider = credentials.into_provider(self.key_store.clone())?;
         self.connect_async(config, provider).await
+    }
+
+    /// Creates, registers, and connects a session through its ProxyJump chain using one
+    /// [`AuthCredentials`] per jump host plus the target credentials.
+    ///
+    /// Failures are reported as [`SshError::HopFailed`] naming the failing hop.
+    pub async fn connect_with_jump_credentials(
+        &self,
+        config: ConnectionConfig,
+        credentials: AuthCredentials,
+        jump_credentials: Vec<AuthCredentials>,
+    ) -> Result<Arc<SshSession>, SshError> {
+        let session =
+            self.create_session_with_jump_credentials(config, credentials, jump_credentials)?;
+        session.connect().await?;
+        Ok(session)
+    }
+
+    /// Registers (without connecting) a session using per-hop [`AuthCredentials`].
+    pub fn create_session_with_jump_credentials(
+        &self,
+        config: ConnectionConfig,
+        credentials: AuthCredentials,
+        jump_credentials: Vec<AuthCredentials>,
+    ) -> Result<Arc<SshSession>, SshError> {
+        let provider = credentials.into_provider(self.key_store.clone())?;
+        let jump_auth = jump_credentials
+            .into_iter()
+            .map(|c| c.into_provider(self.key_store.clone()))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.create_session_via_jumps(config, provider, jump_auth)
     }
 
     /// Starts a new SSH connection asynchronously on the shared Tokio runtime and returns

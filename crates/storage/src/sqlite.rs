@@ -18,6 +18,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+#[path = "sqlite_advanced.rs"]
+mod advanced_repos;
+
 /// SQLite-backed local storage engine implementing all repository traits.
 ///
 /// Internally holds a single SQLite connection behind an `Arc<Mutex<Connection>>`

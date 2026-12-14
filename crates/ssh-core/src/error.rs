@@ -159,9 +159,77 @@ pub enum SshError {
     /// Shared Tokio runtime could not be initialized or accessed.
     #[error("SSH async runtime error: {0}")]
     RuntimeError(String),
+
+    /// A specific hop of a ProxyJump chain failed (jump host or final target).
+    ///
+    /// `cause` carries the underlying structured error so security failures (for example a
+    /// changed host key on a bastion) keep their exact classification.
+    #[error("{hop_label} ({host}:{port}) failed: {cause}")]
+    HopFailed {
+        /// Zero-based hop index (`0` = first jump host; `jump_count` = final target).
+        hop: usize,
+        /// Human-readable hop label such as `jump host 1 of 2` or `target`.
+        hop_label: String,
+        /// Hop hostname.
+        host: String,
+        /// Hop port.
+        port: u16,
+        /// Underlying error at this hop.
+        cause: Box<SshError>,
+    },
+
+    /// A port-forwarding specification was invalid (ports, addresses, or exposure policy).
+    #[error("invalid port forward: {0}")]
+    InvalidForward(String),
+
+    /// A forwarding listener could not bind because the address/port is already in use.
+    #[error("port conflict on {bind_address}:{port}: {reason}")]
+    PortConflict {
+        /// Bind address (local for local/dynamic forwards, remote for remote forwards).
+        bind_address: String,
+        /// Conflicting port.
+        port: u16,
+        /// Description of the conflict.
+        reason: String,
+    },
+
+    /// Port-forwarding runtime failure (bind error, server refusal, tunnel failure).
+    #[error("port forwarding failed: {0}")]
+    ForwardingFailed(String),
+
+    /// Requested port forward is not tracked on this session.
+    #[error("port forward not found: {0}")]
+    ForwardNotFound(String),
 }
 
 impl SshError {
+    /// Returns the innermost error, unwrapping [`SshError::HopFailed`] layers.
+    #[must_use]
+    pub fn root_cause(&self) -> &Self {
+        let mut current = self;
+        while let Self::HopFailed { cause, .. } = current {
+            current = cause;
+        }
+        current
+    }
+
+    /// Wraps `self` with ProxyJump hop context (idempotent: an already-wrapped error is
+    /// returned unchanged so the innermost failing hop is reported).
+    #[must_use]
+    pub fn at_hop(self, hop: usize, hop_label: String, host: &str, port: u16) -> Self {
+        match self {
+            already @ Self::HopFailed { .. } => already,
+            Self::Cancelled => Self::Cancelled,
+            other => Self::HopFailed {
+                hop,
+                hop_label,
+                host: host.to_owned(),
+                port,
+                cause: Box::new(other),
+            },
+        }
+    }
+
     /// Classifies a standard [`io::Error`] into a structured [`SshError`].
     #[must_use]
     pub fn from_io_error(err: &io::Error, host: &str, port: u16, phase: IoPhase) -> Self {

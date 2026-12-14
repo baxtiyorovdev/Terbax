@@ -1,10 +1,11 @@
 //! Lightweight in-memory repository implementations for unit testing and fallback bootstrapping.
 
 use crate::{
-    AppSettings, GroupId, GroupRepository, HostId, HostQuery, HostRepository, HostSort,
-    HostSortField, KeyId, KeyMetadataRepository, KnownHostRecord, KnownHostsRepository,
-    SettingsRepository, SortDirection, SshGroup, SshHost, SshKeyMetadata, StorageError,
-    now_unix_timestamp,
+    AppSettings, ConnectionProfile, ConnectionProfileRepository, GroupId, GroupRepository, HostId,
+    HostQuery, HostRepository, HostSort, HostSortField, KeyId, KeyMetadataRepository,
+    KnownHostRecord, KnownHostsRepository, SettingsRepository, Snippet, SnippetId, SnippetQuery,
+    SnippetRepository, SortDirection, SshGroup, SshHost, SshKeyMetadata, StorageError,
+    now_unix_timestamp, sort_snippets,
 };
 use std::cmp::Ordering;
 use std::sync::RwLock;
@@ -624,5 +625,167 @@ impl KnownHostsRepository for InMemoryKnownHostsRepository {
         })?;
         guard.retain(|r| r.host_pattern != host_pattern);
         Ok(())
+    }
+}
+
+/// In-memory [`SnippetRepository`] for tests and storage-less fallback.
+#[derive(Debug, Default)]
+pub struct InMemorySnippetRepository {
+    snippets: RwLock<Vec<Snippet>>,
+}
+
+impl InMemorySnippetRepository {
+    /// Creates an empty in-memory snippet repository.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn poisoned() -> StorageError {
+        StorageError::Backend("snippet repository lock poisoned".to_owned())
+    }
+}
+
+impl SnippetRepository for InMemorySnippetRepository {
+    fn create_snippet(&self, snippet: Snippet) -> Result<Snippet, StorageError> {
+        let snippet = snippet.normalized();
+        snippet.validate()?;
+        let mut guard = self.snippets.write().map_err(|_| Self::poisoned())?;
+        if guard.iter().any(|s| s.id == snippet.id) {
+            return Err(StorageError::AlreadyExists {
+                entity: "snippet",
+                id: snippet.id.0,
+            });
+        }
+        guard.push(snippet.clone());
+        Ok(snippet)
+    }
+
+    fn get_snippet(&self, id: &SnippetId) -> Result<Option<Snippet>, StorageError> {
+        let guard = self.snippets.read().map_err(|_| Self::poisoned())?;
+        Ok(guard.iter().find(|s| &s.id == id).cloned())
+    }
+
+    fn list_snippets(&self) -> Result<Vec<Snippet>, StorageError> {
+        let mut all = self.snippets.read().map_err(|_| Self::poisoned())?.clone();
+        sort_snippets(&mut all);
+        Ok(all)
+    }
+
+    fn search_snippets(&self, query: &SnippetQuery) -> Result<Vec<Snippet>, StorageError> {
+        let mut found: Vec<Snippet> = self
+            .snippets
+            .read()
+            .map_err(|_| Self::poisoned())?
+            .iter()
+            .filter(|s| query.matches(s))
+            .cloned()
+            .collect();
+        sort_snippets(&mut found);
+        Ok(found)
+    }
+
+    fn update_snippet(&self, snippet: Snippet) -> Result<Snippet, StorageError> {
+        let snippet = snippet.normalized();
+        snippet.validate()?;
+        let mut guard = self.snippets.write().map_err(|_| Self::poisoned())?;
+        let slot = guard
+            .iter_mut()
+            .find(|s| s.id == snippet.id)
+            .ok_or_else(|| StorageError::NotFound {
+                entity: "snippet",
+                id: snippet.id.0.clone(),
+            })?;
+        *slot = snippet.clone();
+        Ok(snippet)
+    }
+
+    fn delete_snippet(&self, id: &SnippetId) -> Result<(), StorageError> {
+        let mut guard = self.snippets.write().map_err(|_| Self::poisoned())?;
+        let before = guard.len();
+        guard.retain(|s| &s.id != id);
+        if guard.len() == before {
+            return Err(StorageError::NotFound {
+                entity: "snippet",
+                id: id.0.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    fn list_snippet_categories(&self) -> Result<Vec<String>, StorageError> {
+        let guard = self.snippets.read().map_err(|_| Self::poisoned())?;
+        Ok(distinct_categories(
+            guard.iter().map(|s| s.category.as_str()),
+        ))
+    }
+}
+
+/// Returns distinct non-empty categories, de-duplicated and sorted case-insensitively.
+pub(crate) fn distinct_categories<'a>(categories: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for category in categories.map(str::trim).filter(|c| !c.is_empty()) {
+        if !out.iter().any(|c| c.eq_ignore_ascii_case(category)) {
+            out.push(category.to_owned());
+        }
+    }
+    out.sort_by_key(|c| c.to_lowercase());
+    out
+}
+
+/// In-memory [`ConnectionProfileRepository`].
+///
+/// Unlike the SQLite implementation it cannot verify that the referenced host exists.
+#[derive(Debug, Default)]
+pub struct InMemoryConnectionProfileRepository {
+    profiles: RwLock<Vec<ConnectionProfile>>,
+}
+
+impl InMemoryConnectionProfileRepository {
+    /// Creates an empty in-memory profile repository.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn poisoned() -> StorageError {
+        StorageError::Backend("connection profile repository lock poisoned".to_owned())
+    }
+}
+
+impl ConnectionProfileRepository for InMemoryConnectionProfileRepository {
+    fn get_connection_profile(
+        &self,
+        host_id: &HostId,
+    ) -> Result<Option<ConnectionProfile>, StorageError> {
+        let guard = self.profiles.read().map_err(|_| Self::poisoned())?;
+        Ok(guard.iter().find(|p| &p.host_id == host_id).cloned())
+    }
+
+    fn save_connection_profile(
+        &self,
+        mut profile: ConnectionProfile,
+    ) -> Result<ConnectionProfile, StorageError> {
+        profile.validate()?;
+        profile.updated_at = now_unix_timestamp();
+        let mut guard = self.profiles.write().map_err(|_| Self::poisoned())?;
+        if let Some(slot) = guard.iter_mut().find(|p| p.host_id == profile.host_id) {
+            *slot = profile.clone();
+        } else {
+            guard.push(profile.clone());
+        }
+        Ok(profile)
+    }
+
+    fn delete_connection_profile(&self, host_id: &HostId) -> Result<(), StorageError> {
+        let mut guard = self.profiles.write().map_err(|_| Self::poisoned())?;
+        guard.retain(|p| &p.host_id != host_id);
+        Ok(())
+    }
+
+    fn list_connection_profiles(&self) -> Result<Vec<ConnectionProfile>, StorageError> {
+        let mut all = self.profiles.read().map_err(|_| Self::poisoned())?.clone();
+        all.sort_by(|a, b| a.host_id.cmp(&b.host_id));
+        Ok(all)
     }
 }

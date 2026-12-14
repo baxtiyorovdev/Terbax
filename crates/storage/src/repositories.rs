@@ -1,8 +1,8 @@
 //! Repository trait contracts consumed by `app-core` and other domain crates.
 
 use crate::{
-    AppSettings, GroupId, HostId, HostQuery, HostSort, KeyId, KnownHostRecord, SshGroup, SshHost,
-    SshKeyMetadata, StorageError,
+    AppSettings, ConnectionProfile, GroupId, HostId, HostQuery, HostSort, KeyId, KnownHostRecord,
+    Snippet, SnippetId, SnippetQuery, SshGroup, SshHost, SshKeyMetadata, StorageError,
 };
 
 /// Repository contract for managing saved SSH host profiles.
@@ -139,4 +139,49 @@ pub trait KnownHostsRepository: Send + Sync {
 
     /// Removes all trusted entries for `host_pattern`.
     fn remove_host(&self, host_pattern: &str) -> Result<(), StorageError>;
+}
+
+/// Repository contract for reusable command snippets.
+pub trait SnippetRepository: Send + Sync {
+    /// Inserts a new snippet (validated and normalized) and returns the stored record.
+    fn create_snippet(&self, snippet: Snippet) -> Result<Snippet, StorageError>;
+
+    /// Looks up a snippet by identifier.
+    fn get_snippet(&self, id: &SnippetId) -> Result<Option<Snippet>, StorageError>;
+
+    /// Lists all snippets sorted by case-insensitive name.
+    fn list_snippets(&self) -> Result<Vec<Snippet>, StorageError>;
+
+    /// Searches snippets by free text, category, and tag (sorted by name).
+    fn search_snippets(&self, query: &SnippetQuery) -> Result<Vec<Snippet>, StorageError>;
+
+    /// Updates an existing snippet and returns the stored record.
+    fn update_snippet(&self, snippet: Snippet) -> Result<Snippet, StorageError>;
+
+    /// Deletes a snippet by identifier.
+    fn delete_snippet(&self, id: &SnippetId) -> Result<(), StorageError>;
+
+    /// Lists distinct non-empty categories sorted case-insensitively.
+    fn list_snippet_categories(&self) -> Result<Vec<String>, StorageError>;
+}
+
+/// Repository contract for per-host advanced connection profiles.
+pub trait ConnectionProfileRepository: Send + Sync {
+    /// Loads the profile saved for `host_id`, if any.
+    fn get_connection_profile(
+        &self,
+        host_id: &HostId,
+    ) -> Result<Option<ConnectionProfile>, StorageError>;
+
+    /// Creates or replaces the profile for `profile.host_id` (the host must exist).
+    fn save_connection_profile(
+        &self,
+        profile: ConnectionProfile,
+    ) -> Result<ConnectionProfile, StorageError>;
+
+    /// Deletes the profile for `host_id` (no-op if none exists).
+    fn delete_connection_profile(&self, host_id: &HostId) -> Result<(), StorageError>;
+
+    /// Lists all saved profiles ordered by host ID.
+    fn list_connection_profiles(&self) -> Result<Vec<ConnectionProfile>, StorageError>;
 }

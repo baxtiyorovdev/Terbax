@@ -4,9 +4,21 @@
 //! `app-core` models and controllers rather than calling storage, platform,
 //! cryptographic, or SSH crates directly.
 
+pub mod connection_profile;
 pub mod server_manager;
 pub mod sftp_browser;
+pub mod snippets;
 pub mod terminal_session;
+
+pub use connection_profile::{
+    ForwardingRuleInput, HostConnectionPlan, apply_profile_options, effective_auth_method,
+    format_environment, forward_spec_from_rule, parse_environment_input,
+    parse_forwarding_rule_input,
+};
+pub use snippets::{
+    CommandRiskAssessment, CommandRiskLevel, SnippetExecutionPlan, SnippetInput,
+    assess_command_risk, command_to_terminal_input,
+};
 
 pub use server_manager::{
     ActiveSessionSummary, ConnectPreparation, ConnectionErrorDetails, ConnectionFailureKind,
@@ -48,11 +60,12 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 use storage::{
-    AppSettings, AuthenticationMethod, GroupId, GroupRepository, HostId, HostQuery, HostRepository,
-    HostSort, InMemoryGroupRepository, InMemoryHostRepository, InMemoryKeyMetadataRepository,
-    InMemoryKnownHostsRepository, InMemorySettingsRepository, KeyId, KeyMetadataRepository,
-    KnownHostRecord, KnownHostsRepository, SettingsRepository, SqliteStorage, SshGroup, SshHost,
-    SshKeyMetadata, StorageError,
+    AppSettings, AuthenticationMethod, ConnectionProfileRepository, GroupId, GroupRepository,
+    HostId, HostQuery, HostRepository, HostSort, InMemoryConnectionProfileRepository,
+    InMemoryGroupRepository, InMemoryHostRepository, InMemoryKeyMetadataRepository,
+    InMemoryKnownHostsRepository, InMemorySettingsRepository, InMemorySnippetRepository, KeyId,
+    KeyMetadataRepository, KnownHostRecord, KnownHostsRepository, SettingsRepository,
+    SnippetRepository, SqliteStorage, SshGroup, SshHost, SshKeyMetadata, StorageError,
 };
 use terminal_core::TerminalSize;
 use thiserror::Error;
@@ -94,6 +107,37 @@ pub enum AppError {
     /// Required service was not configured in [`AppServices`].
     #[error("service not configured: {0}")]
     ServiceUnavailable(&'static str),
+
+    /// User input or a requested action was invalid in the current state.
+    #[error("{0}")]
+    InvalidInput(String),
+
+    /// A potentially destructive action requires explicit user confirmation.
+    #[error("confirmation required: {0}")]
+    ConfirmationRequired(String),
+}
+
+/// Returns `bytes` random bytes as lowercase hex (used for local record IDs).
+pub(crate) fn random_hex(bytes: usize) -> String {
+    use std::fmt::Write as _;
+    let raw = crypto::random_bytes(bytes).unwrap_or_else(|_| {
+        // Fall back to time-derived entropy; IDs only need local uniqueness.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        nanos
+            .to_le_bytes()
+            .iter()
+            .copied()
+            .cycle()
+            .take(bytes)
+            .collect()
+    });
+    let mut out = String::with_capacity(bytes * 2);
+    for b in raw {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
 }
 
 /// Top-level navigation destinations shared by desktop and mobile shells.
@@ -234,6 +278,10 @@ pub struct AppServices {
     pub sftp: Option<Arc<SftpManager>>,
     /// Offline `.sshx` backup/restore service (configured for SQLite-backed storage).
     pub backup: Option<Arc<dyn BackupService>>,
+    /// Persistent repository for reusable command snippets.
+    pub snippets: Arc<dyn SnippetRepository>,
+    /// Persistent repository for per-host connection profiles (incl. forwarding rules).
+    pub connection_profiles: Arc<dyn ConnectionProfileRepository>,
 }
 
 impl AppServices {
@@ -279,6 +327,8 @@ impl AppServices {
             hosts: Arc::clone(&storage) as Arc<dyn HostRepository>,
             groups: Arc::clone(&storage) as Arc<dyn GroupRepository>,
             key_metadata: Arc::clone(&storage) as Arc<dyn KeyMetadataRepository>,
+            snippets: Arc::clone(&storage) as Arc<dyn SnippetRepository>,
+            connection_profiles: Arc::clone(&storage) as Arc<dyn ConnectionProfileRepository>,
             settings: storage as Arc<dyn SettingsRepository>,
             known_hosts,
             ssh,
@@ -326,6 +376,8 @@ impl AppServices {
             hosts: Arc::clone(&storage) as Arc<dyn HostRepository>,
             groups: Arc::clone(&storage) as Arc<dyn GroupRepository>,
             key_metadata,
+            snippets: Arc::clone(&storage) as Arc<dyn SnippetRepository>,
+            connection_profiles: Arc::clone(&storage) as Arc<dyn ConnectionProfileRepository>,
             settings: storage as Arc<dyn SettingsRepository>,
             known_hosts,
             ssh,
@@ -376,6 +428,8 @@ impl AppServices {
             groups: Arc::new(InMemoryGroupRepository::new()),
             key_metadata: Arc::new(InMemoryKeyMetadataRepository::new()),
             settings: Arc::new(InMemorySettingsRepository::new()),
+            snippets: Arc::new(InMemorySnippetRepository::new()),
+            connection_profiles: Arc::new(InMemoryConnectionProfileRepository::new()),
             known_hosts,
             ssh,
             ssh_manager,
@@ -912,7 +966,8 @@ impl AppController {
             .ok_or(AppError::ServiceUnavailable("SSH connection manager"))
     }
 
-    fn build_connection_config_for_host(
+    /// Connection config from application settings only (no profile overrides).
+    pub(crate) fn base_connection_config(
         &self,
         host: &SshHost,
     ) -> Result<ConnectionConfig, AppError> {
@@ -1000,21 +1055,13 @@ impl AppController {
         host_id: &HostId,
         credentials: Option<AuthCredentials>,
     ) -> Result<Arc<SshSession>, AppError> {
-        let host =
-            self.services
-                .hosts
-                .get_host(host_id)?
-                .ok_or_else(|| StorageError::NotFound {
-                    entity: "host",
-                    id: host_id.0.clone(),
-                })?;
-        let config = self.build_connection_config_for_host(&host)?;
-        let resolved_credentials = Self::resolve_host_credentials(&host, credentials)?;
+        let plan = self.plan_host_connection(host_id)?;
+        let resolved_credentials = Self::resolve_host_credentials(&plan.host, credentials)?;
         let manager = Arc::clone(self.ssh_manager()?);
         let session = manager
-            .connect_with_credentials(config, resolved_credentials)
+            .connect_with_jump_credentials(plan.config, resolved_credentials, plan.jump_credentials)
             .await?;
-        let _ = self.record_host_connected(&host.id);
+        let _ = self.record_host_connected(&plan.host.id);
         Ok(session)
     }
 
@@ -1035,19 +1082,19 @@ impl AppController {
         host_id: &HostId,
         credentials: Option<AuthCredentials>,
     ) -> Result<Arc<SshSession>, AppError> {
-        let host =
-            self.services
-                .hosts
-                .get_host(host_id)?
-                .ok_or_else(|| StorageError::NotFound {
-                    entity: "host",
-                    id: host_id.0.clone(),
-                })?;
-        let config = self.build_connection_config_for_host(&host)?;
-        let resolved_credentials = Self::resolve_host_credentials(&host, credentials)?;
-        Ok(self
-            .ssh_manager()?
-            .start_connect_with_credentials(config, resolved_credentials)?)
+        let plan = self.plan_host_connection(host_id)?;
+        let resolved_credentials = Self::resolve_host_credentials(&plan.host, credentials)?;
+        let manager = self.ssh_manager()?;
+        let session = manager.create_session_with_jump_credentials(
+            plan.config,
+            resolved_credentials,
+            plan.jump_credentials,
+        )?;
+        let session_bg = Arc::clone(&session);
+        manager.runtime().spawn(async move {
+            let _ = session_bg.connect().await;
+        });
+        Ok(session)
     }
 
     /// Cancels an in-flight connection or active operation on `session_id` without blocking.
@@ -1116,20 +1163,22 @@ impl AppController {
                     entity: "host",
                     id: host_id.0.clone(),
                 })?;
-        let config = self
-            .build_connection_config_for_host(&host)?
-            .with_terminal_size(initial_size);
-        let resolved_credentials = Self::resolve_host_credentials(&host, credentials)?;
+        let plan = self.plan_host_connection(&host.id)?;
+        let config = plan.config.with_terminal_size(initial_size);
+        let resolved_credentials = Self::resolve_host_credentials(&plan.host, credentials)?;
         let manager = self.ssh_manager()?;
-        Ok(terminals.open_ssh_tab_with_manager_keys(
-            manager,
+        let ssh_session = manager.create_session_with_jump_credentials(
             config,
             resolved_credentials,
-            self.services.keys.clone(),
+            plan.jump_credentials,
+        )?;
+        Ok(terminals.attach_ssh_session(
+            ssh_session,
+            manager.runtime(),
             host.name,
             initial_size,
             notify,
-        )?)
+        ))
     }
 
     /// Opens a live interactive SSH terminal tab to an arbitrary endpoint `(hostname, port, username)`.

@@ -163,10 +163,31 @@ pub struct PreparedHostConnection {
     pub config: ConnectionConfig,
     /// Securely retrieved or user-supplied authentication credentials.
     pub credentials: AuthCredentials,
+    /// Saved identities for each jump host in `config.jump_hosts` (same order).
+    pub jump_credentials: Vec<AuthCredentials>,
+}
+
+impl PreparedHostConnection {
+    /// Registers (without connecting) the session on `manager`, wiring jump-host
+    /// credentials through so every hop authenticates with its own saved identity.
+    pub fn create_session(
+        self,
+        manager: &ssh_core::SshConnectionManager,
+    ) -> Result<(SshHost, Arc<SshSession>), SshError> {
+        let session = manager.create_session_with_jump_credentials(
+            self.config,
+            self.credentials,
+            self.jump_credentials,
+        )?;
+        Ok((self.host, session))
+    }
 }
 
 /// Outcome of validating a host and resolving its credentials for one-click connect.
 #[derive(Debug)]
+// `Ready` is short-lived and moved straight into a connect call; boxing it would only
+// complicate pattern matching in UI adapters.
+#[allow(clippy::large_enum_variant)]
 pub enum ConnectPreparation {
     /// All required credentials are available; ready to connect asynchronously immediately.
     Ready(PreparedHostConnection),
@@ -878,24 +899,20 @@ impl AppController {
         host_id: &HostId,
         override_credentials: Option<AuthCredentials>,
     ) -> Result<ConnectPreparation, AppError> {
-        let host =
-            self.services
-                .hosts
-                .get_host(host_id)?
-                .ok_or_else(|| StorageError::NotFound {
-                    entity: "host",
-                    id: host_id.0.clone(),
-                })?;
-
-        host.validate()?;
-        let config = self.build_connection_config_for_host(&host)?;
-        config.validate()?;
+        // Profile overrides (timeouts, terminal, compression, preferred auth) and jump
+        // hosts are resolved first: jump hosts must authenticate with saved identities.
+        let crate::HostConnectionPlan {
+            host,
+            config,
+            jump_credentials,
+        } = self.plan_host_connection(host_id)?;
 
         if let Some(credentials) = override_credentials {
             return Ok(ConnectPreparation::Ready(PreparedHostConnection {
                 host,
                 config,
                 credentials,
+                jump_credentials,
             }));
         }
 
@@ -916,6 +933,7 @@ impl AppController {
                             host,
                             config,
                             credentials: AuthCredentials::Password(secret),
+                            jump_credentials,
                         }))
                     }
                     _ => Ok(ConnectPreparation::NeedsCredentials {
@@ -971,18 +989,21 @@ impl AppController {
                         key_id: SshKeyId(key_id.0),
                         passphrase: None,
                     },
+                    jump_credentials,
                 }))
             }
             AuthenticationMethod::Agent => Ok(ConnectPreparation::Ready(PreparedHostConnection {
                 host,
                 config,
                 credentials: AuthCredentials::Agent,
+                jump_credentials,
             })),
             AuthenticationMethod::KeyboardInteractive => {
                 Ok(ConnectPreparation::Ready(PreparedHostConnection {
                     host,
                     config,
                     credentials: AuthCredentials::KeyboardInteractive,
+                    jump_credentials,
                 }))
             }
         }
@@ -999,10 +1020,9 @@ impl AppController {
         prepared: PreparedHostConnection,
     ) -> Result<Arc<SshSession>, AppError> {
         let manager = Arc::clone(self.ssh_manager()?);
-        let session = manager
-            .connect_with_credentials(prepared.config, prepared.credentials)
-            .await?;
-        let _ = self.record_host_connected(&prepared.host.id);
+        let (host, session) = prepared.create_session(&manager)?;
+        session.connect().await?;
+        let _ = self.record_host_connected(&host.id);
         Ok(session)
     }
 

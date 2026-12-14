@@ -500,25 +500,16 @@ pub fn start_one_click_connect(
                     return;
                 }
             };
-            let key_store = controller.borrow().services().keys.clone();
-            let provider = match prepared.credentials.into_provider(key_store) {
-                Ok(p) => p,
+            let fallback_host = prepared.host.clone();
+            let (host, session) = match prepared.create_session(&ssh_manager) {
+                Ok(pair) => pair,
                 Err(err) => {
                     let app_err = AppError::Ssh(err);
-                    present_connection_error(window, Some(&prepared.host), &app_err);
-                    return;
-                }
-            };
-            let session = match ssh_manager.create_session(prepared.config, provider) {
-                Ok(s) => s,
-                Err(err) => {
-                    let app_err = AppError::Ssh(err);
-                    present_connection_error(window, Some(&prepared.host), &app_err);
+                    present_connection_error(window, Some(&fallback_host), &app_err);
                     return;
                 }
             };
 
-            let host = prepared.host;
             let endpoint = format!("{}@{}:{}", host.username, host.hostname, host.port);
             let host_id_for_task = host.id.clone();
             let host_name_for_task = host.name.clone();
