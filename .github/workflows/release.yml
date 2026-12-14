@@ -1,0 +1,726 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional custom release tag (defaults to v<Cargo.toml>-build.<run_number>)"
+        required: false
+        type: string
+      prerelease:
+        description: "Mark GitHub Release as prerelease"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Prepare Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      msi_version: ${{ steps.meta.outputs.msi_version }}
+      deb_version: ${{ steps.meta.outputs.deb_version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      has_desktop: ${{ steps.targets.outputs.has_desktop }}
+      has_android: ${{ steps.targets.outputs.has_android }}
+      has_ios: ${{ steps.targets.outputs.has_ios }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute version and release tag
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          with Path("Cargo.toml").open("rb") as f:
+              cargo = tomllib.load(f)
+
+          version = cargo["workspace"]["package"]["version"].strip()
+          run_number = int(os.environ["RUN_NUMBER"])
+          event_name = os.environ["EVENT_NAME"]
+          ref_type = os.environ["REF_TYPE"]
+          ref_name = os.environ["REF_NAME"]
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+          input_prerelease = os.environ.get("INPUT_PRERELEASE", "false").lower() == "true"
+
+          if event_name == "workflow_dispatch" and input_tag:
+              tag = input_tag
+          elif ref_type == "tag":
+              tag = ref_name
+          else:
+              tag = f"v{version}-build.{run_number}"
+
+          # MSI requires a 4-part numeric version (Major.Minor.Patch.Build, each <= 65535).
+          base_parts = re.findall(r"\d+", version)[:3]
+          while len(base_parts) < 3:
+              base_parts.append("0")
+          msi_version = f"{base_parts[0]}.{base_parts[1]}.{base_parts[2]}.{run_number % 65535}"
+
+          # Debian version must start with a digit and only contain [0-9A-Za-z.+~-].
+          deb_version = tag.lstrip("vV")
+          if not deb_version or not deb_version[0].isdigit():
+              deb_version = f"{version}-build.{run_number}"
+          deb_version = re.sub(r"[^0-9A-Za-z.+~-]", ".", deb_version)
+
+          is_prerelease = input_prerelease or bool(
+              re.search(r"-(alpha|beta|rc)([.\d]|$)", tag, re.IGNORECASE)
+          )
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"version={version}\n")
+              out.write(f"msi_version={msi_version}\n")
+              out.write(f"deb_version={deb_version}\n")
+              out.write(f"prerelease={'true' if is_prerelease else 'false'}\n")
+
+          print(f"Prepared release: tag={tag}, version={version}, msi={msi_version}, deb={deb_version}, prerelease={is_prerelease}")
+          PY
+
+      - name: Detect available application targets
+        id: targets
+        shell: bash
+        run: |
+          has_desktop="false"
+          has_android="false"
+          has_ios="false"
+
+          if [ -f "apps/desktop/Cargo.toml" ]; then
+            has_desktop="true"
+          fi
+          if [ -f "apps/android/Cargo.toml" ]; then
+            has_android="true"
+          fi
+          if [ -f "apps/ios/Cargo.toml" ] || [ -f "apps/ios/project.yml" ] || compgen -G "apps/ios/*.xcodeproj" > /dev/null; then
+            has_ios="true"
+          fi
+
+          {
+            echo "has_desktop=${has_desktop}"
+            echo "has_android=${has_android}"
+            echo "has_ios=${has_ios}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Detected targets: desktop=${has_desktop}, android=${has_android}, ios=${has_ios}"
+
+  build-windows:
+    name: Build Windows (${{ matrix.arch }})
+    needs: prepare
+    if: ${{ needs.prepare.outputs.has_desktop == 'true' }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure LLVM/Clang is on PATH for Windows ARM64 (ring)
+        shell: pwsh
+        run: |
+          $llvmBin = "C:\Program Files\LLVM\bin"
+          if (Test-Path $llvmBin) {
+            Add-Content -Path $env:GITHUB_PATH -Value $llvmBin
+          }
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-${{ matrix.arch }}
+
+      - name: Build Terbax desktop binary
+        shell: pwsh
+        run: cargo build --release --locked --target ${{ matrix.target }} -p terbax-desktop
+
+      - name: Package portable ZIP
+        shell: pwsh
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          $stageDir = "target/dist/zip"
+          New-Item -ItemType Directory -Force -Path $stageDir, "dist" | Out-Null
+          Copy-Item "target/$env:TARGET/release/terbax.exe" "$stageDir/terbax.exe" -Force
+          Copy-Item "README.md" "$stageDir/README.md" -Force
+          Compress-Archive -Path "$stageDir/*" -DestinationPath "dist/terbax-$env:TAG-windows-$env:ARCH.zip" -Force
+
+      - name: Generate Windows .ico icon
+        shell: pwsh
+        run: ./packaging/windows/make_ico.ps1 -IconsDir apps/desktop/assets/icons -OutputPath target/dist/terbax.ico
+
+      - name: Setup .NET for WiX v5
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.x"
+
+      - name: Install WiX Toolset v5
+        shell: pwsh
+        run: |
+          dotnet tool update --global wix --version 5.0.2
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\.dotnet\tools"
+
+      - name: Build MSI installer
+        shell: pwsh
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+          MSI_VERSION: ${{ needs.prepare.outputs.msi_version }}
+        run: |
+          $binPath = (Resolve-Path "target/$env:TARGET/release/terbax.exe").Path
+          $iconPath = (Resolve-Path "target/dist/terbax.ico").Path
+          wix build packaging/windows/terbax.wxs `
+            -arch $env:ARCH `
+            -d "Version=$env:MSI_VERSION" `
+            -d "BinPath=$binPath" `
+            -d "IconPath=$iconPath" `
+            -out "dist/terbax-$env:TAG-windows-$env:ARCH.msi"
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (${{ matrix.arch }})
+    needs: prepare
+    if: ${{ needs.prepare.outputs.has_desktop == 'true' }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-${{ matrix.arch }}
+
+      - name: Build Terbax desktop binary
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
+        run: cargo build --release --locked --target ${{ matrix.target }} -p terbax-desktop
+
+      - name: Build Terbax.app, tar.gz, and DMG
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD_NUM: ${{ github.run_number }}
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist target/dist/dmg
+
+          ICONSET="target/dist/Terbax.iconset"
+          mkdir -p "${ICONSET}"
+          cp apps/desktop/assets/icons/terbax-16.png   "${ICONSET}/icon_16x16.png"
+          cp apps/desktop/assets/icons/terbax-32.png   "${ICONSET}/icon_16x16@2x.png"
+          cp apps/desktop/assets/icons/terbax-32.png   "${ICONSET}/icon_32x32.png"
+          cp apps/desktop/assets/icons/terbax-64.png   "${ICONSET}/icon_32x32@2x.png"
+          cp apps/desktop/assets/icons/terbax-128.png  "${ICONSET}/icon_128x128.png"
+          cp apps/desktop/assets/icons/terbax-256.png  "${ICONSET}/icon_128x128@2x.png"
+          cp apps/desktop/assets/icons/terbax-256.png  "${ICONSET}/icon_256x256.png"
+          cp apps/desktop/assets/icons/terbax-512.png  "${ICONSET}/icon_256x256@2x.png"
+          cp apps/desktop/assets/icons/terbax-512.png  "${ICONSET}/icon_512x512.png"
+          cp apps/desktop/assets/icons/terbax-1024.png "${ICONSET}/icon_512x512@2x.png"
+          iconutil -c icns "${ICONSET}" -o target/dist/Terbax.icns
+
+          APP_DIR="target/dist/Terbax.app"
+          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+          cp "target/${TARGET}/release/terbax" "${APP_DIR}/Contents/MacOS/terbax"
+          chmod +x "${APP_DIR}/Contents/MacOS/terbax"
+          cp target/dist/Terbax.icns "${APP_DIR}/Contents/Resources/Terbax.icns"
+
+          sed -e "s/@VERSION@/${VERSION}/g" -e "s/@BUILD@/${BUILD_NUM}/g" \
+            packaging/macos/Info.plist.in > "${APP_DIR}/Contents/Info.plist"
+
+          # Ad-hoc signature required on Apple Silicon so macOS permits execution.
+          codesign --force --deep --sign - "${APP_DIR}"
+
+          tar -C target/dist -czf "dist/terbax-${TAG}-macos-${ARCH}.tar.gz" Terbax.app
+
+          cp -R "${APP_DIR}" target/dist/dmg/Terbax.app
+          ln -s /Applications target/dist/dmg/Applications
+          hdiutil create \
+            -volname "Terbax" \
+            -srcfolder target/dist/dmg \
+            -ov \
+            -format UDZO \
+            "dist/terbax-${TAG}-macos-${ARCH}.dmg"
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux (${{ matrix.arch }})
+    needs: prepare
+    if: ${{ needs.prepare.outputs.has_desktop == 'true' }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-unknown-linux-gnu
+            deb_arch: amd64
+            appimage_arch: x86_64
+          - arch: arm64
+            target: aarch64-unknown-linux-gnu
+            deb_arch: arm64
+            appimage_arch: aarch64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux x64 build dependencies
+        if: ${{ matrix.arch == 'x64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config build-essential \
+            libfontconfig1-dev libxkbcommon-dev libwayland-dev \
+            libgl-dev libegl-dev libx11-dev libxcb1-dev \
+            libxcursor-dev libxi-dev libxrandr-dev
+
+      - name: Install Linux arm64 cross-compilation toolchain and dependencies
+        if: ${{ matrix.arch == 'arm64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/*.list
+          sudo sed -i -E 's/^deb ([^[])/deb [arch=amd64] \1/g; s/^deb-src ([^[])/deb-src [arch=amd64] \1/g' /etc/apt/sources.list
+          cat <<'EOF' | sudo tee /etc/apt/sources.list.d/ubuntu-arm64.list
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-updates main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-security main restricted universe multiverse
+          EOF
+          sudo dpkg --add-architecture arm64
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+            libfontconfig1-dev:arm64 libxkbcommon-dev:arm64 libwayland-dev:arm64 \
+            libgl-dev:arm64 libegl-dev:arm64 libx11-dev:arm64 libxcb1-dev:arm64 \
+            libxcursor-dev:arm64 libxi-dev:arm64 libxrandr-dev:arm64
+          {
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc"
+            echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc"
+            echo "CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++"
+            echo "PKG_CONFIG_ALLOW_CROSS=1"
+            echo "PKG_CONFIG_PATH="
+            echo "PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
+          } >> "$GITHUB_ENV"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-${{ matrix.arch }}
+
+      - name: Build Terbax desktop binary
+        shell: bash
+        run: cargo build --release --locked --target ${{ matrix.target }} -p terbax-desktop
+
+      - name: Package tar.gz, deb, and AppImage
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          DEB_VERSION: ${{ needs.prepare.outputs.deb_version }}
+          ARCH: ${{ matrix.arch }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+
+          BIN="target/${TARGET}/release/terbax"
+          mkdir -p dist
+
+          # 1. Portable tar.gz archive
+          TAR_ROOT="target/dist/tar/terbax-${TAG}-linux-${ARCH}"
+          mkdir -p "${TAR_ROOT}"
+          cp "${BIN}" "${TAR_ROOT}/terbax"
+          chmod 0755 "${TAR_ROOT}/terbax"
+          tr -d '\r' < packaging/linux/terbax.desktop > "${TAR_ROOT}/terbax.desktop"
+          cp apps/desktop/assets/icons/terbax-256.png "${TAR_ROOT}/terbax.png"
+          cp README.md "${TAR_ROOT}/README.md"
+          tar -C target/dist/tar -czf "dist/terbax-${TAG}-linux-${ARCH}.tar.gz" "terbax-${TAG}-linux-${ARCH}"
+
+          # 2. Debian / Ubuntu .deb package
+          DEB_ROOT="target/dist/deb"
+          mkdir -p "${DEB_ROOT}/DEBIAN" "${DEB_ROOT}/usr/bin" "${DEB_ROOT}/usr/share/applications"
+          cp "${BIN}" "${DEB_ROOT}/usr/bin/terbax"
+          chmod 0755 "${DEB_ROOT}/usr/bin/terbax"
+          tr -d '\r' < packaging/linux/terbax.desktop > "${DEB_ROOT}/usr/share/applications/terbax.desktop"
+          chmod 0644 "${DEB_ROOT}/usr/share/applications/terbax.desktop"
+
+          for sz in 16 32 48 64 128 256 512; do
+            icon_dir="${DEB_ROOT}/usr/share/icons/hicolor/${sz}x${sz}/apps"
+            mkdir -p "${icon_dir}"
+            cp "apps/desktop/assets/icons/terbax-${sz}.png" "${icon_dir}/terbax.png"
+            chmod 0644 "${icon_dir}/terbax.png"
+          done
+
+          INSTALLED_SIZE=$(du -sk "${DEB_ROOT}/usr" | awk '{print $1}')
+          cat <<EOF > "${DEB_ROOT}/DEBIAN/control"
+          Package: terbax
+          Version: ${DEB_VERSION}
+          Section: net
+          Priority: optional
+          Architecture: ${DEB_ARCH}
+          Installed-Size: ${INSTALLED_SIZE}
+          Depends: libc6, libfontconfig1, libgl1 | libegl1
+          Maintainer: Terbax <https://github.com/baxtiyorovdev/Terbax>
+          Homepage: https://github.com/baxtiyorovdev/Terbax
+          Description: Lightweight cross-platform SSH client built in Rust with Slint
+           Terbax provides a server manager, SSH key manager, interactive terminal,
+           SFTP browser, offline encrypted backups, and advanced SSH workflows.
+          EOF
+
+          dpkg-deb --root-owner-group --build "${DEB_ROOT}" "dist/terbax-${TAG}-linux-${DEB_ARCH}.deb"
+
+          # 3. Linux AppImage
+          APPDIR="target/dist/Terbax.AppDir"
+          mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
+          cp "${BIN}" "${APPDIR}/usr/bin/terbax"
+          chmod 0755 "${APPDIR}/usr/bin/terbax"
+          tr -d '\r' < packaging/linux/AppRun > "${APPDIR}/AppRun"
+          chmod 0755 "${APPDIR}/AppRun"
+          tr -d '\r' < packaging/linux/terbax.desktop > "${APPDIR}/terbax.desktop"
+          cp "${APPDIR}/terbax.desktop" "${APPDIR}/usr/share/applications/terbax.desktop"
+          cp apps/desktop/assets/icons/terbax-256.png "${APPDIR}/terbax.png"
+          cp apps/desktop/assets/icons/terbax-256.png "${APPDIR}/.DirIcon"
+          cp apps/desktop/assets/icons/terbax-256.png "${APPDIR}/usr/share/icons/hicolor/256x256/apps/terbax.png"
+
+          TOOLS_DIR="target/dist/appimage-tools"
+          mkdir -p "${TOOLS_DIR}"
+          curl -fSL -o "${TOOLS_DIR}/appimagetool" \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          curl -fSL -o "${TOOLS_DIR}/runtime-${APPIMAGE_ARCH}" \
+            "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${APPIMAGE_ARCH}"
+          chmod +x "${TOOLS_DIR}/appimagetool"
+
+          ARCH="${APPIMAGE_ARCH}" "${TOOLS_DIR}/appimagetool" \
+            --appimage-extract-and-run \
+            --no-appstream \
+            --runtime-file "${TOOLS_DIR}/runtime-${APPIMAGE_ARCH}" \
+            "${APPDIR}" \
+            "dist/terbax-${TAG}-linux-${ARCH}.AppImage"
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android (APK)
+    needs: prepare
+    if: ${{ needs.prepare.outputs.has_android == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install Rust Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - name: Build Android APK
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          if [ -f "apps/android/gradlew" ]; then
+            chmod +x apps/android/gradlew
+            (cd apps/android && ./gradlew assembleRelease)
+            APK_SRC=$(find apps/android -path "*/outputs/apk/release/*.apk" | head -n 1)
+          else
+            cargo install cargo-apk --locked
+            cargo apk build --release --manifest-path apps/android/Cargo.toml
+            APK_SRC=$(find target/release/apk -name "*.apk" | head -n 1)
+          fi
+
+          if [ -z "${APK_SRC:-}" ] || [ ! -f "${APK_SRC}" ]; then
+            echo "Android APK output not found." >&2
+            exit 1
+          fi
+
+          OUT_APK="dist/terbax-${TAG}-android.apk"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            KEYSTORE_FILE="$(mktemp)"
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
+            "${ANDROID_HOME}/build-tools/34.0.0/zipalign" -f -p 4 "${APK_SRC}" "${OUT_APK}.aligned"
+            "${ANDROID_HOME}/build-tools/34.0.0/apksigner" sign \
+              --ks "${KEYSTORE_FILE}" \
+              --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
+              --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+              --key-pass "pass:${ANDROID_KEY_PASSWORD}" \
+              --out "${OUT_APK}" \
+              "${OUT_APK}.aligned"
+            rm -f "${KEYSTORE_FILE}" "${OUT_APK}.aligned"
+          else
+            cp "${APK_SRC}" "${OUT_APK}"
+          fi
+
+      - name: Upload Android release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist/*
+          if-no-files-found: error
+
+  build-ios:
+    name: Build iOS (IPA)
+    needs: prepare
+    if: ${{ needs.prepare.outputs.has_ios == 'true' }}
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ios
+
+      - name: Build iOS archive and unsigned IPA
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist target/dist/ios
+
+          if [ -f "apps/ios/Cargo.toml" ]; then
+            cargo build --release --locked --target aarch64-apple-ios --manifest-path apps/ios/Cargo.toml
+          fi
+
+          XCODEPROJ=$(find apps/ios -maxdepth 2 -name "*.xcodeproj" | head -n 1 || true)
+          if [ -z "${XCODEPROJ}" ] && [ -f "apps/ios/project.yml" ]; then
+            brew install xcodegen
+            (cd apps/ios && xcodegen generate)
+            XCODEPROJ=$(find apps/ios -maxdepth 2 -name "*.xcodeproj" | head -n 1 || true)
+          fi
+
+          if [ -z "${XCODEPROJ}" ]; then
+            echo "No Xcode project found under apps/ios." >&2
+            exit 1
+          fi
+
+          ARCHIVE_PATH="target/dist/ios/Terbax.xcarchive"
+          xcodebuild archive \
+            -project "${XCODEPROJ}" \
+            -scheme Terbax \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "${ARCHIVE_PATH}" \
+            CODE_SIGNING_ALLOWED=NO
+
+          APP_BUNDLE=$(find "${ARCHIVE_PATH}/Products/Applications" -maxdepth 1 -name "*.app" | head -n 1 || true)
+          if [ -n "${APP_BUNDLE}" ]; then
+            mkdir -p target/dist/ios/Payload
+            cp -R "${APP_BUNDLE}" target/dist/ios/Payload/
+            (cd target/dist/ios && zip -qry "../../../dist/terbax-${TAG}-ios-unsigned.ipa" Payload)
+          else
+            tar -C target/dist/ios -czf "dist/terbax-${TAG}-ios.xcarchive.tar.gz" Terbax.xcarchive
+          fi
+
+      - name: Upload iOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: dist/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs:
+      - prepare
+      - build-windows
+      - build-macos
+      - build-linux
+      - build-android
+      - build-ios
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
+      (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') &&
+      (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') &&
+      (needs.build-ios.result == 'success' || needs.build-ios.result == 'skipped') &&
+      (
+        needs.build-windows.result == 'success' ||
+        needs.build-macos.result == 'success' ||
+        needs.build-linux.result == 'success' ||
+        needs.build-android.result == 'success' ||
+        needs.build-ios.result == 'success'
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          rm -f SHA256SUMS.txt
+          sha256sum * | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Build release notes
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          HAS_ANDROID: ${{ needs.prepare.outputs.has_android }}
+          HAS_IOS: ${{ needs.prepare.outputs.has_ios }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Terbax ${TAG}"
+            echo ""
+            echo "Automated cross-platform build for commit \`${GITHUB_SHA::7}\` (workspace version \`${VERSION}\`)."
+            echo ""
+            echo "### Downloads"
+            echo "- **Windows (x64 & arm64):** \`.msi\` installer and portable \`.zip\`"
+            echo "- **macOS (Apple Silicon & Intel):** \`.dmg\` disk image and \`.tar.gz\` (\`Terbax.app\`)"
+            echo "- **Linux (x64 & arm64):** \`.AppImage\`, \`.deb\` package, and portable \`.tar.gz\`"
+            if [ "${HAS_ANDROID}" = "true" ]; then
+              echo "- **Android:** \`.apk\` package"
+            else
+              echo "- **Android:** *(pending \`apps/android\` — automatically included once added)*"
+            fi
+            if [ "${HAS_IOS}" = "true" ]; then
+              echo "- **iOS:** \`.ipa\` package"
+            else
+              echo "- **iOS:** *(pending \`apps/ios\` — automatically included once added)*"
+            fi
+            echo ""
+            echo "### Verification"
+            echo "Verify downloaded files with \`SHA256SUMS.txt\`:"
+            echo '```sh'
+            echo "sha256sum -c SHA256SUMS.txt"
+            echo '```'
+          } > release-notes.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Terbax ${{ needs.prepare.outputs.tag }}
+          body_path: release-notes.md
+          generate_release_notes: true
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.prepare.outputs.prerelease == 'true' && 'false' || 'true' }}
+          files: release-assets/*

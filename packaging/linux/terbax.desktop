@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Terbax
+GenericName=SSH Client
+Comment=Lightweight, cross-platform SSH client built in Rust with Slint
+Exec=terbax
+Icon=terbax
+Terminal=false
+Categories=Network;System;TerminalEmulator;
+Keywords=ssh;sftp;terminal;server;remote;
+StartupWMClass=terbax
