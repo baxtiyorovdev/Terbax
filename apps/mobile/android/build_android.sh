@@ -41,6 +41,10 @@ done
 
 mkdir -p "${JNI_LIBS_DIR}"
 
+if [[ -n "${ANDROID_HOME:-}" && -z "${ANDROID_JAR:-}" && -f "${ANDROID_HOME}/platforms/android-35/android.jar" ]]; then
+    export ANDROID_JAR="${ANDROID_HOME}/platforms/android-35/android.jar"
+fi
+
 echo "==> Building terbax-mobile (${PROFILE}) for Android ABIs: ${ABIS[*]}"
 (
     cd "${REPO_ROOT}"
