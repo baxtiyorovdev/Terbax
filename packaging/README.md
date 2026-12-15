@@ -88,6 +88,12 @@ When configured, `build-windows` signs `terbax.exe` (before bundling into `.zip`
 
 Both scripts output `packaging/certs/windows/terbax-codesign.pfx` (private key for GitHub Secrets) and `terbax-codesign.cer` (public certificate). For public distribution without Windows SmartScreen warnings, use a CA-issued Authenticode certificate (or Azure Trusted Signing / OV/EV certificate).
 
+#### Public Certificate (Self-Signed Releases)
+
+The public certificate for Terbax's configured Authenticode signing key is committed at `packaging/windows/terbax-codesign.cer`:
+- **Subject:** `CN=Terbax, O=Terbax, C=US`
+- **SHA-256 Fingerprint:** `ED:E1:2E:D2:CF:17:D5:F1:DD:C9:91:47:C0:89:F2:96:5B:7D:08:87:52:A4:BD:19:DB:45:F7:75:61:5B:7C:0A`
+
 #### Verifying a Windows Signature
 
 ```powershell
@@ -114,6 +120,12 @@ When configured:
 ```
 
 This creates an Ed25519 signing key in an isolated temporary `GNUPGHOME` and writes `packaging/certs/linux/terbax-release-public.asc` and `terbax-release-private.asc`. Paste the contents of `terbax-release-private.asc` into `LINUX_GPG_PRIVATE_KEY` and your passphrase into `LINUX_GPG_PASSPHRASE`.
+
+#### Public Release Key
+
+The public GPG key matching the configured GitHub Actions signing secret is committed at `packaging/linux/terbax-release-public.asc` (and attached to signed releases as `terbax-release-key.asc`):
+- **UID:** `Terbax Release Signing <releases@terbax.dev>`
+- **Fingerprint:** `8B62 FEC6 BF00 4C40 0897 53CD 8A78 3C8D 9FD0 0196`
 
 #### Verifying Linux Signatures
 
