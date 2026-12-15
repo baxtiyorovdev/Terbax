@@ -702,12 +702,12 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
             };
             let alg = match win.get_gen_key_algorithm() {
                 1 => KeyAlgorithm::EcdsaP256,
-                2 => KeyAlgorithm::Rsa { bits: 4096 },
+                2 => KeyAlgorithm::Rsa4096,
                 _ => KeyAlgorithm::Ed25519,
             };
             let pass_text = win.get_gen_key_passphrase().to_string();
             let req = GenerateKeyRequest {
-                name: win.get_gen_key_name().to_string(),
+                label: win.get_gen_key_name().to_string(),
                 algorithm: alg,
                 comment: win.get_gen_key_comment().to_string(),
                 passphrase: if pass_text.is_empty() {
@@ -723,7 +723,7 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
                     win.set_gen_key_error("".into());
                     win.set_keys_subview(0);
                     sync_keys(&win, &ctrl);
-                    show_toast(&win, &format!("Generated key `{}`", meta.name), 1);
+                    show_toast(&win, &format!("Generated key `{}`", meta.label), 1);
                 }
                 Err(err) => win.set_gen_key_error(err.to_string().into()),
             }
@@ -742,13 +742,13 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
             let ctrl = controller.borrow();
             let res = if win.get_import_key_public_only() {
                 ctrl.import_public_key(ImportPublicKeyRequest {
-                    name,
-                    public_key: material,
+                    label: name,
+                    public_key_openssh: material,
                 })
             } else {
                 ctrl.import_private_key(ImportKeyRequest {
-                    name,
-                    private_key_pem: SecretBytes::from_string(material),
+                    label: name,
+                    private_key_material: SecretBytes::from_string(material),
                     passphrase: if pass_text.is_empty() {
                         None
                     } else {
@@ -763,7 +763,7 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
                     win.set_import_key_error("".into());
                     win.set_keys_subview(0);
                     sync_keys(&win, &ctrl);
-                    show_toast(&win, &format!("Imported key `{}`", meta.name), 1);
+                    show_toast(&win, &format!("Imported key `{}`", meta.label), 1);
                 }
                 Err(err) => win.set_import_key_error(err.to_string().into()),
             }
@@ -1472,7 +1472,7 @@ fn connect_saved_host(
             }
         }
     } else {
-        match controller.prepare_host_connection(host_id, terminal_adapter.viewport_size()) {
+        match controller.prepare_host_connection(host_id, None) {
             Ok(prep) => prep,
             Err(err) => {
                 show_toast(window, &err.to_string(), 3);
@@ -1482,7 +1482,10 @@ fn connect_saved_host(
     };
 
     match prep {
-        ConnectPreparation::Ready(prepared) => {
+        ConnectPreparation::Ready(mut prepared) => {
+            prepared.config = prepared
+                .config
+                .with_terminal_size(terminal_adapter.viewport_size());
             if !lifecycle.prepare_for_new_session(&mut terminal_adapter.manager) {
                 show_toast(
                     window,
@@ -1637,7 +1640,7 @@ fn sync_hosts_and_groups(
     ui_state: &MobileUiState,
 ) {
     let all_hosts = controller
-        .list_hosts(HostSort::NameAsc)
+        .list_hosts(HostSort::default())
         .unwrap_or_default();
     let groups = controller.list_groups().unwrap_or_default();
     let keys = controller.list_keys().unwrap_or_default();
@@ -1648,7 +1651,7 @@ fn sync_hosts_and_groups(
         .collect();
     let key_names: HashMap<&str, &str> = keys
         .iter()
-        .map(|k| (k.id.0.as_str(), k.name.as_str()))
+        .map(|k| (k.id.0.as_str(), k.label.as_str()))
         .collect();
 
     // Map live terminal statuses by host_id
@@ -1677,8 +1680,8 @@ fn sync_hosts_and_groups(
         } else {
             Some(GroupId(ui_state.group_filter_id.clone()))
         },
-        favorites_only: ui_state.filter_mode == 1,
-        sort: HostSort::NameAsc,
+        favorite_only: ui_state.filter_mode == 1,
+        sort: HostSort::default(),
         ..HostQuery::default()
     };
 
@@ -1775,15 +1778,15 @@ fn sync_keys(window: &MobileWindow, controller: &AppController) {
         .into_iter()
         .map(|k| {
             let linked = controller
-                .list_hosts_using_key(&StorageKeyId(k.id.0.clone()))
+                .list_hosts_using_key(&StorageKeyId(k.id.0.clone()), HostSort::default())
                 .map(|v| v.len() as i32)
                 .unwrap_or(0);
             MobileKeyItem {
                 id: k.id.0.into(),
-                name: k.name.into(),
+                name: k.label.into(),
                 algorithm: k.algorithm.display_name().into(),
-                bits: format!("{}b", k.algorithm.key_bits()).into(),
-                fingerprint: k.fingerprint_sha256.into(),
+                bits: format!("{}b", k.key_bits).into(),
+                fingerprint: k.fingerprint.into(),
                 public_key: k.public_key.into(),
                 comment: k.comment.into(),
                 has_private_key: k.has_private_key,

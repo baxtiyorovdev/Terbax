@@ -60,7 +60,7 @@ export component MobileKeysPage inherits VerticalLayout {
 
         Flickable {
             vertical-stretch: 1;
-            viewport-height: keys-col.preferred-height;
+            content-height: keys-col.preferred-height;
 
             keys-col := VerticalLayout {
                 width: parent.width;
@@ -239,7 +239,7 @@ export component MobileKeysPage inherits VerticalLayout {
 
         Flickable {
             vertical-stretch: 1;
-            viewport-height: gen-col.preferred-height;
+            content-height: gen-col.preferred-height;
 
             gen-col := VerticalLayout {
                 width: parent.width;
@@ -343,7 +343,7 @@ export component MobileKeysPage inherits VerticalLayout {
 
         Flickable {
             vertical-stretch: 1;
-            viewport-height: imp-col.preferred-height;
+            content-height: imp-col.preferred-height;
 
             imp-col := VerticalLayout {
                 width: parent.width;

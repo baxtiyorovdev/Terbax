@@ -40,7 +40,7 @@ export component MobileGroupsPage inherits VerticalLayout {
 
         Flickable {
             vertical-stretch: 1;
-            viewport-height: groups-col.preferred-height;
+            content-height: groups-col.preferred-height;
 
             groups-col := VerticalLayout {
                 width: parent.width;
@@ -166,7 +166,7 @@ export component MobileGroupsPage inherits VerticalLayout {
 
         Flickable {
             vertical-stretch: 1;
-            viewport-height: group-form.preferred-height;
+            content-height: group-form.preferred-height;
 
             group-form := VerticalLayout {
                 width: parent.width;

@@ -218,7 +218,7 @@ export component MobileSectionHeader inherits Rectangle {
             label: root.back-label;
             variant: "ghost";
             compact: true;
-            y: (parent.height - self.height) / 2;
+            height: 44px;
             clicked => { root.back-clicked(); }
         }
 
@@ -247,7 +247,7 @@ export component MobileSectionHeader inherits Rectangle {
             label: root.action-label;
             variant: "primary";
             compact: true;
-            y: (parent.height - self.height) / 2;
+            height: 44px;
             clicked => { root.action-clicked(); }
         }
     }

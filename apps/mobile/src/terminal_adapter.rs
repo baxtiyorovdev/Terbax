@@ -352,7 +352,7 @@ impl MobileTerminalAdapter {
     pub fn respond_host_key_prompt(&mut self, window: &MobileWindow, accept: bool) {
         if let Some(prompt) = self.active_host_key.take() {
             let decision = if accept {
-                HostKeyDecision::AcceptAndSave
+                HostKeyDecision::TrustAndRemember
             } else {
                 HostKeyDecision::Reject
             };
@@ -366,12 +366,12 @@ impl MobileTerminalAdapter {
             window.set_host_key_modal_open(false);
             return;
         };
-        let warning = prompt.warning();
+        let warning = &prompt.request.warning;
         window.set_host_key_pattern(warning.host_pattern.clone().into());
         window.set_host_key_algorithm(warning.algorithm.clone().into());
-        window.set_host_key_fingerprint(warning.fingerprint.clone().into());
+        window.set_host_key_fingerprint(warning.presented_fingerprint.clone().into());
         window.set_host_key_warning(warning.message.clone().into());
-        window.set_host_key_changed(warning.status == HostKeyStatus::Changed);
+        window.set_host_key_changed(matches!(warning.status, HostKeyStatus::Changed { .. }));
         window.set_host_key_modal_open(true);
         self.active_host_key = Some(prompt);
     }
