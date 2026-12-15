@@ -20,8 +20,8 @@ fn embed_windows_resources() {
         .set("FileDescription", "Terbax — Lightweight cross-platform SSH client")
         .set("OriginalFilename", "terbax.exe")
         .set("InternalName", "terbax")
-        .set("CompanyName", "Terbax")
-        .set("LegalCopyright", "Copyright (c) Terbax Contributors");
+        .set("CompanyName", "baxtiyorov.dev")
+        .set("LegalCopyright", "Copyright (c) 2026 baxtiyorov.dev");
 
     res.compile()
         .expect("failed to compile Windows icon and version resources");

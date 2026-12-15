@@ -515,7 +515,7 @@ jobs:
           Architecture: ${DEB_ARCH}
           Installed-Size: ${INSTALLED_SIZE}
           Depends: libc6, libfontconfig1, libgl1 | libegl1
-          Maintainer: Terbax <https://github.com/baxtiyorovdev/Terbax>
+          Maintainer: baxtiyorov.dev <baxtiyorov.dev@gmail.com>
           Homepage: https://github.com/baxtiyorovdev/Terbax
           Description: Lightweight cross-platform SSH client built in Rust with Slint
            Terbax provides a server manager, SSH key manager, interactive terminal,
