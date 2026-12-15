@@ -1137,6 +1137,7 @@ impl AppController {
                         | TerminalSessionStatus::Authenticating
                         | TerminalSessionStatus::Reconnecting(_) => status_label,
                         TerminalSessionStatus::Error(_) => "Error".to_owned(),
+                        TerminalSessionStatus::Interrupted(_) => "Interrupted".to_owned(),
                         TerminalSessionStatus::Disconnected | TerminalSessionStatus::Exited(_) => {
                             "Idle".to_owned()
                         }

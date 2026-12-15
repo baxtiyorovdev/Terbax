@@ -1,0 +1,724 @@
+import { Theme } from "theme.slint";
+import { MobileTabItem, MobileTerminalRowItem } from "../mobile_models.slint";
+import { MobileButton, MobilePalette } from "../components/mobile_kit.slint";
+
+// Touch-friendly 44px-tall special key for the mobile terminal toolbar.
+component MobileKeyCap inherits Rectangle {
+    in property <string> label;
+    // 0 = normal, 1 = one-shot armed, 2 = locked/active
+    in property <int> toggle-state: 0;
+    in property <bool> danger: false;
+    callback pressed();
+
+    height: 44px;
+    min-width: 44px;
+    border-radius: Theme.radius-sm;
+    background: root.toggle-state == 2
+        ? Theme.accent
+        : root.toggle-state == 1
+        ? Theme.accent-soft
+        : root.danger
+        ? Theme.status-error-soft
+        : (touch.pressed ? Theme.bg-active : Theme.bg-surface-elevated);
+    border-width: 1px;
+    border-color: root.toggle-state > 0
+        ? Theme.accent-border
+        : root.danger
+        ? Theme.status-error-border
+        : Theme.border-subtle;
+
+    touch := TouchArea {
+        clicked => { root.pressed(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+
+        Text {
+            text: root.toggle-state == 2 ? root.label + "•" : root.label;
+            color: root.toggle-state == 2
+                ? Theme.text-on-accent
+                : root.toggle-state == 1
+                ? Theme.accent-text
+                : root.danger
+                ? Theme.status-error
+                : Theme.text-primary;
+            font-family: Theme.font-mono;
+            font-size: 12px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component MobileTerminalPage inherits VerticalLayout {
+    // Session & tab metadata
+    in property <[MobileTabItem]> tabs: [];
+    in property <int> active-tab-index: 0;
+    in property <string> active-title: "";
+    in property <string> active-endpoint: "";
+    in property <int> active-status: 0;
+    in property <string> active-status-label: "Disconnected";
+
+    // Terminal grid state (incremental dirty-row model from Rust)
+    in property <[MobileTerminalRowItem]> rows: [];
+    in property <int> grid-cols: 48;
+    in property <int> grid-rows: 24;
+    in property <bool> cursor-visible: true;
+    in property <int> cursor-col: 0;
+    in property <int> cursor-row: 0;
+    in property <int> cursor-style: 0;
+    in property <string> cursor-char: " ";
+    in property <color> cursor-bg: #F2C94C;
+    in property <color> cursor-fg: #0B0B0C;
+
+    // Scrollback & selection state
+    in property <int> scroll-offset: 0;
+    in property <int> scrollback-len: 0;
+    in property <bool> has-selection: false;
+    in-out property <bool> selection-mode: false;
+
+    // Soft keyboard & sticky modifier state
+    // 0 = Off, 1 = OneShot, 2 = Locked
+    in property <int> ctrl-state: 0;
+    in property <int> alt-state: 0;
+    in property <bool> keyboard-visible: false;
+    in property <bool> network-offline: false;
+    in-out property <string> soft-input-buffer: "\u{200B}";
+    in-out property <bool> show-extra-keys: false;
+
+    // Typography
+    in property <string> terminal-font-family: "JetBrains Mono";
+    in property <int> terminal-font-size: 13;
+
+    // Callbacks wired to Rust mobile adapter
+    callback tab-selected(int);
+    callback tab-closed(int);
+    callback new-session-clicked();
+    callback special-key-pressed(string);
+    callback soft-input-edited(string);
+    callback soft-input-enter();
+    callback hardware-key-pressed(string, bool, bool, bool, bool);
+    callback terminal-resized(int, int);
+    callback terminal-scrolled(int);
+    callback terminal-scroll-bottom();
+    callback terminal-selection-changed(int, int, int, int);
+    callback terminal-selection-cleared();
+    callback toggle-selection-mode();
+    callback copy-clicked();
+    callback paste-clicked();
+    callback clear-clicked();
+    callback reconnect-clicked();
+    callback close-session-clicked();
+
+    // Local touch gesture tracking (scroll vs drag-select)
+    property <bool> touch-active: false;
+    property <length> touch-last-y: 0px;
+    property <length> touch-scroll-accum: 0px;
+    property <bool> touch-moved-far: false;
+    property <int> sel-anchor-col: 0;
+    property <int> sel-anchor-row: 0;
+
+    // Exact monospace cell metrics from Slint font shaper
+    property <length> cell-width: Math.max(6px, font-probe.preferred-width / 20);
+    property <length> cell-height: Math.max(14px, font-probe.preferred-height + 2px);
+
+    spacing: 0px;
+
+    // Hidden metric probe
+    Rectangle {
+        height: 0px;
+        clip: true;
+
+        font-probe := Text {
+            text: "MMMMMMMMMMMMMMMMMMMM";
+            font-family: root.terminal-font-family;
+            font-size: root.terminal-font-size * 1px;
+            opacity: 0;
+        }
+    }
+
+    // Empty state when no terminal session is open
+    if root.tabs.length == 0 : VerticalLayout {
+        vertical-stretch: 1;
+        padding: 20px;
+        alignment: center;
+        spacing: 14px;
+
+        Text {
+            text: "No active terminal sessions";
+            color: Theme.text-primary;
+            font-size: Theme.font-lg;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: "Tap Connect on a saved host or start a Quick Connect SSH session.";
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+
+        MobileButton {
+            label: "Quick Connect SSH";
+            variant: "primary";
+            clicked => { root.new-session-clicked(); }
+        }
+    }
+
+    // Active terminal workspace
+    if root.tabs.length > 0 : VerticalLayout {
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        // Compact mobile session tab bar (48px)
+        Rectangle {
+            height: 48px;
+            background: Theme.bg-sidebar;
+
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 6px;
+
+                Flickable {
+                    horizontal-stretch: 1;
+                    viewport-width: tab-row.preferred-width;
+                    interactive: true;
+
+                    tab-row := HorizontalLayout {
+                        height: parent.height;
+                        spacing: 6px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        alignment: start;
+
+                        for tab[idx] in root.tabs : Rectangle {
+                            height: 40px;
+                            min-width: 96px;
+                            max-width: 190px;
+                            border-radius: Theme.radius-md;
+                            background: idx == root.active-tab-index ? Theme.bg-terminal : Theme.bg-surface;
+                            border-width: 1px;
+                            border-color: idx == root.active-tab-index ? Theme.accent-border : Theme.border-subtle;
+
+                            TouchArea {
+                                clicked => { root.tab-selected(idx); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 6px;
+                                spacing: 6px;
+
+                                Rectangle {
+                                    width: 7px;
+                                    height: 7px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 3.5px;
+                                    background: MobilePalette.status-color(tab.status);
+                                }
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: tab.label;
+                                    color: idx == root.active-tab-index ? Theme.text-terminal-bright : Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    font-weight: idx == root.active-tab-index ? 600 : 400;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: Theme.radius-xs;
+
+                                    TouchArea {
+                                        clicked => { root.tab-closed(idx); }
+                                    }
+
+                                    Text {
+                                        text: "×";
+                                        color: Theme.text-muted;
+                                        font-size: 16px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // + Quick Connect button (44px target)
+                MobileKeyCap {
+                    label: "+";
+                    y: (parent.height - self.height) / 2;
+                    pressed => { root.new-session-clicked(); }
+                }
+            }
+        }
+
+        // Network offline alert strip
+        if root.network-offline : Rectangle {
+            height: 32px;
+            background: Theme.status-error-soft;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                alignment: center;
+
+                Text {
+                    text: "Offline — active SSH sessions may be interrupted";
+                    color: Theme.status-error;
+                    font-size: Theme.font-xs;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // Disconnected / Interrupted honest status banner with safe 1-tap Reconnect
+        if root.active-status == 0 || root.active-status == 3 : Rectangle {
+            min-height: 62px;
+            background: Theme.bg-surface;
+
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: root.active-status == 3 ? Theme.status-error-border : Theme.border-subtle;
+            }
+
+            HorizontalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+
+                    Text {
+                        text: root.active-status == 3 ? "Connection Interrupted" : "Session Disconnected";
+                        color: root.active-status == 3 ? Theme.status-error : Theme.text-primary;
+                        font-size: Theme.font-sm;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: root.active-status-label;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                }
+
+                MobileButton {
+                    label: "Reconnect";
+                    variant: "primary";
+                    compact: true;
+                    y: (parent.height - self.height) / 2;
+                    clicked => { root.reconnect-clicked(); }
+                }
+
+                MobileButton {
+                    label: "Close";
+                    variant: "ghost";
+                    compact: true;
+                    y: (parent.height - self.height) / 2;
+                    clicked => { root.close-session-clicked(); }
+                }
+            }
+        }
+
+        // Interactive VT100/xterm terminal canvas (resizes dynamically with soft keyboard!)
+        viewport-shell := Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg-terminal;
+            clip: true;
+
+            property <int> computed-cols: Math.max(16, Math.floor((viewport-inner.width - 4px) / root.cell-width));
+            property <int> computed-rows: Math.max(4, Math.floor((viewport-inner.height - 4px) / root.cell-height));
+
+            changed computed-cols => {
+                root.terminal-resized(self.computed-cols, self.computed-rows);
+            }
+
+            changed computed-rows => {
+                root.terminal-resized(self.computed-cols, self.computed-rows);
+            }
+
+            // Soft keyboard native TextInput bridge (hidden behind viewport, opens Android/iOS IME on focus!)
+            soft-kb-input := TextInput {
+                x: -400px;
+                y: 0px;
+                width: 200px;
+                height: 24px;
+                text <=> root.soft-input-buffer;
+                single-line: true;
+                opacity: 0;
+
+                edited => {
+                    root.soft-input-edited(self.text);
+                }
+
+                accepted => {
+                    root.soft-input-enter();
+                }
+
+                key-pressed(ev) => {
+                    // Hardware/Bluetooth keyboard fallback when attached to tablet/phone
+                    if ev.modifiers.control || ev.modifiers.alt || ev.text == Key.Escape || ev.text == Key.Tab
+                        || ev.text == Key.UpArrow || ev.text == Key.DownArrow
+                        || ev.text == Key.LeftArrow || ev.text == Key.RightArrow {
+                        root.hardware-key-pressed(
+                            ev.text,
+                            ev.modifiers.control,
+                            ev.modifiers.alt,
+                            ev.modifiers.shift,
+                            ev.modifiers.meta,
+                        );
+                        return accept;
+                    }
+                    reject
+                }
+            }
+
+            viewport-inner := Rectangle {
+                x: 6px;
+                y: 4px;
+                width: Math.max(60px, parent.width - 16px);
+                height: Math.max(40px, parent.height - 8px);
+                background: transparent;
+                clip: true;
+
+                // Incremental dirty-row rendering
+                for row[row-idx] in root.rows : Rectangle {
+                    x: 0px;
+                    y: row-idx * root.cell-height;
+                    width: parent.width;
+                    height: root.cell-height;
+                    background: transparent;
+
+                    for span in row.spans : Rectangle {
+                        x: span.start-col * root.cell-width;
+                        y: 0px;
+                        width: Math.max(root.cell-width, span.col-len * root.cell-width);
+                        height: root.cell-height;
+                        background: span.has-bg ? span.bg : transparent;
+
+                        Text {
+                            x: 0px;
+                            y: 0px;
+                            height: parent.height;
+                            text: span.text;
+                            color: span.fg;
+                            font-family: root.terminal-font-family;
+                            font-size: root.terminal-font-size * 1px;
+                            font-weight: span.bold ? 700 : 400;
+                            font-italic: span.italic;
+                            vertical-alignment: center;
+                        }
+
+                        if span.underline : Rectangle {
+                            x: 0px;
+                            y: parent.height - 2px;
+                            width: parent.width;
+                            height: 1px;
+                            background: span.fg;
+                        }
+
+                        if span.strikethrough : Rectangle {
+                            x: 0px;
+                            y: parent.height / 2;
+                            width: parent.width;
+                            height: 1px;
+                            background: span.fg;
+                        }
+                    }
+                }
+
+                // Cursor overlay
+                if root.cursor-visible && root.scroll-offset == 0 : Rectangle {
+                    x: root.cursor-col * root.cell-width;
+                    y: root.cursor-style == 1
+                        ? (root.cursor-row + 1) * root.cell-height - 2px
+                        : root.cursor-row * root.cell-height;
+                    width: root.cursor-style == 2 ? 2px : root.cell-width;
+                    height: root.cursor-style == 1 ? 2px : root.cell-height;
+                    background: root.cursor-bg;
+
+                    if root.cursor-style == 0 : Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: root.cursor-char;
+                        color: root.cursor-fg;
+                        font-family: root.terminal-font-family;
+                        font-size: root.terminal-font-size * 1px;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                // Touch interaction surface:
+                // - Tap -> focus soft keyboard (no desktop keyboard assumed!)
+                // - Vertical drag (normal mode) -> touch scroll through scrollback history
+                // - Drag (selection mode) -> cell-accurate touch text selection
+                TouchArea {
+                    width: 100%;
+                    height: 100%;
+
+                    pointer-event(ev) => {
+                        if ev.kind == PointerEventKind.down {
+                            root.touch-active = true;
+                            root.touch-moved-far = false;
+                            root.touch-last-y = self.mouse-y;
+                            root.touch-scroll-accum = 0px;
+                            if root.selection-mode {
+                                root.sel-anchor-col = Math.max(0, Math.min(root.grid-cols - 1, Math.floor(self.mouse-x / root.cell-width)));
+                                root.sel-anchor-row = Math.max(0, Math.min(root.grid-rows - 1, Math.floor(self.mouse-y / root.cell-height)));
+                                root.terminal-selection-cleared();
+                            }
+                        } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                            if root.touch-active && !root.touch-moved-far && !root.selection-mode {
+                                // Simple tap opens native soft keyboard
+                                soft-kb-input.focus();
+                            }
+                            root.touch-active = false;
+                        }
+                    }
+
+                    moved => {
+                        if root.touch-active {
+                            if root.selection-mode {
+                                root.touch-moved-far = true;
+                                root.terminal-selection-changed(
+                                    root.sel-anchor-col,
+                                    root.sel-anchor-row,
+                                    Math.max(0, Math.min(root.grid-cols - 1, Math.floor(self.mouse-x / root.cell-width))),
+                                    Math.max(0, Math.min(root.grid-rows - 1, Math.floor(self.mouse-y / root.cell-height))),
+                                );
+                            } else {
+                                if Math.abs(self.mouse-y - root.touch-last-y) > 4px {
+                                    root.touch-moved-far = true;
+                                }
+                                root.touch-scroll-accum = root.touch-scroll-accum + (self.mouse-y - root.touch-last-y);
+                                root.touch-last-y = self.mouse-y;
+
+                                if root.touch-scroll-accum >= root.cell-height {
+                                    root.terminal-scrolled(Math.floor(root.touch-scroll-accum / root.cell-height));
+                                    root.touch-scroll-accum = 0px;
+                                } else if root.touch-scroll-accum <= -root.cell-height {
+                                    root.terminal-scrolled(-Math.floor((-root.touch-scroll-accum) / root.cell-height));
+                                    root.touch-scroll-accum = 0px;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right-edge scrollback bar
+            if root.scrollback-len > 0 : Rectangle {
+                x: parent.width - 5px;
+                y: 4px;
+                width: 3px;
+                height: Math.max(20px, parent.height - 8px);
+                border-radius: 1.5px;
+                background: #ffffff18;
+
+                Rectangle {
+                    property <float> total-lines: Math.max(1, root.scrollback-len + root.grid-rows);
+                    property <float> thumb-ratio: Math.max(0.1, Math.min(1.0, root.grid-rows / self.total-lines));
+                    property <length> thumb-h: parent.height * self.thumb-ratio;
+                    property <float> progress: 1.0 - (root.scroll-offset / Math.max(1, root.scrollback-len));
+
+                    y: (parent.height - self.thumb-h) * self.progress;
+                    width: parent.width;
+                    height: self.thumb-h;
+                    border-radius: 1.5px;
+                    background: root.scroll-offset > 0 ? Theme.accent : #ffffff44;
+                }
+            }
+
+            // Floating selection action bar when selection mode or active selection is present
+            if root.selection-mode || root.has-selection : Rectangle {
+                x: 10px;
+                y: 10px;
+                height: 48px;
+                border-radius: Theme.radius-md;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.accent-border;
+
+                HorizontalLayout {
+                    padding: 4px;
+                    spacing: 6px;
+
+                    MobileKeyCap {
+                        label: "Copy";
+                        toggle-state: root.has-selection ? 2 : 0;
+                        pressed => { root.copy-clicked(); }
+                    }
+
+                    MobileKeyCap {
+                        label: "Paste";
+                        pressed => { root.paste-clicked(); }
+                    }
+
+                    MobileKeyCap {
+                        label: "Done";
+                        pressed => {
+                            root.terminal-selection-cleared();
+                            root.toggle-selection-mode();
+                        }
+                    }
+                }
+            }
+
+            // Floating Jump-to-bottom chip when scrolled into scrollback
+            if root.scroll-offset > 0 : Rectangle {
+                x: parent.width - self.width - 12px;
+                y: parent.height - self.height - 10px;
+                height: 40px;
+                border-radius: Theme.radius-lg;
+                background: Theme.bg-surface-elevated;
+                border-width: 1px;
+                border-color: Theme.accent-border;
+
+                TouchArea {
+                    clicked => { root.terminal-scroll-bottom(); }
+                }
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+
+                    Text {
+                        text: "↓ Bottom (+" + root.scroll-offset + ")";
+                        color: Theme.accent-text;
+                        font-size: Theme.font-xs;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Secondary utility & symbol key row (toggleable via "More")
+        if root.show-extra-keys : Rectangle {
+            height: 50px;
+            background: Theme.bg-sidebar;
+
+            Rectangle {
+                y: 0px;
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            Flickable {
+                width: 100%;
+                height: 100%;
+                viewport-width: extra-row.preferred-width;
+                interactive: true;
+
+                extra-row := HorizontalLayout {
+                    height: parent.height;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    padding-top: 3px;
+                    padding-bottom: 3px;
+                    spacing: 5px;
+                    alignment: start;
+
+                    MobileKeyCap { label: "Copy"; toggle-state: root.has-selection ? 1 : 0; pressed => { root.copy-clicked(); } }
+                    MobileKeyCap { label: "Paste"; pressed => { root.paste-clicked(); } }
+                    MobileKeyCap { label: "Sel"; toggle-state: root.selection-mode ? 2 : 0; pressed => { root.toggle-selection-mode(); } }
+                    MobileKeyCap { label: "|"; pressed => { root.special-key-pressed("|"); } }
+                    MobileKeyCap { label: "/"; pressed => { root.special-key-pressed("/"); } }
+                    MobileKeyCap { label: "-"; pressed => { root.special-key-pressed("-"); } }
+                    MobileKeyCap { label: "~"; pressed => { root.special-key-pressed("~"); } }
+                    MobileKeyCap { label: "Home"; pressed => { root.special-key-pressed("HOME"); } }
+                    MobileKeyCap { label: "End"; pressed => { root.special-key-pressed("END"); } }
+                    MobileKeyCap { label: "PgUp"; pressed => { root.special-key-pressed("PGUP"); } }
+                    MobileKeyCap { label: "PgDn"; pressed => { root.special-key-pressed("PGDN"); } }
+                    MobileKeyCap { label: "Clear"; pressed => { root.clear-clicked(); } }
+                }
+            }
+        }
+
+        // Primary Special Key Toolbar (docked immediately above soft keyboard)
+        // Always includes: ESC, TAB, CTRL, ALT, ^C, ^D, ↑, ↓, ←, →, Kb, More
+        Rectangle {
+            height: 52px;
+            background: Theme.bg-sidebar;
+
+            Rectangle {
+                y: 0px;
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            Flickable {
+                width: 100%;
+                height: 100%;
+                viewport-width: primary-keys.preferred-width;
+                interactive: true;
+
+                primary-keys := HorizontalLayout {
+                    height: parent.height;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    spacing: 5px;
+                    alignment: start;
+
+                    MobileKeyCap {
+                        label: "Kb";
+                        toggle-state: root.keyboard-visible || soft-kb-input.has-focus ? 1 : 0;
+                        pressed => {
+                            if soft-kb-input.has-focus {
+                                soft-kb-input.clear-focus();
+                            } else {
+                                soft-kb-input.focus();
+                            }
+                        }
+                    }
+
+                    MobileKeyCap { label: "ESC"; pressed => { root.special-key-pressed("ESC"); } }
+                    MobileKeyCap { label: "TAB"; pressed => { root.special-key-pressed("TAB"); } }
+                    MobileKeyCap { label: "CTRL"; toggle-state: root.ctrl-state; pressed => { root.special-key-pressed("CTRL"); } }
+                    MobileKeyCap { label: "ALT"; toggle-state: root.alt-state; pressed => { root.special-key-pressed("ALT"); } }
+                    MobileKeyCap { label: "^C"; danger: true; pressed => { root.special-key-pressed("^C"); } }
+                    MobileKeyCap { label: "^D"; pressed => { root.special-key-pressed("^D"); } }
+                    MobileKeyCap { label: "↑"; pressed => { root.special-key-pressed("UP"); } }
+                    MobileKeyCap { label: "↓"; pressed => { root.special-key-pressed("DOWN"); } }
+                    MobileKeyCap { label: "←"; pressed => { root.special-key-pressed("LEFT"); } }
+                    MobileKeyCap { label: "→"; pressed => { root.special-key-pressed("RIGHT"); } }
+                    MobileKeyCap {
+                        label: root.show-extra-keys ? "Less" : "More";
+                        toggle-state: root.show-extra-keys ? 1 : 0;
+                        pressed => { root.show-extra-keys = !root.show-extra-keys; }
+                    }
+                }
+            }
+        }
+    }
+}

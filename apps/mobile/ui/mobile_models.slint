@@ -1,0 +1,72 @@
+// Declarative view-model structs for the Terbax mobile Slint UI (Android & iOS).
+// Strictly presentation-only; populated by Rust adapters from `app-core`.
+
+export struct MobileHostItem {
+    id: string,
+    name: string,
+    hostname: string,
+    port: int,
+    username: string,
+    group-id: string,
+    group-name: string,
+    tags: string,
+    // 0 = Password, 1 = SSH Key, 2 = SSH Agent, 3 = Keyboard-Interactive
+    auth-code: int,
+    auth-label: string,
+    key-id: string,
+    key-name: string,
+    has-saved-password: bool,
+    // 0 = offline, 1 = connected, 2 = connecting, 3 = error/interrupted
+    status: int,
+    status-label: string,
+    favorite: bool,
+    notes: string,
+}
+
+export struct MobileGroupItem {
+    id: string,
+    name: string,
+    description: string,
+    host-count: int,
+    online-count: int,
+}
+
+export struct MobileKeyItem {
+    id: string,
+    name: string,
+    algorithm: string,
+    bits: string,
+    fingerprint: string,
+    public-key: string,
+    comment: string,
+    has-private-key: bool,
+    passphrase-protected: bool,
+    storage-backend: string,
+    host-count: int,
+}
+
+export struct MobileTabItem {
+    id: string,
+    label: string,
+    endpoint: string,
+    // 0 = disconnected, 1 = connected, 2 = connecting/reconnecting, 3 = error/interrupted
+    status: int,
+    status-label: string,
+}
+
+export struct MobileTerminalSpanItem {
+    text: string,
+    start-col: int,
+    col-len: int,
+    fg: color,
+    bg: color,
+    has-bg: bool,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strikethrough: bool,
+}
+
+export struct MobileTerminalRowItem {
+    spans: [MobileTerminalSpanItem],
+}

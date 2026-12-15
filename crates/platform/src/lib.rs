@@ -5,9 +5,19 @@
 //! business crates remain portable across desktop and mobile targets.
 
 mod encrypted_vault;
+mod mobile;
 mod secret_store;
 
 pub use encrypted_vault::EncryptedFileSecretStore;
+pub use mobile::{
+    AndroidPlatformPaths, AppLifecycleState, BridgeClipboard, CallbackDocumentPicker,
+    CallbackShareService, ClipboardReadFn, ClipboardWriteFn, DocumentFilter, DocumentPicker,
+    InMemoryClipboard, IosPlatformPaths, MemoryPressureLevel, NetworkConnectivity,
+    NetworkTransport, PickOpenFn, PickSaveFn, PickedDocument, SaveDocumentRequest,
+    SaveDocumentResult, ShareFileFn, SharePayload, ShareService, SoftKeyboardMetrics,
+    StaticPlatformPaths, UnsupportedDocumentPicker, UnsupportedShareService,
+    ensure_app_directories,
+};
 pub use secret_store::{
     InMemorySecretStore, SecretStoreBackend, SecureSecretStore, platform_secure_secret_store,
 };
@@ -56,6 +66,14 @@ pub enum PlatformError {
     /// Clipboard operation failed.
     #[error("clipboard error: {0}")]
     Clipboard(String),
+
+    /// Document picker or share sheet operation failed.
+    #[error("document picker error: {0}")]
+    DocumentPicker(String),
+
+    /// Interactive platform dialog was cancelled by the user.
+    #[error("operation cancelled by user")]
+    Cancelled,
 
     /// Platform capability is unavailable on the current target.
     #[error("unsupported on this platform: {0}")]
@@ -285,6 +303,153 @@ mod tests {
             .expect("current host should provide standard user directories");
         assert!(dirs.config_dir.ends_with("terbax") || dirs.config_dir.ends_with("config"));
         assert!(!PlatformKind::current().display_name().is_empty());
+    }
+
+    #[test]
+    fn android_and_ios_platform_paths_resolve_sandboxed_directories() {
+        use super::{
+            AndroidPlatformPaths, IosPlatformPaths, ensure_app_directories,
+        };
+
+        let tmp = TempDir::new().expect("tempdir");
+        let files_dir = tmp.path().join("files");
+        let cache_dir = tmp.path().join("cache");
+
+        let android = AndroidPlatformPaths::new(&files_dir, &cache_dir);
+        let android_ctx = android.resolve_context("terbax").expect("android context");
+        assert_eq!(android_ctx.kind(), PlatformKind::Android);
+        assert!(android_ctx.kind().is_mobile());
+        assert_eq!(android_ctx.directories().data_dir, files_dir.join("terbax/data"));
+        assert_eq!(android_ctx.directories().cache_dir, cache_dir.join("terbax"));
+        ensure_app_directories(android_ctx.directories()).expect("create android dirs");
+        assert!(android_ctx.directories().data_dir.is_dir());
+
+        let ios_container = tmp.path().join("ios-container");
+        let ios = IosPlatformPaths::from_container(&ios_container);
+        let ios_ctx = ios.resolve_context("terbax").expect("ios context");
+        assert_eq!(ios_ctx.kind(), PlatformKind::Ios);
+        assert!(ios_ctx.kind().is_mobile());
+        assert_eq!(
+            ios_ctx.directories().data_dir,
+            ios_container.join("Library/Application Support/terbax/data")
+        );
+        assert_eq!(
+            ios_ctx.directories().cache_dir,
+            ios_container.join("Library/Caches/terbax")
+        );
+        ensure_app_directories(ios_ctx.directories()).expect("create ios dirs");
+        assert!(ios_ctx.directories().config_dir.is_dir());
+
+        // Path traversal app_id is rejected
+        assert_eq!(
+            android.directories("../escape"),
+            Err(PlatformError::DirectoryUnavailable("invalid app_id"))
+        );
+    }
+
+    #[test]
+    fn mobile_clipboard_document_picker_and_share_bridges_roundtrip() {
+        use super::{
+            AppLifecycleState, BridgeClipboard, CallbackDocumentPicker, CallbackShareService,
+            ClipboardService, DocumentFilter, DocumentPicker, InMemoryClipboard,
+            MemoryPressureLevel, NetworkConnectivity, NetworkTransport, PickedDocument,
+            SaveDocumentRequest, SaveDocumentResult, SharePayload, ShareService,
+            SoftKeyboardMetrics,
+        };
+        use std::sync::{Arc, Mutex};
+
+        let mem_clip = InMemoryClipboard::new();
+        assert_eq!(mem_clip.read_text().expect("empty clip"), None);
+        mem_clip.write_text("ssh-ed25519 AAAA").expect("write clip");
+        assert_eq!(
+            mem_clip.read_text().expect("read clip").as_deref(),
+            Some("ssh-ed25519 AAAA")
+        );
+
+        let backing = Arc::new(Mutex::new(None::<String>));
+        let r_buf = Arc::clone(&backing);
+        let w_buf = Arc::clone(&backing);
+        let bridge_clip = BridgeClipboard::new(
+            Arc::new(move || Ok(r_buf.lock().expect("lock").clone())),
+            Arc::new(move |text| {
+                *w_buf.lock().expect("lock") = Some(text.to_owned());
+                Ok(())
+            }),
+        );
+        bridge_clip.write_text("hello-mobile").expect("bridge write");
+        assert_eq!(
+            bridge_clip.read_text().expect("bridge read").as_deref(),
+            Some("hello-mobile")
+        );
+
+        let picker = CallbackDocumentPicker::new(
+            Arc::new(|filter| {
+                assert!(filter.extensions.iter().any(|e| e == "sshx"));
+                Ok(Some(PickedDocument {
+                    display_name: "backup.sshx".to_owned(),
+                    mime_type: Some("application/octet-stream".to_owned()),
+                    source_uri: Some("content://docs/1".to_owned()),
+                    bytes: b"PK\x03\x04test".to_vec(),
+                }))
+            }),
+            Arc::new(|req| {
+                Ok(Some(SaveDocumentResult {
+                    display_name: req.suggested_name.clone(),
+                    destination_uri: Some("content://docs/2".to_owned()),
+                    bytes_written: req.bytes.len(),
+                }))
+            }),
+        );
+        let opened = picker
+            .pick_open(&DocumentFilter::sshx_backup())
+            .expect("open")
+            .expect("picked");
+        assert_eq!(opened.display_name, "backup.sshx");
+        let saved = picker
+            .pick_save(&SaveDocumentRequest {
+                suggested_name: "export.sshx".to_owned(),
+                mime_type: "application/octet-stream".to_owned(),
+                bytes: vec![1, 2, 3, 4],
+            })
+            .expect("save")
+            .expect("saved");
+        assert_eq!(saved.bytes_written, 4);
+
+        let shared_name = Arc::new(Mutex::new(String::new()));
+        let share_ref = Arc::clone(&shared_name);
+        let share = CallbackShareService::new(Arc::new(move |payload| {
+            *share_ref.lock().expect("lock") = payload.file_name.clone();
+            Ok(())
+        }));
+        assert!(share.is_supported());
+        share
+            .share_file(&SharePayload {
+                title: "Terbax Backup".to_owned(),
+                file_name: "terbax.sshx".to_owned(),
+                mime_type: "application/octet-stream".to_owned(),
+                bytes: vec![9, 8, 7],
+            })
+            .expect("share");
+        assert_eq!(*shared_name.lock().expect("lock"), "terbax.sshx");
+
+        assert!(AppLifecycleState::Background.should_pause_rendering());
+        assert!(AppLifecycleState::ScreenLocked.should_pause_rendering());
+        assert!(!AppLifecycleState::Foreground.should_pause_rendering());
+        assert!(!NetworkConnectivity::Offline.is_online());
+        assert!(
+            NetworkConnectivity::Online {
+                transport: NetworkTransport::Wifi,
+                metered: false,
+            }
+            .is_online()
+        );
+        assert!(MemoryPressureLevel::Critical > MemoryPressureLevel::Moderate);
+        let kb = SoftKeyboardMetrics {
+            visible: true,
+            height_dp: 290.0,
+            safe_bottom_inset_dp: 34.0,
+        };
+        assert!((kb.effective_bottom_inset_dp() - 290.0).abs() < f32::EPSILON);
     }
 
     #[test]

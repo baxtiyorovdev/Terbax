@@ -1,0 +1,531 @@
+import { Theme } from "theme.slint";
+import { MobileHostItem, MobileGroupItem, MobileKeyItem } from "../mobile_models.slint";
+import {
+    MobileButton,
+    MobileCard,
+    MobileChip,
+    MobilePalette,
+    MobileSectionHeader,
+    MobileTextField,
+} from "../components/mobile_kit.slint";
+
+export component MobileHostsPage inherits VerticalLayout {
+    // 0 = Server List, 1 = Add / Edit Host Editor
+    in-out property <int> subview: 0;
+
+    in property <[MobileHostItem]> hosts: [];
+    in property <[MobileGroupItem]> groups: [];
+    in property <[MobileKeyItem]> keys: [];
+    in property <int> total-host-count: 0;
+    in property <string> active-group-filter-name: "";
+
+    in-out property <string> search-query: "";
+    // 0 = All, 1 = Favorites, 2 = Connected
+    in-out property <int> filter-mode: 0;
+
+    // Host editor form fields
+    in-out property <string> form-editing-id: "";
+    in-out property <string> form-name: "";
+    in-out property <string> form-hostname: "";
+    in-out property <string> form-port: "22";
+    in-out property <string> form-username: "";
+    // 0 = Password, 1 = SSH Key, 3 = Keyboard-Interactive
+    in-out property <int> form-auth-method: 1;
+    in-out property <string> form-password: "";
+    in property <bool> form-has-saved-password: false;
+    in-out property <bool> form-clear-saved-password: false;
+    in-out property <string> form-key-id: "";
+    in-out property <string> form-group-id: "";
+    in-out property <string> form-tags: "";
+    in-out property <string> form-notes: "";
+    in-out property <bool> form-favorite: false;
+    in-out property <string> form-error: "";
+
+    callback search-changed(string);
+    callback filter-changed(int);
+    callback clear-group-filter();
+    callback add-host-clicked();
+    callback quick-connect-clicked();
+    callback connect-host(string);
+    callback edit-host(string);
+    callback toggle-favorite(string);
+    callback delete-host(string);
+    callback save-host();
+    callback cancel-editor();
+
+    spacing: 0px;
+
+    // ========================================================================
+    // Subview 0: Responsive Mobile Server List
+    // ========================================================================
+    if root.subview == 0 : VerticalLayout {
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        MobileSectionHeader {
+            title: "Hosts";
+            subtitle: root.active-group-filter-name != ""
+                ? "Group: " + root.active-group-filter-name
+                : root.total-host-count + " saved server(s)";
+            action-label: "+ Add";
+            action-clicked => { root.add-host-clicked(); }
+        }
+
+        // Search & touch-friendly filter strip
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+
+            MobileTextField {
+                placeholder: "Search hosts, IP, username, or tag...";
+                text <=> root.search-query;
+                edited(val) => { root.search-changed(val); }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                MobileChip {
+                    label: "All";
+                    active: root.filter-mode == 0 && root.active-group-filter-name == "";
+                    clicked => { root.filter-changed(0); }
+                }
+
+                MobileChip {
+                    label: "Favorites";
+                    active: root.filter-mode == 1;
+                    clicked => { root.filter-changed(1); }
+                }
+
+                MobileChip {
+                    label: "Active";
+                    active: root.filter-mode == 2;
+                    clicked => { root.filter-changed(2); }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                MobileChip {
+                    label: "Quick";
+                    clicked => { root.quick-connect-clicked(); }
+                }
+            }
+
+            if root.active-group-filter-name != "" : HorizontalLayout {
+                spacing: 8px;
+
+                MobileChip {
+                    label: "Group: " + root.active-group-filter-name + " ×";
+                    active: true;
+                    clicked => { root.clear-group-filter(); }
+                }
+            }
+        }
+
+        // Scrollable touch-friendly host list
+        Flickable {
+            vertical-stretch: 1;
+            viewport-height: list-col.preferred-height;
+
+            list-col := VerticalLayout {
+                width: parent.width;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-bottom: 20px;
+                spacing: 10px;
+                alignment: start;
+
+                if root.hosts.length == 0 : MobileCard {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+                        alignment: center;
+
+                        Text {
+                            text: "No SSH hosts found";
+                            color: Theme.text-primary;
+                            font-size: Theme.font-lg;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: "Add a server profile or connect quickly with Quick Connect.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Add Host";
+                                variant: "primary";
+                                clicked => { root.add-host-clicked(); }
+                            }
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Quick Connect";
+                                variant: "secondary";
+                                clicked => { root.quick-connect-clicked(); }
+                            }
+                        }
+                    }
+                }
+
+                for host in root.hosts : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+
+                            // Tap area on host header opens editor
+                            Rectangle {
+                                horizontal-stretch: 1;
+
+                                TouchArea {
+                                    clicked => { root.edit-host(host.id); }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+
+                                        Rectangle {
+                                            width: 9px;
+                                            height: 9px;
+                                            y: (parent.height - self.height) / 2;
+                                            border-radius: 4.5px;
+                                            background: MobilePalette.status-color(host.status);
+                                        }
+
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: host.name;
+                                            color: Theme.text-primary;
+                                            font-size: Theme.font-lg;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: host.username + "@" + host.hostname + ":" + host.port;
+                                        color: Theme.text-secondary;
+                                        font-family: Theme.font-mono;
+                                        font-size: Theme.font-sm;
+                                        overflow: elide;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+
+                                        Text {
+                                            text: host.auth-label;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                        }
+
+                                        if host.group-name != "" : Text {
+                                            text: "· " + host.group-name;
+                                            color: Theme.accent-text;
+                                            font-size: Theme.font-xs;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+
+                                        if host.status != 0 : Text {
+                                            text: "· " + host.status-label;
+                                            color: MobilePalette.status-text(host.status);
+                                            font-size: Theme.font-xs;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Favorite star touch target (44x44)
+                            Rectangle {
+                                width: 44px;
+                                height: 44px;
+                                border-radius: Theme.radius-md;
+                                background: fav-touch.pressed ? Theme.bg-active : transparent;
+
+                                fav-touch := TouchArea {
+                                    clicked => { root.toggle-favorite(host.id); }
+                                }
+
+                                Text {
+                                    text: host.favorite ? "★" : "☆";
+                                    color: host.favorite ? Theme.star-active : Theme.text-muted;
+                                    font-size: 20px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Touch action row
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MobileButton {
+                                horizontal-stretch: 2;
+                                label: host.status == 1 ? "Open Terminal" : "Connect";
+                                variant: "primary";
+                                compact: true;
+                                clicked => { root.connect-host(host.id); }
+                            }
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Edit";
+                                variant: "secondary";
+                                compact: true;
+                                clicked => { root.edit-host(host.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Subview 1: Mobile Host Editor
+    // ========================================================================
+    if root.subview == 1 : VerticalLayout {
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        MobileSectionHeader {
+            title: root.form-editing-id == "" ? "New Host" : "Edit Host";
+            back-label: "← Back";
+            action-label: "Save";
+            back-clicked => { root.cancel-editor(); }
+            action-clicked => { root.save-host(); }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            viewport-height: editor-col.preferred-height;
+
+            editor-col := VerticalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 14px;
+                alignment: start;
+
+                if root.form-error != "" : Rectangle {
+                    border-radius: Theme.radius-md;
+                    background: Theme.status-error-soft;
+                    border-width: 1px;
+                    border-color: Theme.status-error-border;
+
+                    HorizontalLayout {
+                        padding: 12px;
+                        Text {
+                            text: root.form-error;
+                            color: Theme.status-error;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                MobileTextField {
+                    label: "Display Name";
+                    placeholder: "prod-web-01";
+                    text <=> root.form-name;
+                }
+
+                MobileTextField {
+                    label: "Hostname / IP";
+                    placeholder: "10.0.1.15 or server.example.com";
+                    mono: true;
+                    text <=> root.form-hostname;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    MobileTextField {
+                        horizontal-stretch: 2;
+                        label: "Username";
+                        placeholder: "ubuntu";
+                        mono: true;
+                        text <=> root.form-username;
+                    }
+
+                    MobileTextField {
+                        horizontal-stretch: 1;
+                        label: "Port";
+                        placeholder: "22";
+                        mono: true;
+                        text <=> root.form-port;
+                    }
+                }
+
+                // Authentication method selector
+                VerticalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Authentication";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        font-weight: 500;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        MobileChip {
+                            horizontal-stretch: 1;
+                            label: "SSH Key";
+                            active: root.form-auth-method == 1;
+                            clicked => { root.form-auth-method = 1; }
+                        }
+
+                        MobileChip {
+                            horizontal-stretch: 1;
+                            label: "Password";
+                            active: root.form-auth-method == 0;
+                            clicked => { root.form-auth-method = 0; }
+                        }
+
+                        MobileChip {
+                            horizontal-stretch: 1;
+                            label: "Prompt";
+                            active: root.form-auth-method == 3;
+                            clicked => { root.form-auth-method = 3; }
+                        }
+                    }
+                }
+
+                // Key picker when SSH Key auth selected
+                if root.form-auth-method == 1 : VerticalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Managed SSH Key (stored in OS Keystore / Keychain)";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        font-weight: 500;
+                    }
+
+                    if root.keys.length == 0 : Text {
+                        text: "No SSH keys yet. Generate or import a key in the Keys tab.";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
+
+                    for key in root.keys : MobileChip {
+                        label: key.name + " (" + key.algorithm + ")";
+                        active: root.form-key-id == key.id;
+                        clicked => { root.form-key-id = key.id; }
+                    }
+                }
+
+                // Password field when Password auth selected
+                if root.form-auth-method == 0 : VerticalLayout {
+                    spacing: 8px;
+
+                    MobileTextField {
+                        label: root.form-has-saved-password
+                            ? "Password (saved securely; leave blank to keep)"
+                            : "Password (optional; saved in OS secure storage)";
+                        placeholder: "••••••••";
+                        password: true;
+                        text <=> root.form-password;
+                    }
+
+                    if root.form-has-saved-password : MobileChip {
+                        label: root.form-clear-saved-password
+                            ? "Will clear saved password on Save"
+                            : "Clear saved password";
+                        danger: root.form-clear-saved-password;
+                        clicked => { root.form-clear-saved-password = !root.form-clear-saved-password; }
+                    }
+                }
+
+                // Group picker
+                if root.groups.length > 0 : VerticalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Group";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        font-weight: 500;
+                    }
+
+                    MobileChip {
+                        label: "None";
+                        active: root.form-group-id == "";
+                        clicked => { root.form-group-id = ""; }
+                    }
+
+                    for grp in root.groups : MobileChip {
+                        label: grp.name;
+                        active: root.form-group-id == grp.id;
+                        clicked => { root.form-group-id = grp.id; }
+                    }
+                }
+
+                MobileTextField {
+                    label: "Tags (comma-separated)";
+                    placeholder: "prod, eu-west, web";
+                    text <=> root.form-tags;
+                }
+
+                MobileTextField {
+                    label: "Notes";
+                    placeholder: "Optional maintenance notes";
+                    text <=> root.form-notes;
+                }
+
+                MobileChip {
+                    label: root.form-favorite ? "★ Favorite Host" : "☆ Mark as Favorite";
+                    active: root.form-favorite;
+                    clicked => { root.form-favorite = !root.form-favorite; }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    padding-top: 6px;
+
+                    MobileButton {
+                        horizontal-stretch: 1;
+                        label: "Cancel";
+                        variant: "secondary";
+                        clicked => { root.cancel-editor(); }
+                    }
+
+                    MobileButton {
+                        horizontal-stretch: 2;
+                        label: "Save Host";
+                        variant: "primary";
+                        clicked => { root.save-host(); }
+                    }
+                }
+
+                if root.form-editing-id != "" : MobileButton {
+                    label: "Delete Host";
+                    variant: "danger";
+                    clicked => { root.delete-host(root.form-editing-id); }
+                }
+            }
+        }
+    }
+}

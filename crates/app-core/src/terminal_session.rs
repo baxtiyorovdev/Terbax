@@ -55,6 +55,9 @@ pub enum TerminalSessionStatus {
     Reconnecting(u32),
     /// Remote shell exited with a process exit status code.
     Exited(u32),
+    /// Connection was interrupted by OS suspension, screen lock, or network change
+    /// and awaits explicit user reconnection.
+    Interrupted(String),
     /// Disconnected cleanly or closed by remote peer.
     Disconnected,
     /// Failed with a human-readable error message.
@@ -62,7 +65,7 @@ pub enum TerminalSessionStatus {
 }
 
 impl TerminalSessionStatus {
-    /// Maps status to UI indicator code: `0` = offline, `1` = online, `2` = connecting, `3` = error.
+    /// Maps status to UI indicator code: `0` = offline, `1` = online, `2` = connecting, `3` = error/interrupted.
     #[must_use]
     pub const fn ui_status_code(&self) -> i32 {
         match self {
@@ -71,7 +74,7 @@ impl TerminalSessionStatus {
             | Self::VerifyingHostKey
             | Self::Authenticating
             | Self::Reconnecting(_) => 2,
-            Self::Error(_) => 3,
+            Self::Error(_) | Self::Interrupted(_) => 3,
             Self::Disconnected | Self::Exited(_) => 0,
         }
     }
@@ -86,6 +89,7 @@ impl TerminalSessionStatus {
             Self::Connected => "Connected".to_owned(),
             Self::Reconnecting(n) => format!("Reconnecting (#{n})"),
             Self::Exited(code) => format!("Exited ({code})"),
+            Self::Interrupted(reason) => format!("Interrupted: {reason}"),
             Self::Disconnected => "Disconnected".to_owned(),
             Self::Error(msg) => format!("Error: {msg}"),
         }
@@ -159,6 +163,8 @@ pub struct InteractiveTerminalSession {
     status: Arc<StdRwLock<TerminalSessionStatus>>,
     cmd_tx: mpsc::Sender<TerminalSessionCommand>,
     update_pending: Arc<AtomicBool>,
+    render_paused: Arc<AtomicBool>,
+    dirty_while_paused: Arc<AtomicBool>,
     notify: Option<TerminalNotifyFn>,
 }
 
@@ -205,6 +211,8 @@ impl InteractiveTerminalSession {
         let status = Arc::new(StdRwLock::new(initial_status));
         let (cmd_tx, cmd_rx) = mpsc::channel(TERMINAL_CMD_CHANNEL_CAPACITY);
         let update_pending = Arc::new(AtomicBool::new(false));
+        let render_paused = Arc::new(AtomicBool::new(false));
+        let dirty_while_paused = Arc::new(AtomicBool::new(false));
 
         let session = Arc::new(Self {
             id: id.clone(),
@@ -216,6 +224,8 @@ impl InteractiveTerminalSession {
             status: Arc::clone(&status),
             cmd_tx,
             update_pending: Arc::clone(&update_pending),
+            render_paused: Arc::clone(&render_paused),
+            dirty_while_paused: Arc::clone(&dirty_while_paused),
             notify: notify.clone(),
         });
 
@@ -225,6 +235,8 @@ impl InteractiveTerminalSession {
             terminal,
             status,
             update_pending,
+            render_paused,
+            dirty_while_paused,
             notify,
         };
         runtime.spawn(async move {
@@ -442,6 +454,28 @@ impl InteractiveTerminalSession {
             .and_then(|term| term.selected_text())
     }
 
+    /// Pauses or resumes UI redraw wakeups for this session (used on mobile when
+    /// backgrounded, screen-locked, or viewing another tab to avoid wasted redraws).
+    pub fn set_rendering_paused(&self, paused: bool) {
+        let was_paused = self.render_paused.swap(paused, Ordering::AcqRel);
+        if was_paused && !paused && self.dirty_while_paused.swap(false, Ordering::AcqRel) {
+            self.trigger_notify();
+        }
+    }
+
+    /// Transitions the session into an explicit interrupted state (e.g. after mobile OS
+    /// suspension or network loss), disconnecting any stalled socket while keeping the
+    /// terminal viewport readable and ready for safe user-initiated reconnection.
+    pub fn mark_interrupted(&self, reason: impl Into<String>) {
+        let reason_str = reason.into();
+        self.ssh_session.cancel();
+        let _ = self.cmd_tx.try_send(TerminalSessionCommand::Disconnect);
+        if let Ok(mut guard) = self.status.write() {
+            *guard = TerminalSessionStatus::Interrupted(reason_str);
+        }
+        self.trigger_notify();
+    }
+
     /// Requests asynchronous reconnection + fresh PTY shell allocation on this tab.
     pub fn reconnect(&self) {
         let _ = self.cmd_tx.try_send(TerminalSessionCommand::Reconnect);
@@ -478,6 +512,10 @@ impl InteractiveTerminalSession {
     }
 
     fn trigger_notify(&self) {
+        if self.render_paused.load(Ordering::Acquire) {
+            self.dirty_while_paused.store(true, Ordering::Release);
+            return;
+        }
         if let Some(notify) = &self.notify
             && !self.update_pending.swap(true, Ordering::AcqRel)
         {
@@ -492,6 +530,8 @@ struct SessionLoopContext {
     terminal: Arc<StdMutex<VtTerminal>>,
     status: Arc<StdRwLock<TerminalSessionStatus>>,
     update_pending: Arc<AtomicBool>,
+    render_paused: Arc<AtomicBool>,
+    dirty_while_paused: Arc<AtomicBool>,
     notify: Option<TerminalNotifyFn>,
 }
 
@@ -501,12 +541,22 @@ impl SessionLoopContext {
             if *guard == new_status {
                 return;
             }
+            // Preserve a more specific mobile interruption reason when background disconnect completes.
+            if matches!(*guard, TerminalSessionStatus::Interrupted(_))
+                && matches!(new_status, TerminalSessionStatus::Disconnected)
+            {
+                return;
+            }
             *guard = new_status;
         }
         self.notify_ui();
     }
 
     fn notify_ui(&self) {
+        if self.render_paused.load(Ordering::Acquire) {
+            self.dirty_while_paused.store(true, Ordering::Release);
+            return;
+        }
         if let Some(notify) = &self.notify
             && !self.update_pending.swap(true, Ordering::AcqRel)
         {
@@ -1033,6 +1083,63 @@ impl TerminalSessionManager {
         for session in &self.sessions {
             session.set_scrollback_limit(limit);
         }
+    }
+
+    /// Pauses or resumes UI redraw wakeups across all open terminal tabs.
+    pub fn set_rendering_paused(&self, paused: bool) {
+        for session in &self.sessions {
+            session.set_rendering_paused(paused);
+        }
+    }
+
+    /// Trims scrollback buffers for memory optimization, giving the active tab `active_limit`
+    /// lines and inactive background tabs `inactive_limit` lines.
+    pub fn trim_scrollback(&self, active_limit: usize, inactive_limit: usize) {
+        for (idx, session) in self.sessions.iter().enumerate() {
+            let cap = if idx == self.active_index {
+                active_limit
+            } else {
+                inactive_limit
+            };
+            session.set_scrollback_limit(cap);
+        }
+    }
+
+    /// Closes and removes inactive (disconnected/exited/errored) non-active tabs so mobile
+    /// devices do not retain unused sessions in memory. Returns the number of pruned tabs.
+    pub fn prune_inactive_sessions(&mut self) -> usize {
+        if self.sessions.len() <= 1 {
+            return 0;
+        }
+        let active_id = self.active_session().map(|s| s.id().clone());
+        let before = self.sessions.len();
+        self.sessions.retain(|s| {
+            let keep = Some(s.id()) == active_id.as_ref() || s.status().is_active();
+            if !keep {
+                s.close();
+            }
+            keep
+        });
+        if let Some(id) = active_id
+            && let Some(pos) = self.sessions.iter().position(|s| s.id() == &id)
+        {
+            self.active_index = pos;
+        } else if self.active_index >= self.sessions.len() {
+            self.active_index = self.sessions.len().saturating_sub(1);
+        }
+        before.saturating_sub(self.sessions.len())
+    }
+
+    /// Marks all currently active/connecting sessions as interrupted with `reason`.
+    pub fn mark_all_active_interrupted(&self, reason: &str) -> usize {
+        let mut count = 0;
+        for session in &self.sessions {
+            if session.status().is_active() {
+                session.mark_interrupted(reason);
+                count += 1;
+            }
+        }
+        count
     }
 
     /// Returns summaries of all open terminal tabs in tab-bar order.
