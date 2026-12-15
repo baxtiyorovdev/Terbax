@@ -21,16 +21,21 @@ use crate::SshError;
 use std::fmt;
 use std::io;
 use std::pin::Pin;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tokio::io::AsyncReadExt;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 /// Maximum length in bytes of a `ProxyCommand` template string.
 pub const MAX_PROXY_COMMAND_LEN: usize = 2048;
 
 /// Maximum stderr bytes retained from a proxy process for failure diagnostics.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_PROXY_STDERR_BYTES: usize = 4096;
 
 /// Windows process creation flag preventing a flashing console window (`CREATE_NO_WINDOW`).
@@ -178,6 +183,7 @@ pub(crate) struct ProxyStderrBuffer {
 }
 
 impl ProxyStderrBuffer {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn new() -> Self {
         Self {
             bytes: Arc::new(StdMutex::new(Vec::new())),
@@ -200,12 +206,14 @@ impl ProxyStderrBuffer {
 }
 
 /// Bidirectional SSH transport stream backed by a spawned `ProxyCommand` child process.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) struct ProxyCommandStream {
     stdin: ChildStdin,
     stdout: ChildStdout,
     child: Child,
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl fmt::Debug for ProxyCommandStream {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProxyCommandStream")
@@ -214,12 +222,14 @@ impl fmt::Debug for ProxyCommandStream {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl Drop for ProxyCommandStream {
     fn drop(&mut self) {
         let _ = self.child.start_kill();
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl AsyncRead for ProxyCommandStream {
     fn poll_read(
         mut self: Pin<&mut Self>,
@@ -230,6 +240,7 @@ impl AsyncRead for ProxyCommandStream {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl AsyncWrite for ProxyCommandStream {
     fn poll_write(
         mut self: Pin<&mut Self>,
@@ -248,8 +259,51 @@ impl AsyncWrite for ProxyCommandStream {
     }
 }
 
+/// Mobile placeholder stream type (never constructed; `spawn_proxy_command` returns an error
+/// because Android/iOS sandboxes do not support arbitrary shell `ProxyCommand` subprocesses).
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[derive(Debug)]
+pub(crate) struct ProxyCommandStream;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl AsyncRead for ProxyCommandStream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        _buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Poll::Ready(Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "ProxyCommand is not supported on mobile platforms",
+        )))
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl AsyncWrite for ProxyCommandStream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        _buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Poll::Ready(Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "ProxyCommand is not supported on mobile platforms",
+        )))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
 /// Spawns `template` (with `%h`, `%p`, `%r`, `%%` expanded) and returns its stdio stream
 /// along with a bounded stderr diagnostic buffer.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn spawn_proxy_command(
     template: &str,
     hostname: &str,
@@ -307,7 +361,20 @@ pub(crate) fn spawn_proxy_command(
     ))
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn spawn_proxy_command(
+    template: &str,
+    hostname: &str,
+    port: u16,
+    username: &str,
+) -> Result<(ProxyCommandStream, ProxyStderrBuffer), SshError> {
+    let _ = expand_proxy_command(template, hostname, port, username)?;
+    Err(SshError::ProxyCommandFailed(
+        "ProxyCommand external subprocesses are not supported on Android/iOS; configure ProxyJump (jump hosts) instead".to_owned(),
+    ))
+}
+
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
 fn build_shell_command(expanded: &str) -> Command {
     let mut cmd = Command::new("/bin/sh");
     cmd.arg("-c").arg(expanded);

@@ -2,7 +2,7 @@
 
 Lightweight, cross-platform SSH client built in Rust with [Slint](https://slint.dev/).
 
-> **Current status:** server manager, SSH key manager, interactive terminal, SFTP, offline `.sshx` backups, and advanced SSH features (port forwarding, jump hosts, command snippets, per-server connection profiles) are implemented on desktop. See [ROADMAP.md](ROADMAP.md) and [SECURITY.md](SECURITY.md).
+> **Current status:** server manager, SSH key manager, interactive terminal, SFTP, offline `.sshx` backups, advanced SSH features (port forwarding, jump hosts, command snippets, per-server connection profiles), and Phase 11 Android & iOS mobile shells (`apps/mobile`) are implemented. See [ROADMAP.md](ROADMAP.md), [docs/MOBILE.md](docs/MOBILE.md), and [SECURITY.md](SECURITY.md).
 
 ## Workspace Layout
 
@@ -10,7 +10,8 @@ Lightweight, cross-platform SSH client built in Rust with [Slint](https://slint.
 .
 ├── Cargo.toml                 # Cargo workspace, shared dependencies, lints, build profiles
 ├── apps/
-│   └── desktop/               # Desktop Slint application shell (`terbax-desktop` -> `terbax`)
+│   ├── desktop/               # Desktop Slint application shell (`terbax-desktop` -> `terbax`)
+│   └── mobile/                # Android & iOS Slint mobile shell (`terbax-mobile`), Gradle & Xcode projects
 └── crates/
     ├── app-core/              # UI-independent application controller & service registry
     ├── backup/                # Offline .sshx backup export/import (encrypted, transactional restore)
@@ -74,3 +75,4 @@ cargo run --release -p terbax-desktop
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Crate boundaries, dependency graph, UI decoupling, build profile rationale, and Android/iOS readiness.
 - [ROADMAP.md](ROADMAP.md) — Phased implementation plan from Phase 1 foundation through desktop and mobile releases.
 - [docs/BACKUP_FORMAT.md](docs/BACKUP_FORMAT.md) — The `.sshx` backup format: container layout, versioning, encryption, validation, and restore semantics.
+- [docs/MOBILE.md](docs/MOBILE.md) — Android and iOS build requirements, signing, installation, lifecycle guarantees, and platform limitations.

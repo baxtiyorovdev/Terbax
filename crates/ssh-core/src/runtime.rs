@@ -30,9 +30,15 @@ impl SharedRuntime {
     /// Call this once during application startup and pass clones to any subsystems
     /// that require async execution.
     pub fn new() -> Result<Self, SshError> {
+        let (min_workers, max_workers) = if cfg!(any(target_os = "android", target_os = "ios")) {
+            // Keep background thread footprint minimal on mobile devices.
+            (1, 2)
+        } else {
+            (2, 4)
+        };
         let worker_threads = std::thread::available_parallelism()
-            .map(|n| n.get().clamp(2, 4))
-            .unwrap_or(2);
+            .map(|n| n.get().clamp(min_workers, max_workers))
+            .unwrap_or(min_workers);
         let runtime = Builder::new_multi_thread()
             .worker_threads(worker_threads)
             .thread_name("terbax-ssh-io")

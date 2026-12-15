@@ -16,6 +16,9 @@ ssh-keys.workspace = true
 storage.workspace = true
 terminal-core.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tokio = { workspace = true, features = ["process"] }
 
 [dev-dependencies]

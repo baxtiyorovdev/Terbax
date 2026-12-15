@@ -5,6 +5,8 @@
 //! cryptographic, or SSH crates directly.
 
 pub mod connection_profile;
+pub mod mobile_input;
+pub mod mobile_lifecycle;
 pub mod server_manager;
 pub mod sftp_browser;
 pub mod snippets;
@@ -15,6 +17,13 @@ pub use connection_profile::{
     ForwardingRuleInput, HostConnectionPlan, apply_profile_options, effective_auth_method,
     format_environment, forward_spec_from_rule, parse_environment_input,
     parse_forwarding_rule_input,
+};
+pub use mobile_input::{
+    MobileSpecialKey, MobileTerminalInputController, StickyModifierState,
+};
+pub use mobile_lifecycle::{
+    MOBILE_DEFAULT_MAX_SESSIONS, MOBILE_DEFAULT_SCROLLBACK_LIMIT, MOBILE_MAX_SCROLLBACK_LIMIT,
+    MobileLifecycleCoordinator, MobileLifecycleReport, MobileResourcePolicy,
 };
 pub use snippets::{
     CommandRiskAssessment, CommandRiskLevel, SnippetExecutionPlan, SnippetInput,
@@ -47,8 +56,8 @@ use backup::{
 use core::fmt;
 use crypto::SecretBytes;
 use platform::{
-    ClipboardService, EncryptedFileSecretStore, PlatformContext, PlatformError, PlatformKind,
-    SecretStoreBackend, SecureSecretStore,
+    ClipboardService, DocumentPicker, EncryptedFileSecretStore, PlatformContext, PlatformError,
+    PlatformKind, SecretStoreBackend, SecureSecretStore, ShareService,
 };
 use sftp_core::{SftpConfig, SftpError, SftpManager};
 use ssh_core::{
@@ -279,6 +288,10 @@ pub struct AppServices {
     pub encrypted_vault: Option<Arc<EncryptedFileSecretStore>>,
     /// Optional OS clipboard adapter.
     pub clipboard: Option<Arc<dyn ClipboardService>>,
+    /// Optional OS document picker (Android SAF / iOS UIDocumentPickerViewController).
+    pub document_picker: Option<Arc<dyn DocumentPicker>>,
+    /// Optional OS share sheet service (Android Intent.ACTION_SEND / iOS UIActivityViewController).
+    pub share_service: Option<Arc<dyn ShareService>>,
     /// SFTP manager multiplexing SFTP channels over live SSH sessions on the shared runtime.
     pub sftp: Option<Arc<SftpManager>>,
     /// Offline `.sshx` backup/restore service (configured for SQLite-backed storage).
@@ -342,6 +355,8 @@ impl AppServices {
             secret_store: None,
             encrypted_vault: None,
             clipboard: None,
+            document_picker: None,
+            share_service: None,
             sftp,
             backup: Some(backup),
         }
@@ -391,6 +406,8 @@ impl AppServices {
             secret_store: Some(secret_store),
             encrypted_vault: None,
             clipboard,
+            document_picker: None,
+            share_service: None,
             sftp,
             backup: Some(backup),
         }
@@ -442,9 +459,25 @@ impl AppServices {
             secret_store: None,
             encrypted_vault: None,
             clipboard: None,
+            document_picker: None,
+            share_service: None,
             sftp,
             backup: None,
         }
+    }
+
+    /// Attaches a platform [`DocumentPicker`] (Android SAF / iOS UIDocumentPickerViewController).
+    #[must_use]
+    pub fn with_document_picker(mut self, picker: Arc<dyn DocumentPicker>) -> Self {
+        self.document_picker = Some(picker);
+        self
+    }
+
+    /// Attaches a platform [`ShareService`] (Android Share Sheet / iOS UIActivityViewController).
+    #[must_use]
+    pub fn with_share_service(mut self, share: Arc<dyn ShareService>) -> Self {
+        self.share_service = Some(share);
+        self
     }
 
     /// Replaces the [`HostKeyPromptHandler`] used by the wired [`SshConnectionManager`]

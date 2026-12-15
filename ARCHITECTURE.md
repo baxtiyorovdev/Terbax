@@ -7,7 +7,7 @@ Terbax is structured as a multi-crate Cargo workspace that keeps **all business 
 ```text
 +----------------------------------------------------------------------+
 |                         UI / Platform Shells                         |
-|     apps/desktop (Slint)  |  apps/android (future)  |  apps/ios      |
+|     apps/desktop (Slint)  |       apps/mobile (Android & iOS)        |
 +----------------------------------------------------------------------+
                                    |
                                    v
@@ -51,6 +51,7 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
 | `crates/backup` | Offline `.sshx` backups: validated ZIP container, `TBX1`-encrypted payloads, export scopes with private-key consent, import preview/conflict planning, and atomic restore (`BackupService`, `BackupManager`, `RestoreStore`). Format spec: [docs/BACKUP_FORMAT.md](docs/BACKUP_FORMAT.md) | `crypto`, `platform`, `ssh-keys`, `storage` |
 | `crates/app-core` | UI-independent controller, navigation model, service registry (`AppServices`), and immutable view-model snapshots (`AppSnapshot`) | `backup`, `platform`, `sftp-core`, `ssh-core`, `ssh-keys`, `storage`, `terminal-core` |
 | `apps/desktop` | Thin Slint desktop binary (`terbax`) binding desktop platform services and UI callbacks to `app-core` | `app-core`, `platform`, `storage` |
+| `apps/mobile` | Shared Android (`cdylib` + `backend-android-activity-06` + JNI/Gradle) and iOS (`bin`/`staticlib` + `backend-winit`/Skia + Swift/Xcode) Slint mobile shell reusing the same Rust core | `app-core`, `backup`, `crypto`, `platform`, `ssh-core`, `ssh-keys`, `storage`, `terminal-core` |
 
 ## Interface Boundaries
 
@@ -75,15 +76,15 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
 - **Snippets** are stored by `SnippetRepository`; `app-core` classifies commands (`assess_command_risk`) and sends them to a terminal tab only through `AppController::execute_snippet`.
 - The desktop shell exposes them under Terminal → Snippets and Terminal → Profiles & Forwarding (`apps/desktop/src/advanced_adapter.rs`).
 
-## Preparing for Android and iOS
+## Android and iOS Mobile Architecture (Phase 11)
 
-The workspace is designed from Day 1 to add `apps/android` and `apps/ios` without refactoring core crates:
+`apps/mobile` reuses all core workspace crates with zero duplicated SSH protocol, key-management, or terminal logic. See [docs/MOBILE.md](docs/MOBILE.md) for full build, signing, and deployment instructions:
 
-- **Shared UI tokens & responsive layout:** `Theme` tokens and three responsive layout breakpoints (wide sidebar `>= 860px`, compact rail `600px..859px`, bottom navigation bar `< 600px`) can be promoted into a shared `ui/` directory or `crates/ui-common` crate once mobile targets are added.
+- **Shared tokens & fonts:** `apps/mobile/build.rs` includes `apps/desktop/ui` so mobile reuses `Theme` tokens and bundled `Inter` / `JetBrains Mono` fonts without duplicating binary assets.
 - **Target-specific platform adapters:**
-  - `apps/android`: Slint Android backend (`backend-android-activity-*`), `PlatformPaths` wired to Android `Context.filesDir`/`cacheDir`, and `SecretStore` backed by Android Keystore.
-  - `apps/ios`: Slint iOS backend (`backend-winit` / UIKit), `PlatformPaths` wired to App Group / Application Support directories, and `SecretStore` backed by iOS Keychain.
-- **No desktop-only crates in core:** None of `crates/*` depend on desktop windowing, X11/Win32 APIs, or native system-tray libraries.
+  - **Android (`apps/mobile/src/android_bridge.rs` + `apps/mobile/android/`):** Slint `backend-android-activity-06` (`android_main`), `AndroidPlatformPaths` (`Context.filesDir`/`cacheDir`), `AndroidKeystoreStore` (Android Keystore), JNI bridges for SAF Document Picker, Share Sheet, `ClipboardManager`, `ConnectivityManager`, `onTrimMemory`, screen lock, and IME insets.
+  - **iOS (`apps/mobile/src/ios_bridge.rs` + `apps/mobile/ios/`):** Slint `backend-winit` + Skia/Metal (`SlintWindowSceneDelegate`), `IosPlatformPaths` (`Application Support`/`Caches`), `IosKeychainStore` (Apple Data Protection Keychain), C/Swift bridges for `UIDocumentPickerViewController`, `UIActivityViewController`, `UIPasteboard`, `NWPathMonitor`, `UIApplication` lifecycle / protected-data screen lock, and keyboard frames.
+- **Mobile lifecycle & resource optimization (`crates/app-core/src/mobile_lifecycle.rs`):** Pauses terminal UI redraw wakeups when backgrounded/locked/off-screen, prunes idle sessions, caps mobile scrollback (trimming under OS memory warnings), and honestly marks OS-suspended or offline sessions as `Interrupted` with safe one-tap reconnect.
 
 ## Build Profile Rationale
 

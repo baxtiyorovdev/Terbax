@@ -62,6 +62,8 @@ jobs:
             packaging/linux/install-desktop.sh \
             packaging/linux/generate_gpg_key.sh \
             packaging/linux/sign_artifacts.sh \
-            packaging/windows/generate_cert.sh; do
+            packaging/windows/generate_cert.sh \
+            apps/mobile/android/build_android.sh \
+            apps/mobile/ios/build_for_ios_with_cargo.bash; do
             bash -n "${script}"
           done

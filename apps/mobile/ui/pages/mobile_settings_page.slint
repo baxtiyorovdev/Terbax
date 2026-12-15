@@ -1,0 +1,399 @@
+import { Theme } from "theme.slint";
+import {
+    MobileButton,
+    MobileCard,
+    MobileChip,
+    MobileSectionHeader,
+    MobileTextField,
+} from "../components/mobile_kit.slint";
+
+export component MobileSettingsPage inherits VerticalLayout {
+    in property <string> app-version: "0.1.0";
+    in property <string> platform-label: "Mobile";
+    in property <string> secret-store-label: "OS Keystore";
+    in property <bool> secret-store-available: true;
+    in property <bool> uses-encrypted-vault: false;
+    in property <string> network-label: "Online";
+    in property <string> memory-pressure-label: "Normal";
+    in property <int> active-session-count: 0;
+
+    in property <bool> dark-mode: true;
+    in property <int> terminal-font-size: 13;
+    in property <int> scrollback-limit: 1000;
+    in property <bool> keepalive-enabled: true;
+
+    // Backup export state (system file picker & share sheet)
+    in-out property <string> export-password: "";
+    in-out property <string> export-password-confirm: "";
+    in-out property <bool> export-include-private-keys: false;
+    in-out property <bool> export-risk-acknowledged: false;
+    in property <bool> share-sheet-supported: true;
+    in property <string> backup-status-message: "";
+    in property <bool> backup-status-error: false;
+
+    // Backup import state (.sshx picked via Android SAF / iOS Document Picker)
+    in property <string> picked-backup-name: "";
+    in property <bool> picked-backup-encrypted: false;
+    in-out property <string> import-password: "";
+    in property <string> import-preview-summary: "";
+    in property <bool> import-ready: false;
+
+    callback toggle-dark-mode();
+    callback font-size-delta(int);
+    callback set-scrollback-limit(int);
+    callback toggle-keepalive();
+    callback open-unlock-vault();
+    callback export-backup-to-picker();
+    callback share-backup-sheet();
+    callback pick-import-backup();
+    callback inspect-picked-backup();
+    callback restore-picked-backup();
+    callback prune-idle-sessions();
+
+    spacing: 0px;
+
+    MobileSectionHeader {
+        title: "Settings";
+        subtitle: root.platform-label + " · v" + root.app-version;
+    }
+
+    Flickable {
+        vertical-stretch: 1;
+        content-height: settings-col.preferred-height;
+
+        settings-col := VerticalLayout {
+            width: parent.width;
+            padding: 12px;
+            spacing: 12px;
+            alignment: start;
+
+            // Appearance & Terminal Preferences
+            MobileCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "Terminal & Display";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-lg;
+                        font-weight: 700;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Appearance";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-subheading;
+                            vertical-alignment: center;
+                        }
+
+                        MobileChip {
+                            label: root.dark-mode ? "Dark Mode" : "Light Mode";
+                            active: true;
+                            clicked => { root.toggle-dark-mode(); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Terminal Font Size";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-subheading;
+                            vertical-alignment: center;
+                        }
+
+                        MobileButton {
+                            label: "−";
+                            compact: true;
+                            clicked => { root.font-size-delta(-1); }
+                        }
+
+                        Text {
+                            text: root.terminal-font-size + "px";
+                            color: Theme.text-primary;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.font-subheading;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+
+                        MobileButton {
+                            label: "+";
+                            compact: true;
+                            clicked => { root.font-size-delta(1); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+
+                        Text {
+                            text: "Mobile Scrollback Limit (memory-bounded)";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MobileChip {
+                                horizontal-stretch: 1;
+                                label: "500";
+                                active: root.scrollback-limit == 500;
+                                clicked => { root.set-scrollback-limit(500); }
+                            }
+
+                            MobileChip {
+                                horizontal-stretch: 1;
+                                label: "1000";
+                                active: root.scrollback-limit == 1000;
+                                clicked => { root.set-scrollback-limit(1000); }
+                            }
+
+                            MobileChip {
+                                horizontal-stretch: 1;
+                                label: "2000";
+                                active: root.scrollback-limit == 2000;
+                                clicked => { root.set-scrollback-limit(2000); }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "SSH Keepalive Probes";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-subheading;
+                            vertical-alignment: center;
+                        }
+
+                        MobileChip {
+                            label: root.keepalive-enabled ? "Enabled (30s)" : "Disabled";
+                            active: root.keepalive-enabled;
+                            clicked => { root.toggle-keepalive(); }
+                        }
+                    }
+                }
+            }
+
+            // Secure Storage Card
+            MobileCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+
+                    Text {
+                        text: "Secure Storage";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-lg;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: "Backend: " + root.secret-store-label;
+                        color: root.secret-store-available ? Theme.status-online-text : Theme.status-connecting-text;
+                        font-size: Theme.font-sm;
+                        font-weight: 600;
+                    }
+
+                    Text {
+                        text: "Private SSH keys and saved passwords are stored exclusively in Android Keystore / iOS Keychain (or an explicitly unlocked Argon2id + XChaCha20-Poly1305 vault) — never in ordinary preferences.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+
+                    if !root.secret-store-available && root.uses-encrypted-vault : MobileButton {
+                        label: "Unlock Encrypted Vault";
+                        variant: "primary";
+                        clicked => { root.open-unlock-vault(); }
+                    }
+                }
+            }
+
+            // Import / Export Encrypted .sshx Backups (System File Picker & Share Sheet)
+            MobileCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "Import / Export (.sshx)";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-lg;
+                        font-weight: 700;
+                    }
+
+                    if root.backup-status-message != "" : Rectangle {
+                        border-radius: Theme.radius-md;
+                        background: root.backup-status-error ? Theme.status-error-soft : Theme.status-online-soft;
+                        border-width: 1px;
+                        border-color: root.backup-status-error ? Theme.status-error-border : Theme.status-online;
+
+                        HorizontalLayout {
+                            padding: 10px;
+                            Text {
+                                text: root.backup-status-message;
+                                color: root.backup-status-error ? Theme.status-error : Theme.status-online-text;
+                                font-size: Theme.font-sm;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Export Encrypted Backup";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-subheading;
+                        font-weight: 600;
+                    }
+
+                    MobileTextField {
+                        label: "Backup Encryption Password (min 8 chars)";
+                        placeholder: "Strong backup passphrase";
+                        password: true;
+                        text <=> root.export-password;
+                    }
+
+                    MobileTextField {
+                        label: "Confirm Password";
+                        placeholder: "Repeat passphrase";
+                        password: true;
+                        text <=> root.export-password-confirm;
+                    }
+
+                    MobileChip {
+                        label: root.export-include-private-keys
+                            ? "✓ Include Encrypted Private Keys"
+                            : "Include Private Keys (Off)";
+                        active: root.export-include-private-keys;
+                        clicked => { root.export-include-private-keys = !root.export-include-private-keys; }
+                    }
+
+                    if root.export-include-private-keys : MobileChip {
+                        label: root.export-risk-acknowledged
+                            ? "✓ I understand private key export risks"
+                            : "Tap to confirm private key export";
+                        danger: !root.export-risk-acknowledged;
+                        active: root.export-risk-acknowledged;
+                        clicked => { root.export-risk-acknowledged = !root.export-risk-acknowledged; }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        MobileButton {
+                            horizontal-stretch: 1;
+                            label: "Save .sshx";
+                            variant: "primary";
+                            clicked => { root.export-backup-to-picker(); }
+                        }
+
+                        if root.share-sheet-supported : MobileButton {
+                            horizontal-stretch: 1;
+                            label: "Share Backup";
+                            variant: "secondary";
+                            clicked => { root.share-backup-sheet(); }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                    Text {
+                        text: "Import .sshx Archive";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-subheading;
+                        font-weight: 600;
+                    }
+
+                    MobileButton {
+                        label: root.picked-backup-name == ""
+                            ? "Pick .sshx File (System Picker)"
+                            : "Picked: " + root.picked-backup-name;
+                        variant: "secondary";
+                        clicked => { root.pick-import-backup(); }
+                    }
+
+                    if root.picked-backup-name != "" && root.picked-backup-encrypted : MobileTextField {
+                        label: "Archive Password";
+                        placeholder: "Enter .sshx backup password";
+                        password: true;
+                        text <=> root.import-password;
+                    }
+
+                    if root.picked-backup-name != "" : HorizontalLayout {
+                        spacing: 8px;
+
+                        MobileButton {
+                            horizontal-stretch: 1;
+                            label: "Preview";
+                            variant: "secondary";
+                            clicked => { root.inspect-picked-backup(); }
+                        }
+
+                        if root.import-ready : MobileButton {
+                            horizontal-stretch: 1;
+                            label: "Restore";
+                            variant: "primary";
+                            clicked => { root.restore-picked-backup(); }
+                        }
+                    }
+
+                    if root.import-preview-summary != "" : Text {
+                        text: root.import-preview-summary;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Mobile Lifecycle & Resource Diagnostics
+            MobileCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+
+                    Text {
+                        text: "Mobile Lifecycle & Resources";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-lg;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: "Network: " + root.network-label + " · Memory: " + root.memory-pressure-label + " · Sessions: " + root.active-session-count;
+                        color: Theme.text-secondary;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "Android and iOS suspend background apps to save battery. SSH sessions cannot be guaranteed persistent while suspended; interrupted sessions clearly display their state with one-tap Reconnect.";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+
+                    MobileButton {
+                        label: "Close Idle / Disconnected Sessions";
+                        variant: "secondary";
+                        compact: true;
+                        clicked => { root.prune-idle-sessions(); }
+                    }
+                }
+            }
+        }
+    }
+}

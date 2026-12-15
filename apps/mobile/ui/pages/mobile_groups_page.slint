@@ -1,0 +1,232 @@
+import { Theme } from "theme.slint";
+import { MobileGroupItem } from "../mobile_models.slint";
+import {
+    MobileButton,
+    MobileCard,
+    MobileSectionHeader,
+    MobileTextField,
+} from "../components/mobile_kit.slint";
+
+export component MobileGroupsPage inherits VerticalLayout {
+    // 0 = Group list, 1 = Create / Edit group
+    in-out property <int> subview: 0;
+    in property <[MobileGroupItem]> groups: [];
+    in property <int> unassigned-host-count: 0;
+
+    in-out property <string> form-editing-id: "";
+    in-out property <string> form-name: "";
+    in-out property <string> form-description: "";
+    in-out property <string> form-error: "";
+
+    callback open-group-hosts(string, string);
+    callback create-group-clicked();
+    callback edit-group-clicked(string);
+    callback save-group();
+    callback delete-group(string);
+    callback cancel-editor();
+
+    spacing: 0px;
+
+    if root.subview == 0 : VerticalLayout {
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        MobileSectionHeader {
+            title: "Groups";
+            subtitle: root.groups.length + " group(s) · " + root.unassigned-host-count + " unassigned";
+            action-label: "+ New";
+            action-clicked => { root.create-group-clicked(); }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-height: groups-col.preferred-height;
+
+            groups-col := VerticalLayout {
+                width: parent.width;
+                padding: 12px;
+                spacing: 10px;
+                alignment: start;
+
+                if root.groups.length == 0 : MobileCard {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+
+                        Text {
+                            text: "No host groups yet";
+                            color: Theme.text-primary;
+                            font-size: Theme.font-lg;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: "Organize servers by environment (Production, Staging, Homelab) for quick mobile filtering.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+
+                        MobileButton {
+                            label: "Create Group";
+                            variant: "primary";
+                            clicked => { root.create-group-clicked(); }
+                        }
+                    }
+                }
+
+                for grp in root.groups : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        Rectangle {
+                            TouchArea {
+                                clicked => { root.open-group-hosts(grp.id, grp.name); }
+                            }
+
+                            VerticalLayout {
+                                spacing: 4px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: grp.name;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-lg;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: grp.host-count + " hosts";
+                                        color: Theme.accent-text;
+                                        font-size: Theme.font-sm;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                if grp.description != "" : Text {
+                                    text: grp.description;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    wrap: word-wrap;
+                                }
+
+                                if grp.online-count > 0 : Text {
+                                    text: grp.online-count + " active session(s)";
+                                    color: Theme.status-online-text;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MobileButton {
+                                horizontal-stretch: 2;
+                                label: "View Hosts";
+                                variant: "secondary";
+                                compact: true;
+                                clicked => { root.open-group-hosts(grp.id, grp.name); }
+                            }
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Edit";
+                                variant: "ghost";
+                                compact: true;
+                                clicked => { root.edit-group-clicked(grp.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.subview == 1 : VerticalLayout {
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        MobileSectionHeader {
+            title: root.form-editing-id == "" ? "New Group" : "Edit Group";
+            back-label: "← Back";
+            action-label: "Save";
+            back-clicked => { root.cancel-editor(); }
+            action-clicked => { root.save-group(); }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-height: group-form.preferred-height;
+
+            group-form := VerticalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 14px;
+                alignment: start;
+
+                if root.form-error != "" : Rectangle {
+                    border-radius: Theme.radius-md;
+                    background: Theme.status-error-soft;
+                    border-width: 1px;
+                    border-color: Theme.status-error-border;
+
+                    HorizontalLayout {
+                        padding: 12px;
+                        Text {
+                            text: root.form-error;
+                            color: Theme.status-error;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                MobileTextField {
+                    label: "Group Name";
+                    placeholder: "Production";
+                    text <=> root.form-name;
+                }
+
+                MobileTextField {
+                    label: "Description";
+                    placeholder: "Customer-facing servers";
+                    text <=> root.form-description;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    MobileButton {
+                        horizontal-stretch: 1;
+                        label: "Cancel";
+                        variant: "secondary";
+                        clicked => { root.cancel-editor(); }
+                    }
+
+                    MobileButton {
+                        horizontal-stretch: 2;
+                        label: "Save Group";
+                        variant: "primary";
+                        clicked => { root.save-group(); }
+                    }
+                }
+
+                if root.form-editing-id != "" : MobileButton {
+                    label: "Delete Group";
+                    variant: "danger";
+                    clicked => { root.delete-group(root.form-editing-id); }
+                }
+            }
+        }
+    }
+}

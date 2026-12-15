@@ -1,0 +1,423 @@
+import { Theme } from "theme.slint";
+import { MobileKeyItem } from "../mobile_models.slint";
+import {
+    MobileButton,
+    MobileCard,
+    MobileChip,
+    MobileSectionHeader,
+    MobileTextField,
+} from "../components/mobile_kit.slint";
+
+export component MobileKeysPage inherits VerticalLayout {
+    // 0 = Key List, 1 = Generate Key, 2 = Import Key
+    in-out property <int> subview: 0;
+
+    in property <[MobileKeyItem]> keys: [];
+    in property <string> secret-store-label: "OS Keystore";
+    in property <bool> secret-store-available: true;
+    in property <bool> uses-encrypted-vault: false;
+
+    // Generate key form
+    in-out property <string> gen-name: "mobile_ed25519";
+    // 0 = Ed25519, 1 = ECDSA P-256, 2 = RSA-4096
+    in-out property <int> gen-algorithm: 0;
+    in-out property <string> gen-comment: "";
+    in-out property <string> gen-passphrase: "";
+    in-out property <string> gen-error: "";
+
+    // Import key form
+    in-out property <string> import-name: "";
+    in-out property <string> import-pem: "";
+    in-out property <string> import-passphrase: "";
+    in-out property <bool> import-public-only: false;
+    in-out property <string> import-error: "";
+
+    callback open-unlock-vault();
+    callback open-generate-key();
+    callback open-import-key();
+    callback pick-key-file();
+    callback submit-generate-key();
+    callback submit-import-key();
+    callback copy-public-key(string);
+    callback delete-key(string);
+    callback back-to-list();
+
+    spacing: 0px;
+
+    // ========================================================================
+    // Subview 0: Key List
+    // ========================================================================
+    if root.subview == 0 : VerticalLayout {
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        MobileSectionHeader {
+            title: "SSH Keys";
+            subtitle: root.secret-store-label;
+            action-label: "+ Generate";
+            action-clicked => { root.open-generate-key(); }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-height: keys-col.preferred-height;
+
+            keys-col := VerticalLayout {
+                width: parent.width;
+                padding: 12px;
+                spacing: 12px;
+                alignment: start;
+
+                // Secure storage status card
+                MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 4px;
+                                background: root.secret-store-available ? Theme.status-online : Theme.status-connecting;
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: "Secure Storage: " + root.secret-store-label;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-sm;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                        }
+
+                        Text {
+                            text: root.secret-store-available
+                                ? "Private keys are protected by OS secure storage and never written to plain app preferences."
+                                : "Secure vault is locked. Unlock it before generating, importing, or authenticating with private keys.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+
+                        if !root.secret-store-available && root.uses-encrypted-vault : MobileButton {
+                            label: "Unlock Encrypted Vault";
+                            variant: "primary";
+                            compact: true;
+                            clicked => { root.open-unlock-vault(); }
+                        }
+                    }
+                }
+
+                // Primary actions
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    MobileButton {
+                        horizontal-stretch: 1;
+                        label: "Generate Key";
+                        variant: "primary";
+                        clicked => { root.open-generate-key(); }
+                    }
+
+                    MobileButton {
+                        horizontal-stretch: 1;
+                        label: "Import Key";
+                        variant: "secondary";
+                        clicked => { root.open-import-key(); }
+                    }
+                }
+
+                if root.keys.length == 0 : MobileCard {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 8px;
+
+                        Text {
+                            text: "No SSH keys stored";
+                            color: Theme.text-primary;
+                            font-size: Theme.font-lg;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: "Generate an Ed25519 keypair or import an existing OpenSSH key via the system document picker.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                for key in root.keys : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: key.name;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-lg;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: key.algorithm + " · " + key.bits;
+                                color: Theme.accent-text;
+                                font-family: Theme.font-mono;
+                                font-size: Theme.font-xs;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: key.fingerprint;
+                            color: Theme.text-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.font-xs;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: (key.has-private-key ? "Private key in " + key.storage-backend : "Public key only")
+                                + (key.passphrase-protected ? " · Passphrase" : "")
+                                + " · " + key.host-count + " host(s)";
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            overflow: elide;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MobileButton {
+                                horizontal-stretch: 2;
+                                label: "Copy Public Key";
+                                variant: "secondary";
+                                compact: true;
+                                clicked => { root.copy-public-key(key.id); }
+                            }
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Delete";
+                                variant: "danger";
+                                compact: true;
+                                clicked => { root.delete-key(key.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Subview 1: Generate SSH Key
+    // ========================================================================
+    if root.subview == 1 : VerticalLayout {
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        MobileSectionHeader {
+            title: "Generate SSH Key";
+            back-label: "← Back";
+            back-clicked => { root.back-to-list(); }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-height: gen-col.preferred-height;
+
+            gen-col := VerticalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 14px;
+                alignment: start;
+
+                if root.gen-error != "" : Rectangle {
+                    border-radius: Theme.radius-md;
+                    background: Theme.status-error-soft;
+                    border-width: 1px;
+                    border-color: Theme.status-error-border;
+
+                    HorizontalLayout {
+                        padding: 12px;
+                        Text {
+                            text: root.gen-error;
+                            color: Theme.status-error;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                MobileTextField {
+                    label: "Key Name";
+                    placeholder: "mobile_ed25519";
+                    text <=> root.gen-name;
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Algorithm";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        font-weight: 500;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        MobileChip {
+                            horizontal-stretch: 1;
+                            label: "Ed25519";
+                            active: root.gen-algorithm == 0;
+                            clicked => { root.gen-algorithm = 0; }
+                        }
+
+                        MobileChip {
+                            horizontal-stretch: 1;
+                            label: "ECDSA P-256";
+                            active: root.gen-algorithm == 1;
+                            clicked => { root.gen-algorithm = 1; }
+                        }
+
+                        MobileChip {
+                            horizontal-stretch: 1;
+                            label: "RSA-4096";
+                            active: root.gen-algorithm == 2;
+                            clicked => { root.gen-algorithm = 2; }
+                        }
+                    }
+                }
+
+                MobileTextField {
+                    label: "Comment (optional)";
+                    placeholder: "terbax-mobile";
+                    text <=> root.gen-comment;
+                }
+
+                MobileTextField {
+                    label: "Key Passphrase (optional)";
+                    placeholder: "Leave blank for OS keystore-only protection";
+                    password: true;
+                    text <=> root.gen-passphrase;
+                }
+
+                MobileButton {
+                    label: "Generate & Store Securely";
+                    variant: "primary";
+                    clicked => { root.submit-generate-key(); }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Subview 2: Import SSH Key (System File Picker or Paste)
+    // ========================================================================
+    if root.subview == 2 : VerticalLayout {
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        MobileSectionHeader {
+            title: "Import SSH Key";
+            back-label: "← Back";
+            back-clicked => { root.back-to-list(); }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-height: imp-col.preferred-height;
+
+            imp-col := VerticalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 14px;
+                alignment: start;
+
+                if root.import-error != "" : Rectangle {
+                    border-radius: Theme.radius-md;
+                    background: Theme.status-error-soft;
+                    border-width: 1px;
+                    border-color: Theme.status-error-border;
+
+                    HorizontalLayout {
+                        padding: 12px;
+                        Text {
+                            text: root.import-error;
+                            color: Theme.status-error;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                MobileButton {
+                    label: "Choose Key File (System Picker)";
+                    variant: "secondary";
+                    clicked => { root.pick-key-file(); }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    MobileChip {
+                        horizontal-stretch: 1;
+                        label: "Private Key PEM";
+                        active: !root.import-public-only;
+                        clicked => { root.import-public-only = false; }
+                    }
+
+                    MobileChip {
+                        horizontal-stretch: 1;
+                        label: "Public Key Only";
+                        active: root.import-public-only;
+                        clicked => { root.import-public-only = true; }
+                    }
+                }
+
+                MobileTextField {
+                    label: "Key Name";
+                    placeholder: "work_id_ed25519";
+                    text <=> root.import-name;
+                }
+
+                MobileTextField {
+                    label: "Key Material (PEM / OpenSSH)";
+                    placeholder: "Paste OpenSSH key or use Choose Key File above";
+                    mono: true;
+                    text <=> root.import-pem;
+                }
+
+                if !root.import-public-only : MobileTextField {
+                    label: "Passphrase (if encrypted)";
+                    placeholder: "Optional";
+                    password: true;
+                    text <=> root.import-passphrase;
+                }
+
+                MobileButton {
+                    label: "Import into Secure Storage";
+                    variant: "primary";
+                    clicked => { root.submit-import-key(); }
+                }
+            }
+        }
+    }
+}

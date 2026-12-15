@@ -1,0 +1,394 @@
+import { Theme } from "theme.slint";
+
+// Touch-first mobile UI primitives (minimum 44px touch targets everywhere).
+
+export global MobilePalette {
+    public pure function status-color(status: int) -> color {
+        if status == 1 {
+            return Theme.status-online;
+        }
+        if status == 2 {
+            return Theme.status-connecting;
+        }
+        if status == 3 {
+            return Theme.status-error;
+        }
+        return Theme.status-offline;
+    }
+
+    public pure function status-text(status: int) -> color {
+        if status == 1 {
+            return Theme.status-online-text;
+        }
+        if status == 2 {
+            return Theme.status-connecting-text;
+        }
+        if status == 3 {
+            return Theme.status-error;
+        }
+        return Theme.text-secondary;
+    }
+}
+
+export component MobileButton inherits Rectangle {
+    in property <string> label;
+    // "primary", "secondary", "danger", "ghost"
+    in property <string> variant: "secondary";
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    callback clicked();
+
+    min-height: root.compact ? 44px : 48px;
+    min-width: 44px;
+    border-radius: Theme.radius-md;
+    opacity: root.enabled ? 1.0 : 0.45;
+    background: root.variant == "primary"
+        ? (touch.pressed ? Theme.accent-pressed : Theme.accent)
+        : root.variant == "danger"
+        ? (touch.pressed ? #B91C1C : Theme.status-error)
+        : root.variant == "ghost"
+        ? (touch.pressed ? Theme.bg-active : transparent)
+        : (touch.pressed ? Theme.bg-button-secondary-hover : Theme.bg-button-secondary);
+    border-width: root.variant == "primary" || root.variant == "danger" ? 0px : 1px;
+    border-color: root.variant == "ghost" ? transparent : Theme.border-subtle;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: root.compact ? 12px : 16px;
+        padding-right: root.compact ? 12px : 16px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.variant == "primary"
+                ? Theme.text-on-accent
+                : root.variant == "danger"
+                ? Theme.text-on-danger
+                : Theme.text-primary;
+            font-size: Theme.font-subheading;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component MobileChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 40px;
+    min-width: 56px;
+    border-radius: Theme.radius-lg;
+    background: root.danger
+        ? Theme.status-error-soft
+        : root.active
+        ? Theme.accent-soft
+        : (touch.pressed ? Theme.bg-active : Theme.bg-surface);
+    border-width: 1px;
+    border-color: root.danger
+        ? Theme.status-error-border
+        : root.active
+        ? Theme.accent-border
+        : Theme.border-subtle;
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.danger
+                ? Theme.status-error
+                : root.active
+                ? Theme.accent-text
+                : Theme.text-secondary;
+            font-size: Theme.font-sm;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component MobileTextField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder: "";
+    in-out property <string> text: "";
+    in property <bool> password: false;
+    in property <bool> mono: false;
+    callback edited(string);
+    callback accepted();
+
+    spacing: 6px;
+
+    if root.label != "" : Text {
+        text: root.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        font-weight: 500;
+    }
+
+    Rectangle {
+        height: 48px;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-input;
+        border-width: input.has-focus ? 1.5px : 1px;
+        border-color: input.has-focus ? Theme.border-focus : Theme.border-subtle;
+
+        TouchArea {
+            clicked => { input.focus(); }
+        }
+
+        if root.text == "" && root.placeholder != "" : Text {
+            x: 14px;
+            y: 0px;
+            width: parent.width - 28px;
+            height: parent.height;
+            text: root.placeholder;
+            color: Theme.text-faint;
+            font-family: root.mono ? Theme.font-mono : Theme.font-ui;
+            font-size: Theme.font-subheading;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        input := TextInput {
+            x: 14px;
+            y: 0px;
+            width: parent.width - 28px;
+            height: parent.height;
+            text <=> root.text;
+            input-type: root.password ? InputType.password : InputType.text;
+            color: Theme.text-primary;
+            font-family: root.mono ? Theme.font-mono : Theme.font-ui;
+            font-size: Theme.font-subheading;
+            vertical-alignment: center;
+            single-line: true;
+
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(); }
+        }
+    }
+}
+
+export component MobileCard inherits Rectangle {
+    border-radius: Theme.radius-lg;
+    background: Theme.bg-surface;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+}
+
+export component MobileSectionHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <string> action-label: "";
+    in property <string> back-label: "";
+    callback action-clicked();
+    callback back-clicked();
+
+    height: 60px;
+    background: Theme.bg-sidebar;
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+        alignment: space-between;
+
+        if root.back-label != "" : MobileButton {
+            label: root.back-label;
+            variant: "ghost";
+            compact: true;
+            height: 44px;
+            clicked => { root.back-clicked(); }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-size: Theme.font-lg;
+                font-weight: 700;
+                overflow: elide;
+            }
+
+            if root.subtitle != "" : Text {
+                text: root.subtitle;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+        }
+
+        if root.action-label != "" : MobileButton {
+            label: root.action-label;
+            variant: "primary";
+            compact: true;
+            height: 44px;
+            clicked => { root.action-clicked(); }
+        }
+    }
+}
+
+component NavTabButton inherits Rectangle {
+    in property <string> label;
+    in property <string> badge-glyph;
+    in property <int> badge-count: 0;
+    in property <bool> active: false;
+    callback tapped();
+
+    horizontal-stretch: 1;
+    height: 58px;
+    background: touch.pressed ? Theme.bg-active : transparent;
+
+    touch := TouchArea {
+        clicked => { root.tapped(); }
+    }
+
+    // Active top indicator bar
+    if root.active : Rectangle {
+        x: (parent.width - 32px) / 2;
+        y: 0px;
+        width: 32px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: root.badge-glyph;
+                color: root.active ? Theme.accent-text : Theme.text-secondary;
+                font-family: Theme.font-mono;
+                font-size: 14px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            if root.badge-count > 0 : Rectangle {
+                height: 16px;
+                min-width: 16px;
+                border-radius: 8px;
+                background: Theme.accent;
+
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+
+                    Text {
+                        text: root.badge-count;
+                        color: Theme.text-on-accent;
+                        font-size: 10px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.text-primary : Theme.text-secondary;
+            font-size: 11px;
+            font-weight: root.active ? 700 : 500;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// 5-section mobile bottom navigation bar: Hosts, Groups, Keys, Terminal, Settings.
+export component MobileBottomNav inherits Rectangle {
+    // 0=Hosts, 1=Groups, 2=Keys, 3=Terminal, 4=Settings
+    in property <int> active-section: 0;
+    in property <int> active-terminal-count: 0;
+    in property <length> safe-bottom: 0px;
+    callback section-selected(int);
+
+    height: 59px + root.safe-bottom;
+    background: Theme.bg-sidebar;
+
+    Rectangle {
+        y: 0px;
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+
+    HorizontalLayout {
+        x: 0px;
+        y: 1px;
+        width: parent.width;
+        height: 58px;
+        spacing: 0px;
+
+        NavTabButton {
+            label: "Hosts";
+            badge-glyph: "SSH";
+            active: root.active-section == 0;
+            tapped => { root.section-selected(0); }
+        }
+
+        NavTabButton {
+            label: "Groups";
+            badge-glyph: "GRP";
+            active: root.active-section == 1;
+            tapped => { root.section-selected(1); }
+        }
+
+        NavTabButton {
+            label: "Keys";
+            badge-glyph: "KEY";
+            active: root.active-section == 2;
+            tapped => { root.section-selected(2); }
+        }
+
+        NavTabButton {
+            label: "Terminal";
+            badge-glyph: ">_";
+            badge-count: root.active-terminal-count;
+            active: root.active-section == 3;
+            tapped => { root.section-selected(3); }
+        }
+
+        NavTabButton {
+            label: "Settings";
+            badge-glyph: "CFG";
+            active: root.active-section == 4;
+            tapped => { root.section-selected(4); }
+        }
+    }
+}

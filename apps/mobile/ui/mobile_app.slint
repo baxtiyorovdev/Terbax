@@ -1,0 +1,849 @@
+import "fonts/Inter-Regular.ttf";
+import "fonts/Inter-Medium.ttf";
+import "fonts/Inter-SemiBold.ttf";
+import "fonts/Inter-Bold.ttf";
+import "fonts/JetBrainsMono-Regular.ttf";
+import "fonts/JetBrainsMono-Medium.ttf";
+import "fonts/JetBrainsMono-Bold.ttf";
+
+import { Theme } from "theme.slint";
+import {
+    MobileHostItem,
+    MobileGroupItem,
+    MobileKeyItem,
+    MobileTabItem,
+    MobileTerminalRowItem,
+    MobileTerminalSpanItem,
+} from "mobile_models.slint";
+import {
+    MobileBottomNav,
+    MobileButton,
+    MobileCard,
+    MobileChip,
+    MobileTextField,
+} from "components/mobile_kit.slint";
+import { MobileHostsPage } from "pages/mobile_hosts_page.slint";
+import { MobileGroupsPage } from "pages/mobile_groups_page.slint";
+import { MobileKeysPage } from "pages/mobile_keys_page.slint";
+import { MobileTerminalPage } from "pages/mobile_terminal_page.slint";
+import { MobileSettingsPage } from "pages/mobile_settings_page.slint";
+
+export {
+    Theme,
+    MobileHostItem,
+    MobileGroupItem,
+    MobileKeyItem,
+    MobileTabItem,
+    MobileTerminalRowItem,
+    MobileTerminalSpanItem,
+}
+
+export component MobileWindow inherits Window {
+    title: "Terbax";
+    background: Theme.bg-base;
+    default-font-family: Theme.font-ui;
+    // Preview dimensions on desktop; Android/iOS size the window to full device screen.
+    preferred-width: 390px;
+    preferred-height: 844px;
+
+    // Platform metadata & telemetry
+    in property <string> app-version: "0.1.0";
+    in property <string> platform-label: "Mobile";
+    in property <string> secret-store-label: "OS Keystore";
+    in property <bool> secret-store-available: true;
+    in property <bool> uses-encrypted-vault: false;
+    in property <bool> encrypted-vault-exists: false;
+    in property <string> network-label: "Online";
+    in property <bool> network-offline: false;
+    in property <string> memory-pressure-label: "Normal";
+
+    // Native keyboard height fallback (in logical px) merged with Slint's Window.virtual-keyboard-size
+    in property <length> native-keyboard-height: 0px;
+    property <length> effective-keyboard-height: Math.max(root.virtual-keyboard-size.height, root.native-keyboard-height);
+    property <bool> keyboard-is-visible: root.effective-keyboard-height > 20px;
+
+    // Navigation: 0=Hosts, 1=Groups, 2=Keys, 3=Terminal, 4=Settings
+    in-out property <int> active-section: 0;
+    in-out property <int> hosts-subview: 0;
+    in-out property <int> groups-subview: 0;
+    in-out property <int> keys-subview: 0;
+
+    // Hosts state
+    in property <[MobileHostItem]> hosts: [];
+    in property <int> total-host-count: 0;
+    in-out property <string> search-query: "";
+    in-out property <int> host-filter-mode: 0;
+    in property <string> active-group-filter-name: "";
+
+    in-out property <string> host-form-editing-id: "";
+    in-out property <string> host-form-name: "";
+    in-out property <string> host-form-hostname: "";
+    in-out property <string> host-form-port: "22";
+    in-out property <string> host-form-username: "";
+    in-out property <int> host-form-auth-method: 1;
+    in-out property <string> host-form-password: "";
+    in property <bool> host-form-has-saved-password: false;
+    in-out property <bool> host-form-clear-saved-password: false;
+    in-out property <string> host-form-key-id: "";
+    in-out property <string> host-form-group-id: "";
+    in-out property <string> host-form-tags: "";
+    in-out property <string> host-form-notes: "";
+    in-out property <bool> host-form-favorite: false;
+    in-out property <string> host-form-error: "";
+
+    // Groups state
+    in property <[MobileGroupItem]> groups: [];
+    in property <int> unassigned-host-count: 0;
+    in-out property <string> group-form-editing-id: "";
+    in-out property <string> group-form-name: "";
+    in-out property <string> group-form-description: "";
+    in-out property <string> group-form-error: "";
+
+    // Keys state
+    in property <[MobileKeyItem]> keys: [];
+    in-out property <string> gen-key-name: "mobile_ed25519";
+    in-out property <int> gen-key-algorithm: 0;
+    in-out property <string> gen-key-comment: "";
+    in-out property <string> gen-key-passphrase: "";
+    in-out property <string> gen-key-error: "";
+    in-out property <string> import-key-name: "";
+    in-out property <string> import-key-pem: "";
+    in-out property <string> import-key-passphrase: "";
+    in-out property <bool> import-key-public-only: false;
+    in-out property <string> import-key-error: "";
+
+    // Terminal state
+    in property <[MobileTabItem]> terminal-tabs: [];
+    in-out property <int> active-terminal-tab: 0;
+    in property <string> active-terminal-title: "";
+    in property <string> active-terminal-endpoint: "";
+    in property <int> active-terminal-status: 0;
+    in property <string> active-terminal-status-label: "Disconnected";
+    in property <[MobileTerminalRowItem]> terminal-rows: [];
+    in property <int> terminal-grid-cols: 48;
+    in property <int> terminal-grid-rows: 24;
+    in property <bool> terminal-cursor-visible: true;
+    in property <int> terminal-cursor-col: 0;
+    in property <int> terminal-cursor-row: 0;
+    in property <int> terminal-cursor-style: 0;
+    in property <string> terminal-cursor-char: " ";
+    in property <color> terminal-cursor-bg: #F2C94C;
+    in property <color> terminal-cursor-fg: #0B0B0C;
+    in property <int> terminal-scroll-offset: 0;
+    in property <int> terminal-scrollback-len: 0;
+    in property <bool> terminal-has-selection: false;
+    in-out property <bool> terminal-selection-mode: false;
+    in property <int> terminal-ctrl-state: 0;
+    in property <int> terminal-alt-state: 0;
+    in-out property <string> terminal-soft-input-buffer: "\u{200B}";
+    in-out property <int> terminal-font-size: 13;
+    in-out property <int> terminal-scrollback-limit: 1000;
+    in-out property <bool> keepalive-enabled: true;
+
+    // Backup state
+    in-out property <string> export-password: "";
+    in-out property <string> export-password-confirm: "";
+    in-out property <bool> export-include-private-keys: false;
+    in-out property <bool> export-risk-acknowledged: false;
+    in property <bool> share-sheet-supported: true;
+    in property <string> backup-status-message: "";
+    in property <bool> backup-status-error: false;
+    in property <string> picked-backup-name: "";
+    in property <bool> picked-backup-encrypted: false;
+    in-out property <string> import-backup-password: "";
+    in property <string> import-preview-summary: "";
+    in property <bool> import-ready: false;
+
+    // Quick Connect modal state
+    in-out property <bool> quick-connect-open: false;
+    in-out property <string> qc-hostname: "";
+    in-out property <string> qc-port: "22";
+    in-out property <string> qc-username: "";
+    in-out property <int> qc-auth-mode: 0; // 0=password, 1=key
+    in-out property <string> qc-password: "";
+    in-out property <string> qc-key-id: "";
+    in-out property <string> qc-passphrase: "";
+    in-out property <string> qc-error: "";
+
+    // Host Key Verification modal state (TOFU + MITM warning)
+    in-out property <bool> host-key-modal-open: false;
+    in property <string> host-key-pattern: "";
+    in property <string> host-key-algorithm: "";
+    in property <string> host-key-fingerprint: "";
+    in property <string> host-key-warning: "";
+    in property <bool> host-key-changed: false;
+
+    // Auth Credential Prompt modal state
+    in-out property <bool> auth-prompt-open: false;
+    in property <string> auth-prompt-server: "";
+    in property <string> auth-prompt-endpoint: "";
+    in property <int> auth-prompt-mode: 0; // 0=password, 1=key passphrase
+    in-out property <string> auth-prompt-secret: "";
+    in-out property <bool> auth-prompt-save: false;
+    in-out property <string> auth-prompt-error: "";
+
+    // Unlock Encrypted Vault modal state
+    in-out property <bool> unlock-vault-open: false;
+    in-out property <string> unlock-vault-passphrase: "";
+    in-out property <string> unlock-vault-error: "";
+
+    // Toast notification
+    in-out property <bool> toast-visible: false;
+    in property <string> toast-message: "";
+    in property <int> toast-kind: 0; // 0=info, 1=success, 2=warn, 3=error
+
+    // Callbacks
+    callback select-section(int);
+    callback search-changed(string);
+    callback host-filter-changed(int);
+    callback clear-group-filter();
+    callback add-host-clicked();
+    callback connect-host(string);
+    callback edit-host(string);
+    callback toggle-favorite(string);
+    callback delete-host(string);
+    callback save-host();
+    callback cancel-host-editor();
+
+    callback open-group-hosts(string, string);
+    callback create-group-clicked();
+    callback edit-group-clicked(string);
+    callback save-group();
+    callback delete-group(string);
+    callback cancel-group-editor();
+
+    callback open-generate-key();
+    callback open-import-key();
+    callback pick-key-file();
+    callback submit-generate-key();
+    callback submit-import-key();
+    callback copy-public-key(string);
+    callback delete-key(string);
+
+    callback tab-selected(int);
+    callback tab-closed(int);
+    callback special-key-pressed(string);
+    callback soft-input-edited(string);
+    callback soft-input-enter();
+    callback hardware-key-pressed(string, bool, bool, bool, bool);
+    callback terminal-resized(int, int);
+    callback terminal-scrolled(int);
+    callback terminal-scroll-bottom();
+    callback terminal-selection-changed(int, int, int, int);
+    callback terminal-selection-cleared();
+    callback toggle-selection-mode();
+    callback copy-clicked();
+    callback paste-clicked();
+    callback clear-clicked();
+    callback reconnect-clicked();
+    callback close-session-clicked();
+
+    callback toggle-dark-mode();
+    callback font-size-delta(int);
+    callback set-scrollback-limit(int);
+    callback toggle-keepalive();
+    callback export-backup-to-picker();
+    callback share-backup-sheet();
+    callback pick-import-backup();
+    callback inspect-picked-backup();
+    callback restore-picked-backup();
+    callback prune-idle-sessions();
+
+    callback submit-quick-connect();
+    callback respond-host-key(bool);
+    callback submit-auth-prompt();
+    callback cancel-auth-prompt();
+    callback submit-unlock-vault();
+    callback dismiss-toast();
+
+    // Main safe-area-aware root container
+    Rectangle {
+        x: root.safe-area-insets.left;
+        y: root.safe-area-insets.top;
+        width: parent.width - root.safe-area-insets.left - root.safe-area-insets.right;
+        height: parent.height - root.safe-area-insets.top;
+        background: Theme.bg-base;
+
+        VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            spacing: 0px;
+
+            // Active page region
+            Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+
+                if root.active-section == 0 : MobileHostsPage {
+                    width: parent.width;
+                    height: parent.height;
+                    subview <=> root.hosts-subview;
+                    hosts: root.hosts;
+                    groups: root.groups;
+                    keys: root.keys;
+                    total-host-count: root.total-host-count;
+                    active-group-filter-name: root.active-group-filter-name;
+                    search-query <=> root.search-query;
+                    filter-mode <=> root.host-filter-mode;
+                    form-editing-id <=> root.host-form-editing-id;
+                    form-name <=> root.host-form-name;
+                    form-hostname <=> root.host-form-hostname;
+                    form-port <=> root.host-form-port;
+                    form-username <=> root.host-form-username;
+                    form-auth-method <=> root.host-form-auth-method;
+                    form-password <=> root.host-form-password;
+                    form-has-saved-password: root.host-form-has-saved-password;
+                    form-clear-saved-password <=> root.host-form-clear-saved-password;
+                    form-key-id <=> root.host-form-key-id;
+                    form-group-id <=> root.host-form-group-id;
+                    form-tags <=> root.host-form-tags;
+                    form-notes <=> root.host-form-notes;
+                    form-favorite <=> root.host-form-favorite;
+                    form-error <=> root.host-form-error;
+
+                    search-changed(q) => { root.search-changed(q); }
+                    filter-changed(m) => { root.host-filter-changed(m); }
+                    clear-group-filter => { root.clear-group-filter(); }
+                    add-host-clicked => { root.add-host-clicked(); }
+                    quick-connect-clicked => { root.quick-connect-open = true; }
+                    connect-host(id) => { root.connect-host(id); }
+                    edit-host(id) => { root.edit-host(id); }
+                    toggle-favorite(id) => { root.toggle-favorite(id); }
+                    delete-host(id) => { root.delete-host(id); }
+                    save-host => { root.save-host(); }
+                    cancel-editor => { root.cancel-host-editor(); }
+                }
+
+                if root.active-section == 1 : MobileGroupsPage {
+                    width: parent.width;
+                    height: parent.height;
+                    subview <=> root.groups-subview;
+                    groups: root.groups;
+                    unassigned-host-count: root.unassigned-host-count;
+                    form-editing-id <=> root.group-form-editing-id;
+                    form-name <=> root.group-form-name;
+                    form-description <=> root.group-form-description;
+                    form-error <=> root.group-form-error;
+
+                    open-group-hosts(id, name) => { root.open-group-hosts(id, name); }
+                    create-group-clicked => { root.create-group-clicked(); }
+                    edit-group-clicked(id) => { root.edit-group-clicked(id); }
+                    save-group => { root.save-group(); }
+                    delete-group(id) => { root.delete-group(id); }
+                    cancel-editor => { root.cancel-group-editor(); }
+                }
+
+                if root.active-section == 2 : MobileKeysPage {
+                    width: parent.width;
+                    height: parent.height;
+                    subview <=> root.keys-subview;
+                    keys: root.keys;
+                    secret-store-label: root.secret-store-label;
+                    secret-store-available: root.secret-store-available;
+                    uses-encrypted-vault: root.uses-encrypted-vault;
+                    gen-name <=> root.gen-key-name;
+                    gen-algorithm <=> root.gen-key-algorithm;
+                    gen-comment <=> root.gen-key-comment;
+                    gen-passphrase <=> root.gen-key-passphrase;
+                    gen-error <=> root.gen-key-error;
+                    import-name <=> root.import-key-name;
+                    import-pem <=> root.import-key-pem;
+                    import-passphrase <=> root.import-key-passphrase;
+                    import-public-only <=> root.import-key-public-only;
+                    import-error <=> root.import-key-error;
+
+                    open-unlock-vault => { root.unlock-vault-open = true; }
+                    open-generate-key => { root.open-generate-key(); }
+                    open-import-key => { root.open-import-key(); }
+                    pick-key-file => { root.pick-key-file(); }
+                    submit-generate-key => { root.submit-generate-key(); }
+                    submit-import-key => { root.submit-import-key(); }
+                    copy-public-key(id) => { root.copy-public-key(id); }
+                    delete-key(id) => { root.delete-key(id); }
+                    back-to-list => { root.keys-subview = 0; }
+                }
+
+                if root.active-section == 3 : MobileTerminalPage {
+                    width: parent.width;
+                    height: parent.height;
+                    tabs: root.terminal-tabs;
+                    active-tab-index: root.active-terminal-tab;
+                    active-title: root.active-terminal-title;
+                    active-endpoint: root.active-terminal-endpoint;
+                    active-status: root.active-terminal-status;
+                    active-status-label: root.active-terminal-status-label;
+                    rows: root.terminal-rows;
+                    grid-cols: root.terminal-grid-cols;
+                    grid-rows: root.terminal-grid-rows;
+                    cursor-visible: root.terminal-cursor-visible;
+                    cursor-col: root.terminal-cursor-col;
+                    cursor-row: root.terminal-cursor-row;
+                    cursor-style: root.terminal-cursor-style;
+                    cursor-char: root.terminal-cursor-char;
+                    cursor-bg: root.terminal-cursor-bg;
+                    cursor-fg: root.terminal-cursor-fg;
+                    scroll-offset: root.terminal-scroll-offset;
+                    scrollback-len: root.terminal-scrollback-len;
+                    has-selection: root.terminal-has-selection;
+                    selection-mode <=> root.terminal-selection-mode;
+                    ctrl-state: root.terminal-ctrl-state;
+                    alt-state: root.terminal-alt-state;
+                    keyboard-visible: root.keyboard-is-visible;
+                    network-offline: root.network-offline;
+                    soft-input-buffer <=> root.terminal-soft-input-buffer;
+                    terminal-font-size: root.terminal-font-size;
+
+                    tab-selected(i) => { root.tab-selected(i); }
+                    tab-closed(i) => { root.tab-closed(i); }
+                    new-session-clicked => { root.quick-connect-open = true; }
+                    special-key-pressed(k) => { root.special-key-pressed(k); }
+                    soft-input-edited(s) => { root.soft-input-edited(s); }
+                    soft-input-enter => { root.soft-input-enter(); }
+                    hardware-key-pressed(t, c, a, s, m) => { root.hardware-key-pressed(t, c, a, s, m); }
+                    terminal-resized(c, r) => { root.terminal-resized(c, r); }
+                    terminal-scrolled(d) => { root.terminal-scrolled(d); }
+                    terminal-scroll-bottom => { root.terminal-scroll-bottom(); }
+                    terminal-selection-changed(sc, sr, ec, er) => { root.terminal-selection-changed(sc, sr, ec, er); }
+                    terminal-selection-cleared => { root.terminal-selection-cleared(); }
+                    toggle-selection-mode => { root.toggle-selection-mode(); }
+                    copy-clicked => { root.copy-clicked(); }
+                    paste-clicked => { root.paste-clicked(); }
+                    clear-clicked => { root.clear-clicked(); }
+                    reconnect-clicked => { root.reconnect-clicked(); }
+                    close-session-clicked => { root.close-session-clicked(); }
+                }
+
+                if root.active-section == 4 : MobileSettingsPage {
+                    width: parent.width;
+                    height: parent.height;
+                    app-version: root.app-version;
+                    platform-label: root.platform-label;
+                    secret-store-label: root.secret-store-label;
+                    secret-store-available: root.secret-store-available;
+                    uses-encrypted-vault: root.uses-encrypted-vault;
+                    network-label: root.network-label;
+                    memory-pressure-label: root.memory-pressure-label;
+                    active-session-count: root.terminal-tabs.length;
+                    dark-mode: Theme.dark-mode;
+                    terminal-font-size: root.terminal-font-size;
+                    scrollback-limit: root.terminal-scrollback-limit;
+                    keepalive-enabled: root.keepalive-enabled;
+                    export-password <=> root.export-password;
+                    export-password-confirm <=> root.export-password-confirm;
+                    export-include-private-keys <=> root.export-include-private-keys;
+                    export-risk-acknowledged <=> root.export-risk-acknowledged;
+                    share-sheet-supported: root.share-sheet-supported;
+                    backup-status-message: root.backup-status-message;
+                    backup-status-error: root.backup-status-error;
+                    picked-backup-name: root.picked-backup-name;
+                    picked-backup-encrypted: root.picked-backup-encrypted;
+                    import-password <=> root.import-backup-password;
+                    import-preview-summary: root.import-preview-summary;
+                    import-ready: root.import-ready;
+
+                    toggle-dark-mode => { root.toggle-dark-mode(); }
+                    font-size-delta(d) => { root.font-size-delta(d); }
+                    set-scrollback-limit(l) => { root.set-scrollback-limit(l); }
+                    toggle-keepalive => { root.toggle-keepalive(); }
+                    open-unlock-vault => { root.unlock-vault-open = true; }
+                    export-backup-to-picker => { root.export-backup-to-picker(); }
+                    share-backup-sheet => { root.share-backup-sheet(); }
+                    pick-import-backup => { root.pick-import-backup(); }
+                    inspect-picked-backup => { root.inspect-picked-backup(); }
+                    restore-picked-backup => { root.restore-picked-backup(); }
+                    prune-idle-sessions => { root.prune-idle-sessions(); }
+                }
+            }
+
+            // Hide bottom navigation bar when soft keyboard is open in Terminal so
+            // the terminal viewport + special key toolbar sit right above the keyboard!
+            if !(root.active-section == 3 && root.keyboard-is-visible) : MobileBottomNav {
+                active-section: root.active-section;
+                active-terminal-count: root.terminal-tabs.length;
+                safe-bottom: root.safe-area-insets.bottom;
+                section-selected(idx) => { root.select-section(idx); }
+            }
+
+            // Reserve space occupied by the active OS soft keyboard so the terminal resizes cleanly!
+            if root.keyboard-is-visible : Rectangle {
+                height: root.effective-keyboard-height;
+                background: Theme.bg-base;
+            }
+        }
+    }
+
+    // ========================================================================
+    // Quick Connect Modal
+    // ========================================================================
+    if root.quick-connect-open : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg-overlay;
+
+        TouchArea { clicked => { root.quick-connect-open = false; } }
+
+        MobileCard {
+            x: 16px;
+            y: Math.max(24px, root.safe-area-insets.top + 16px);
+            width: parent.width - 32px;
+            height: Math.min(self.preferred-height, parent.height - 64px);
+
+            Flickable {
+                width: 100%;
+                height: 100%;
+                content-height: qc-col.preferred-height;
+
+                qc-col := VerticalLayout {
+                    width: parent.width;
+                    padding: 16px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "Quick Connect SSH";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-lg;
+                        font-weight: 700;
+                    }
+
+                    if root.qc-error != "" : Text {
+                        text: root.qc-error;
+                        color: Theme.status-error;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
+
+                    MobileTextField {
+                        label: "Hostname / IP";
+                        placeholder: "server.example.com";
+                        mono: true;
+                        text <=> root.qc-hostname;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        MobileTextField {
+                            horizontal-stretch: 2;
+                            label: "Username";
+                            placeholder: "root";
+                            mono: true;
+                            text <=> root.qc-username;
+                        }
+
+                        MobileTextField {
+                            horizontal-stretch: 1;
+                            label: "Port";
+                            placeholder: "22";
+                            mono: true;
+                            text <=> root.qc-port;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        MobileChip {
+                            horizontal-stretch: 1;
+                            label: "Password";
+                            active: root.qc-auth-mode == 0;
+                            clicked => { root.qc-auth-mode = 0; }
+                        }
+
+                        MobileChip {
+                            horizontal-stretch: 1;
+                            label: "SSH Key";
+                            active: root.qc-auth-mode == 1;
+                            clicked => { root.qc-auth-mode = 1; }
+                        }
+                    }
+
+                    if root.qc-auth-mode == 0 : MobileTextField {
+                        label: "Password";
+                        placeholder: "••••••••";
+                        password: true;
+                        text <=> root.qc-password;
+                    }
+
+                    if root.qc-auth-mode == 1 : VerticalLayout {
+                        spacing: 6px;
+
+                        for key in root.keys : MobileChip {
+                            label: key.name + " (" + key.algorithm + ")";
+                            active: root.qc-key-id == key.id;
+                            clicked => { root.qc-key-id = key.id; }
+                        }
+
+                        MobileTextField {
+                            label: "Key Passphrase (if protected)";
+                            placeholder: "Optional";
+                            password: true;
+                            text <=> root.qc-passphrase;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        MobileButton {
+                            horizontal-stretch: 1;
+                            label: "Cancel";
+                            variant: "secondary";
+                            clicked => { root.quick-connect-open = false; }
+                        }
+
+                        MobileButton {
+                            horizontal-stretch: 2;
+                            label: "Connect";
+                            variant: "primary";
+                            clicked => { root.submit-quick-connect(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Host Key Verification Modal (TOFU & MITM protection)
+    // ========================================================================
+    if root.host-key-modal-open : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg-overlay;
+
+        MobileCard {
+            x: 16px;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - 32px;
+            border-color: root.host-key-changed ? Theme.status-error : Theme.accent-border;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: root.host-key-changed ? "WARNING: Host Key Changed!" : "Verify SSH Host Key";
+                    color: root.host-key-changed ? Theme.status-error : Theme.text-primary;
+                    font-size: Theme.font-lg;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: root.host-key-warning;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: root.host-key-pattern + " (" + root.host-key-algorithm + ")";
+                    color: Theme.text-primary;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: root.host-key-fingerprint;
+                    color: Theme.accent-text;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    MobileButton {
+                        horizontal-stretch: 1;
+                        label: "Reject";
+                        variant: "danger";
+                        clicked => { root.respond-host-key(false); }
+                    }
+
+                    MobileButton {
+                        horizontal-stretch: 1;
+                        label: root.host-key-changed ? "Trust New Key" : "Trust & Connect";
+                        variant: "primary";
+                        clicked => { root.respond-host-key(true); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Authentication Credential Prompt Modal
+    // ========================================================================
+    if root.auth-prompt-open : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg-overlay;
+
+        MobileCard {
+            x: 16px;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - 32px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: root.auth-prompt-mode == 1 ? "Unlock SSH Key" : "Enter SSH Password";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-lg;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: root.auth-prompt-server + " (" + root.auth-prompt-endpoint + ")";
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+
+                if root.auth-prompt-error != "" : Text {
+                    text: root.auth-prompt-error;
+                    color: Theme.status-error;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+
+                MobileTextField {
+                    label: root.auth-prompt-mode == 1 ? "Key Passphrase" : "Password";
+                    placeholder: "••••••••";
+                    password: true;
+                    text <=> root.auth-prompt-secret;
+                    accepted => { root.submit-auth-prompt(); }
+                }
+
+                if root.auth-prompt-mode == 0 : MobileChip {
+                    label: root.auth-prompt-save ? "✓ Save in OS Keystore / Keychain" : "Save password securely";
+                    active: root.auth-prompt-save;
+                    clicked => { root.auth-prompt-save = !root.auth-prompt-save; }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    MobileButton {
+                        horizontal-stretch: 1;
+                        label: "Cancel";
+                        variant: "secondary";
+                        clicked => { root.cancel-auth-prompt(); }
+                    }
+
+                    MobileButton {
+                        horizontal-stretch: 2;
+                        label: "Connect";
+                        variant: "primary";
+                        clicked => { root.submit-auth-prompt(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Unlock Encrypted Vault Modal (when OS Keystore unavailable)
+    // ========================================================================
+    if root.unlock-vault-open : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg-overlay;
+
+        MobileCard {
+            x: 16px;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - 32px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: root.encrypted-vault-exists ? "Unlock Encrypted Vault" : "Create Encrypted Vault";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-lg;
+                    font-weight: 700;
+                }
+
+                if root.unlock-vault-error != "" : Text {
+                    text: root.unlock-vault-error;
+                    color: Theme.status-error;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+
+                MobileTextField {
+                    label: "Vault Passphrase";
+                    placeholder: "••••••••";
+                    password: true;
+                    text <=> root.unlock-vault-passphrase;
+                    accepted => { root.submit-unlock-vault(); }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    MobileButton {
+                        horizontal-stretch: 1;
+                        label: "Cancel";
+                        variant: "secondary";
+                        clicked => { root.unlock-vault-open = false; }
+                    }
+
+                    MobileButton {
+                        horizontal-stretch: 2;
+                        label: "Unlock";
+                        variant: "primary";
+                        clicked => { root.submit-unlock-vault(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Toast Notification Banner
+    // ========================================================================
+    if root.toast-visible : Rectangle {
+        x: 14px;
+        y: root.safe-area-insets.top + 10px;
+        width: parent.width - 28px;
+        min-height: 44px;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-surface-elevated;
+        border-width: 1px;
+        border-color: root.toast-kind == 3
+            ? Theme.status-error
+            : root.toast-kind == 1
+            ? Theme.status-online
+            : Theme.accent-border;
+
+        TouchArea { clicked => { root.dismiss-toast(); } }
+
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 8px;
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.toast-message;
+                color: Theme.text-primary;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: "×";
+                color: Theme.text-secondary;
+                font-size: 16px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

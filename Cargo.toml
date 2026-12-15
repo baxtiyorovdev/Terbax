@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "apps/desktop",
+    "apps/mobile",
     "crates/app-core",
     "crates/ssh-core",
     "crates/ssh-keys",
