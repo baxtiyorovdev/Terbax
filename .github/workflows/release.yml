@@ -117,10 +117,10 @@ jobs:
           if [ -f "apps/desktop/Cargo.toml" ]; then
             has_desktop="true"
           fi
-          if [ -f "apps/android/Cargo.toml" ]; then
+          if [ -f "apps/mobile/Cargo.toml" ] && [ -d "apps/mobile/android" ]; then
             has_android="true"
           fi
-          if [ -f "apps/ios/Cargo.toml" ] || [ -f "apps/ios/project.yml" ] || compgen -G "apps/ios/*.xcodeproj" > /dev/null; then
+          if [ -f "apps/mobile/Cargo.toml" ] && { [ -f "apps/mobile/ios/project.yml" ] || compgen -G "apps/mobile/ios/*.xcodeproj" > /dev/null; }; then
             has_ios="true"
           fi
 
@@ -601,6 +601,11 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
       - name: Setup Android SDK and NDK
         uses: android-actions/setup-android@v3
 
@@ -609,13 +614,16 @@ jobs:
         run: |
           set -euo pipefail
           yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018"
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
       - name: Install Rust Android targets
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
 
       - name: Cache Cargo build
         uses: Swatinem/rust-cache@v2
@@ -632,17 +640,18 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          mkdir -p dist
+          mkdir -p dist apps/mobile/android/app/src/main/jniLibs
 
-          if [ -f "apps/android/gradlew" ]; then
-            chmod +x apps/android/gradlew
-            (cd apps/android && ./gradlew assembleRelease)
-            APK_SRC=$(find apps/android -path "*/outputs/apk/release/*.apk" | head -n 1)
-          else
-            cargo install cargo-apk --locked
-            cargo apk build --release --manifest-path apps/android/Cargo.toml
-            APK_SRC=$(find target/release/apk -name "*.apk" | head -n 1)
-          fi
+          cargo ndk \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -t x86_64 \
+            --platform 26 \
+            -o apps/mobile/android/app/src/main/jniLibs \
+            build -p terbax-mobile --lib --release --locked
+
+          (cd apps/mobile/android && gradle assembleRelease --no-daemon)
+          APK_SRC=$(find apps/mobile/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
 
           if [ -z "${APK_SRC:-}" ] || [ ! -f "${APK_SRC}" ]; then
             echo "Android APK output not found." >&2
@@ -653,8 +662,8 @@ jobs:
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
             KEYSTORE_FILE="$(mktemp)"
             echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
-            "${ANDROID_HOME}/build-tools/34.0.0/zipalign" -f -p 4 "${APK_SRC}" "${OUT_APK}.aligned"
-            "${ANDROID_HOME}/build-tools/34.0.0/apksigner" sign \
+            "${ANDROID_HOME}/build-tools/35.0.0/zipalign" -f -p 4 "${APK_SRC}" "${OUT_APK}.aligned"
+            "${ANDROID_HOME}/build-tools/35.0.0/apksigner" sign \
               --ks "${KEYSTORE_FILE}" \
               --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
               --ks-key-alias "${ANDROID_KEY_ALIAS}" \
@@ -663,7 +672,7 @@ jobs:
               "${OUT_APK}.aligned"
             rm -f "${KEYSTORE_FILE}" "${OUT_APK}.aligned"
           else
-            cp "${APK_SRC}" "${OUT_APK}"
+            cp "${APK_SRC}" "dist/terbax-${TAG}-android-unsigned.apk"
           fi
 
       - name: Upload Android release artifacts
@@ -700,26 +709,24 @@ jobs:
           set -euo pipefail
           mkdir -p dist target/dist/ios
 
-          if [ -f "apps/ios/Cargo.toml" ]; then
-            cargo build --release --locked --target aarch64-apple-ios --manifest-path apps/ios/Cargo.toml
-          fi
+          cargo build --release --locked -p terbax-mobile --bin terbax-mobile --target aarch64-apple-ios
 
-          XCODEPROJ=$(find apps/ios -maxdepth 2 -name "*.xcodeproj" | head -n 1 || true)
-          if [ -z "${XCODEPROJ}" ] && [ -f "apps/ios/project.yml" ]; then
+          XCODEPROJ=$(find apps/mobile/ios -maxdepth 2 -name "*.xcodeproj" | head -n 1 || true)
+          if [ -z "${XCODEPROJ}" ] && [ -f "apps/mobile/ios/project.yml" ]; then
             brew install xcodegen
-            (cd apps/ios && xcodegen generate)
-            XCODEPROJ=$(find apps/ios -maxdepth 2 -name "*.xcodeproj" | head -n 1 || true)
+            (cd apps/mobile/ios && xcodegen generate)
+            XCODEPROJ=$(find apps/mobile/ios -maxdepth 2 -name "*.xcodeproj" | head -n 1 || true)
           fi
 
           if [ -z "${XCODEPROJ}" ]; then
-            echo "No Xcode project found under apps/ios." >&2
+            echo "No Xcode project found under apps/mobile/ios." >&2
             exit 1
           fi
 
           ARCHIVE_PATH="target/dist/ios/Terbax.xcarchive"
           xcodebuild archive \
             -project "${XCODEPROJ}" \
-            -scheme Terbax \
+            -scheme TerbaxMobile \
             -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath "${ARCHIVE_PATH}" \
@@ -823,12 +830,12 @@ jobs:
             if [ "${HAS_ANDROID}" = "true" ]; then
               echo "- **Android:** \`.apk\` package"
             else
-              echo "- **Android:** *(pending \`apps/android\` — automatically included once added)*"
+              echo "- **Android:** *(pending \`apps/mobile/android\` — automatically included once added)*"
             fi
             if [ "${HAS_IOS}" = "true" ]; then
               echo "- **iOS:** \`.ipa\` package"
             else
-              echo "- **iOS:** *(pending \`apps/ios\` — automatically included once added)*"
+              echo "- **iOS:** *(pending \`apps/mobile/ios\` — automatically included once added)*"
             fi
             echo ""
             echo "### Verification"

@@ -47,9 +47,10 @@ targets:
             LSHandlerRank: Owner
             LSItemContentTypes:
               - dev.terbax.sshx
-    sources:
-      - path: TerbaxBridge.swift
-      - path: TerbaxBridge.h
+    # Slint's official iOS template delegates native compilation to Cargo via
+    # `build_for_ios_with_cargo.bash` below. `TerbaxBridge.swift` / `TerbaxBridge.h`
+    # remain in this directory for optional staticlib Swift host linking.
+    sources: []
     postCompileScripts:
       - name: Build Terbax Rust Core & Slint UI with Cargo
         script: |

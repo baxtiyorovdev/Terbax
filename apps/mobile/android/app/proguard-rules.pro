@@ -1,4 +1,6 @@
 # Keep JNI entrypoints and NativeActivity callbacks referenced from Rust `libterbax_mobile.so`
+-keep class dev.terbax.mobile.** { *; }
+
 -keep class dev.terbax.mobile.MainActivity {
     public java.lang.String readClipboardText();
     public void writeClipboardText(java.lang.String);
