@@ -15,6 +15,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
@@ -173,7 +174,7 @@ class MainActivity : NativeActivity() {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val clip = ClipData.newPlainText("Terbax", text)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                clip.description.extras = Bundle().apply {
+                clip.description.extras = PersistableBundle().apply {
                     putBoolean("android.content.extra.IS_SENSITIVE", true)
                 }
             }
@@ -189,10 +190,11 @@ class MainActivity : NativeActivity() {
         openLatch.set(latch)
 
         runOnUiThread {
+            val resolvedType = if (mimeType.isBlank()) "*/*" else mimeType
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = if (mimeType.isBlank()) "*/*" else mimeType
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(type, "application/octet-stream", "*/*"))
+                type = resolvedType
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(resolvedType, "application/octet-stream", "*/*"))
             }
             startActivityForResult(intent, REQ_OPEN_DOCUMENT)
         }
