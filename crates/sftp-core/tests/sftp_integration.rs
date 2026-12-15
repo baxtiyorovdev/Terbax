@@ -1589,3 +1589,324 @@ async fn refused_subsystem_and_disconnected_sessions_are_clean_errors() {
     );
     f.ssh.disconnect_all().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upload_and_download_folders_recursively_with_progress_and_empty_dirs() {
+    let f = fixture().await;
+    let local = tempfile::tempdir().unwrap();
+    let src_dir = local.path().join("project");
+    fs::create_dir_all(src_dir.join("src/nested")).unwrap();
+    fs::create_dir_all(src_dir.join("empty_sub")).unwrap();
+
+    let main_bytes = payload(140 * 1024, 0x1122_3344);
+    let nested_bytes = b"nested config = true\n".to_vec();
+    fs::write(src_dir.join("README.md"), b"# Project\n").unwrap();
+    fs::write(src_dir.join("src/main.bin"), &main_bytes).unwrap();
+    fs::write(src_dir.join("src/nested/app.toml"), &nested_bytes).unwrap();
+    fs::write(src_dir.join("src/empty.txt"), b"").unwrap();
+    // Internal symlink must be skipped (never followed).
+    let outside = local.path().join("secret.txt");
+    fs::write(&outside, b"do-not-upload").unwrap();
+    std::os::unix::fs::symlink(&outside, src_dir.join("secret_link")).unwrap();
+
+    let expected_bytes = 10u64 + main_bytes.len() as u64 + nested_bytes.len() as u64;
+    let up_events = Arc::new(StdMutex::new(Vec::<TransferProgress>::new()));
+    let up_sink = Arc::clone(&up_events);
+    let handle = f.sftp.start_upload_dir(
+        Arc::clone(&f.session),
+        src_dir.clone(),
+        rp("/home/alice/project"),
+        OverwritePolicy::Fail,
+        Some(Arc::new(move |p: &TransferProgress| {
+            up_sink.lock().unwrap().push(p.clone());
+        })),
+    );
+    let uploaded = handle.wait().await.expect("upload folder");
+    assert_eq!(uploaded, expected_bytes);
+
+    let remote_root = f.server.host("/home/alice/project");
+    assert!(remote_root.join("empty_sub").is_dir());
+    assert_eq!(fs::read(remote_root.join("README.md")).unwrap(), b"# Project\n");
+    assert_eq!(fs::read(remote_root.join("src/main.bin")).unwrap(), main_bytes);
+    assert_eq!(
+        fs::read(remote_root.join("src/nested/app.toml")).unwrap(),
+        nested_bytes
+    );
+    assert_eq!(fs::read(remote_root.join("src/empty.txt")).unwrap(), b"");
+    assert!(!remote_root.join("secret_link").exists());
+    assert!(!has_temp_files(&remote_root));
+    assert!(!has_temp_files(&remote_root.join("src")));
+
+    let final_up = up_events.lock().unwrap().last().cloned().unwrap();
+    assert!(final_up.is_dir);
+    assert_eq!(final_up.state, TransferState::Completed);
+    assert_eq!(final_up.total_files, Some(4));
+    assert_eq!(final_up.files_transferred, 4);
+    assert_eq!(final_up.total_bytes, Some(expected_bytes));
+    assert_eq!(final_up.bytes_transferred, expected_bytes);
+
+    // Add a remote symlink inside the folder and verify download skips it too.
+    let remote_secret = f.server.host("/srv/outside_secret");
+    fs::write(&remote_secret, b"do-not-download").unwrap();
+    std::os::unix::fs::symlink(&remote_secret, remote_root.join("remote_link")).unwrap();
+
+    let dl_root = local.path().join("downloads");
+    fs::create_dir(&dl_root).unwrap();
+    let dl_events = Arc::new(StdMutex::new(Vec::<TransferProgress>::new()));
+    let dl_sink = Arc::clone(&dl_events);
+    let handle = f.sftp.start_download_dir(
+        Arc::clone(&f.session),
+        rp("/home/alice/project"),
+        dl_root.join("project"),
+        OverwritePolicy::Fail,
+        Some(Arc::new(move |p: &TransferProgress| {
+            dl_sink.lock().unwrap().push(p.clone());
+        })),
+    );
+    let downloaded = handle.wait().await.expect("download folder");
+    assert_eq!(downloaded, expected_bytes);
+
+    let dest = dl_root.join("project");
+    assert!(dest.join("empty_sub").is_dir());
+    assert_eq!(fs::read(dest.join("README.md")).unwrap(), b"# Project\n");
+    assert_eq!(fs::read(dest.join("src/main.bin")).unwrap(), main_bytes);
+    assert_eq!(
+        fs::read(dest.join("src/nested/app.toml")).unwrap(),
+        nested_bytes
+    );
+    assert_eq!(fs::read(dest.join("src/empty.txt")).unwrap(), b"");
+    assert!(!dest.join("remote_link").exists());
+    assert!(!has_temp_files(&dest));
+    assert!(!has_temp_files(&dest.join("src")));
+
+    let final_dl = dl_events.lock().unwrap().last().cloned().unwrap();
+    assert!(final_dl.is_dir);
+    assert_eq!(final_dl.state, TransferState::Completed);
+    assert_eq!(final_dl.total_files, Some(4));
+    assert_eq!(final_dl.files_transferred, 4);
+    assert_eq!(final_dl.bytes_transferred, expected_bytes);
+
+    f.ssh.disconnect_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn folder_transfer_conflicts_merge_and_safety_checks() {
+    let f = fixture().await;
+    let local = tempfile::tempdir().unwrap();
+    let src_dir = local.path().join("bundle");
+    fs::create_dir_all(src_dir.join("sub")).unwrap();
+    fs::write(src_dir.join("shared.txt"), b"new-content").unwrap();
+    fs::write(src_dir.join("sub/added.txt"), b"added").unwrap();
+
+    let remote_bundle = f.server.host("/home/alice/bundle");
+    fs::create_dir_all(&remote_bundle).unwrap();
+    fs::write(remote_bundle.join("shared.txt"), b"old-content").unwrap();
+    fs::write(remote_bundle.join("keep.txt"), b"keep-me").unwrap();
+
+    // Without Overwrite, uploading onto an existing folder fails cleanly.
+    let err = f
+        .sftp
+        .start_upload_dir(
+            Arc::clone(&f.session),
+            src_dir.clone(),
+            rp("/home/alice/bundle"),
+            OverwritePolicy::Fail,
+            None,
+        )
+        .wait()
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SftpError::AlreadyExists(_)), "{err:?}");
+    assert_eq!(fs::read(remote_bundle.join("shared.txt")).unwrap(), b"old-content");
+
+    // With Overwrite, merges into existing remote folder, replacing conflicts and keeping extras.
+    f.sftp
+        .start_upload_dir(
+            Arc::clone(&f.session),
+            src_dir.clone(),
+            rp("/home/alice/bundle"),
+            OverwritePolicy::Overwrite,
+            None,
+        )
+        .wait()
+        .await
+        .expect("merge upload");
+    assert_eq!(fs::read(remote_bundle.join("shared.txt")).unwrap(), b"new-content");
+    assert_eq!(fs::read(remote_bundle.join("keep.txt")).unwrap(), b"keep-me");
+    assert_eq!(fs::read(remote_bundle.join("sub/added.txt")).unwrap(), b"added");
+
+    // Uploading a folder onto a remote regular file or symlink is always refused.
+    fs::write(f.server.host("/home/alice/regular"), b"x").unwrap();
+    std::os::unix::fs::symlink(
+        f.server.host("/home/alice/bundle"),
+        f.server.host("/home/alice/dirlink"),
+    )
+    .unwrap();
+    let err = f
+        .sftp
+        .start_upload_dir(
+            Arc::clone(&f.session),
+            src_dir.clone(),
+            rp("/home/alice/regular"),
+            OverwritePolicy::Overwrite,
+            None,
+        )
+        .wait()
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SftpError::NotADirectory(_)), "{err:?}");
+    let err = f
+        .sftp
+        .start_upload_dir(
+            Arc::clone(&f.session),
+            src_dir.clone(),
+            rp("/home/alice/dirlink"),
+            OverwritePolicy::Overwrite,
+            None,
+        )
+        .wait()
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SftpError::SymlinkRefused(_)), "{err:?}");
+
+    // Download conflict & merge checks.
+    let local_bundle = local.path().join("dl_bundle");
+    fs::create_dir(&local_bundle).unwrap();
+    fs::write(local_bundle.join("shared.txt"), b"local-old").unwrap();
+    fs::write(local_bundle.join("local_only.txt"), b"stay").unwrap();
+
+    let err = f
+        .sftp
+        .start_download_dir(
+            Arc::clone(&f.session),
+            rp("/home/alice/bundle"),
+            local_bundle.clone(),
+            OverwritePolicy::Fail,
+            None,
+        )
+        .wait()
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SftpError::AlreadyExists(_)), "{err:?}");
+    assert_eq!(fs::read(local_bundle.join("shared.txt")).unwrap(), b"local-old");
+
+    f.sftp
+        .start_download_dir(
+            Arc::clone(&f.session),
+            rp("/home/alice/bundle"),
+            local_bundle.clone(),
+            OverwritePolicy::Overwrite,
+            None,
+        )
+        .wait()
+        .await
+        .expect("merge download");
+    assert_eq!(fs::read(local_bundle.join("shared.txt")).unwrap(), b"new-content");
+    assert_eq!(fs::read(local_bundle.join("keep.txt")).unwrap(), b"keep-me");
+    assert_eq!(fs::read(local_bundle.join("local_only.txt")).unwrap(), b"stay");
+    assert_eq!(fs::read(local_bundle.join("sub/added.txt")).unwrap(), b"added");
+
+    // Downloading a folder onto a local symlink is refused even with Overwrite.
+    let local_link = local.path().join("local_dir_link");
+    std::os::unix::fs::symlink(&local_bundle, &local_link).unwrap();
+    let err = f
+        .sftp
+        .start_download_dir(
+            Arc::clone(&f.session),
+            rp("/home/alice/bundle"),
+            local_link,
+            OverwritePolicy::Overwrite,
+            None,
+        )
+        .wait()
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SftpError::SymlinkRefused(_)), "{err:?}");
+
+    f.ssh.disconnect_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelled_folder_transfer_stops_cleanly_without_partial_files() {
+    let f = fixture_with(SftpConfig {
+        chunk_size: 16 * 1024,
+        max_in_flight_requests: 1,
+        ..SftpConfig::default()
+    })
+    .await;
+    f.server
+        .shared
+        .set_behavior(|b| b.throttle = Some(Duration::from_millis(15)));
+
+    let local = tempfile::tempdir().unwrap();
+    let src_dir = local.path().join("big_folder");
+    fs::create_dir(&src_dir).unwrap();
+    fs::write(src_dir.join("a.bin"), payload(256 * 1024, 1)).unwrap();
+    fs::write(src_dir.join("b.bin"), payload(256 * 1024, 2)).unwrap();
+
+    let handle = f.sftp.start_upload_dir(
+        Arc::clone(&f.session),
+        src_dir,
+        rp("/home/alice/big_folder"),
+        OverwritePolicy::Fail,
+        None,
+    );
+    let rx = handle.subscribe();
+    wait_for(|| rx.borrow().bytes_transferred >= 16 * 1024).await;
+    handle.cancel();
+    let err = handle.wait().await.unwrap_err();
+    assert_eq!(err, SftpError::Cancelled);
+    assert!(!has_temp_files(&f.server.host("/home/alice/big_folder")));
+
+    f.ssh.disconnect_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn folder_transfer_enforces_depth_and_entry_limits() {
+    let f = fixture_with(SftpConfig {
+        max_recursive_depth: 2,
+        max_recursive_entries: 10,
+        ..SftpConfig::default()
+    })
+    .await;
+    let local = tempfile::tempdir().unwrap();
+    let deep = local.path().join("deep");
+    fs::create_dir_all(deep.join("a/b/c")).unwrap();
+    fs::write(deep.join("a/b/c/file.txt"), b"deep").unwrap();
+
+    let err = f
+        .sftp
+        .start_upload_dir(
+            Arc::clone(&f.session),
+            deep,
+            rp("/home/alice/deep"),
+            OverwritePolicy::Fail,
+            None,
+        )
+        .wait()
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SftpError::LimitExceeded(_)), "{err:?}");
+    assert!(!f.server.host("/home/alice/deep").exists());
+
+    // Remote depth limit for download_dir.
+    let remote_deep = f.server.host("/home/alice/rdeep");
+    fs::create_dir_all(remote_deep.join("x/y/z")).unwrap();
+    fs::write(remote_deep.join("x/y/z/f.txt"), b"deep").unwrap();
+    let err = f
+        .sftp
+        .start_download_dir(
+            Arc::clone(&f.session),
+            rp("/home/alice/rdeep"),
+            local.path().join("rdeep_out"),
+            OverwritePolicy::Fail,
+            None,
+        )
+        .wait()
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SftpError::LimitExceeded(_)), "{err:?}");
+    assert!(!local.path().join("rdeep_out").exists());
+
+    f.ssh.disconnect_all().await;
+}

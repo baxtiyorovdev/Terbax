@@ -44,7 +44,7 @@ component ThemeTile inherits Rectangle {
     border-radius: Theme.radius-lg;
     background: Theme.bg-input;
     border-width: root.active ? 2px : 1px;
-    border-color: root.active ? Theme.accent : (tile-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
+    border-color: root.active ? Theme.accent-border : (tile-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
 
     tile-touch := TouchArea {
         mouse-cursor: pointer;
@@ -92,8 +92,8 @@ export component SettingsPage inherits Rectangle {
     in property <string> app-version: "0.1.0";
     in property <bool> compact: false;
 
-    in-out property <bool> strict-host-key: true;
     in-out property <bool> keepalive-enabled: true;
+    in-out property <bool> copy-on-select: false;
     in-out property <bool> compact-density: true;
     in-out property <string> terminal-font-family: "JetBrains Mono";
     in-out property <int> font-size-pt: 13;
@@ -109,6 +109,8 @@ export component SettingsPage inherits Rectangle {
     callback terminal-font-changed(string);
     callback terminal-font-size-changed(int);
     callback scrollback-limit-changed(int);
+    callback keepalive-changed(bool);
+    callback copy-on-select-changed(bool);
 
     pure function next-font(font: string) -> string {
         if font == "JetBrains Mono" { return "Cascadia Mono"; }
@@ -411,8 +413,19 @@ export component SettingsPage inherits Rectangle {
                                         border-radius: 3px;
                                         background: c;
                                         border-width: 1px;
-                                        border-color: #ffffff22;
+                                        border-color: Theme.border-subtle;
                                     }
+                                }
+                            }
+
+                            SettingRow {
+                                title: "Copy on select";
+                                caption: "Automatically copy highlighted terminal text";
+
+                                Toggle {
+                                    y: (parent.height - self.height) / 2;
+                                    checked <=> root.copy-on-select;
+                                    toggled(val) => { root.copy-on-select-changed(val); }
                                 }
                             }
                         }
@@ -444,13 +457,13 @@ export component SettingsPage inherits Rectangle {
 
                                     Text {
                                         text: "Preview · " + root.terminal-font-family + " " + root.font-size-pt;
-                                        color: Theme.text-secondary;
+                                        color: Theme.text-terminal-muted;
                                         font-size: Theme.font-xs;
                                         vertical-alignment: center;
                                     }
                                 }
 
-                                Rectangle { height: 1px; background: Theme.border-subtle; }
+                                Rectangle { height: 1px; background: Theme.border-terminal; }
 
                                 VerticalLayout {
                                     padding: 14px;
@@ -465,12 +478,12 @@ export component SettingsPage inherits Rectangle {
                                     }
                                     HorizontalLayout {
                                         alignment: start;
-                                        Text { text: " M "; color: Theme.status-error; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
+                                        Text { text: " M "; color: Theme.term-error; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
                                         Text { text: "terraform/main.tf"; color: Theme.term-fg; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
                                     }
                                     HorizontalLayout {
                                         alignment: start;
-                                        Text { text: "?? "; color: Theme.status-error; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
+                                        Text { text: "?? "; color: Theme.term-error; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
                                         Text { text: "scripts/rotate-keys.sh"; color: Theme.term-dir; font-family: root.terminal-font-family; font-size: root.font-size-pt * 1px; }
                                     }
                                     HorizontalLayout {
@@ -503,7 +516,7 @@ export component SettingsPage inherits Rectangle {
                                 Toggle {
                                     y: (parent.height - self.height) / 2;
                                     checked <=> root.keepalive-enabled;
-                                    toggled(val) => { root.setting-notified(val ? "Keepalive enabled (30s)" : "Keepalive disabled"); }
+                                    toggled(val) => { root.keepalive-changed(val); }
                                 }
                             }
 
@@ -518,22 +531,22 @@ export component SettingsPage inherits Rectangle {
 
                             SettingRow {
                                 title: "Strict host key verification";
-                                caption: "Ask for new hosts, block changed keys";
+                                caption: "Ask for new hosts, always block changed keys";
 
-                                Toggle {
+                                Chip {
                                     y: (parent.height - self.height) / 2;
-                                    checked <=> root.strict-host-key;
-                                    toggled(val) => { root.setting-notified(val ? "Strict host key check enabled" : "Strict host key check relaxed"); }
+                                    text: "Enforced";
+                                    success: true;
                                 }
                             }
 
                             SettingRow {
                                 title: "Private keys";
-                                caption: "Encrypted in the local vault, never written as plaintext";
+                                caption: "Stored in OS secure store or Argon2id + XChaCha20-Poly1305 vault";
 
                                 Chip {
                                     y: (parent.height - self.height) / 2;
-                                    text: "AES-256";
+                                    text: "XChaCha20";
                                     success: true;
                                 }
                             }
@@ -552,16 +565,18 @@ export component SettingsPage inherits Rectangle {
                         Toggle {
                             y: (parent.height - self.height) / 2;
                             checked <=> root.keepalive-enabled;
+                            toggled(val) => { root.keepalive-changed(val); }
                         }
                     }
 
                     SettingRow {
                         title: "Strict host key verification";
-                        caption: "Ask for new hosts, block changed keys";
+                        caption: "Ask for new hosts, always block changed keys";
 
-                        Toggle {
+                        Chip {
                             y: (parent.height - self.height) / 2;
-                            checked <=> root.strict-host-key;
+                            text: "Enforced";
+                            success: true;
                         }
                     }
                 }

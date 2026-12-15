@@ -155,9 +155,9 @@ export component ConnectSshDialog inherits Modal {
         for key in root.available-keys : Rectangle {
             height: 36px;
             border-radius: Theme.radius-md;
-            background: root.selected-key-id == key.id ? #F2C94C14 : Theme.bg-input;
+            background: root.selected-key-id == key.id ? Theme.accent-subtle : Theme.bg-input;
             border-width: 1px;
-            border-color: root.selected-key-id == key.id ? Theme.accent : (key-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
+            border-color: root.selected-key-id == key.id ? Theme.accent-border : (key-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
 
             key-touch := TouchArea {
                 mouse-cursor: pointer;
@@ -211,7 +211,7 @@ export component ConnectSshDialog inherits Modal {
         border-radius: Theme.radius-md;
         background: Theme.status-error-soft;
         border-width: 1px;
-        border-color: #EF444466;
+        border-color: Theme.status-error-border;
 
         HorizontalLayout {
             padding: 10px;
@@ -290,7 +290,7 @@ export component HostKeyVerifyDialog inherits Modal {
 
             Text {
                 text: root.warning-message;
-                color: root.key-changed ? Theme.status-error : Theme.status-connecting;
+                color: root.key-changed ? Theme.status-error : Theme.status-connecting-text;
                 font-size: Theme.font-xs;
                 font-weight: 600;
                 wrap: word-wrap;

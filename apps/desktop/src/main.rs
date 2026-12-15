@@ -32,13 +32,14 @@ use ssh_keys::{
     ImportEncryptedBackupRequest, ImportKeyRequest, ImportPublicKeyRequest, KeyAlgorithm,
     KeyId as SshKeyId, KeyMetadata, PrivateKeyExportConfirmation, PrivateKeyExportMode,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use storage::{GroupId, HostId, HostSort, KeyId as StorageKeyId, SqliteStorage};
+use storage::{GroupId, HostId, HostSort, KeyId as StorageKeyId, SqliteStorage, ThemePreference};
 use terminal_adapter::{
     DesktopTerminalAdapter, dispatch_ui_host_key_prompt, register_ui_terminal_adapter,
     unregister_ui_terminal_adapter,
@@ -50,7 +51,7 @@ mod ui {
     slint::include_modules!();
 }
 
-use ui::{KeyHostLinkItem, MainWindow, SshKeyItem};
+use ui::{KeyHostLinkItem, MainWindow, SshKeyItem, Theme};
 
 #[derive(Debug, Default)]
 struct KeyUiState {
@@ -113,6 +114,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )));
 
     let window = MainWindow::new()?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        // Match `terbax.desktop` / `StartupWMClass=terbax` so Wayland and X11
+        // docks/taskbars resolve the Terbax application icon reliably.
+        let _ = slint::set_xdg_app_id("terbax");
+    }
     terminal_adapter.borrow().bind_row_model(&window);
     register_ui_terminal_adapter(Rc::clone(&terminal_adapter));
     register_ui_server_context(
@@ -140,11 +147,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     apply_snapshot(&window, &controller.borrow().snapshot()?);
+    window
+        .global::<Theme>()
+        .set_dark_mode(!matches!(initial_settings.theme, ThemePreference::Light));
     window.set_terminal_font_family(initial_settings.terminal_font.clone().into());
     window.set_terminal_font_size(i32::from(initial_settings.terminal_font_size));
     window.set_terminal_scrollback_limit(
         i32::try_from(initial_settings.scrollback_limit).unwrap_or(5000),
     );
+    window.set_keepalive_enabled(initial_settings.keepalive_interval_secs > 0);
+    window.set_copy_on_select(initial_settings.copy_on_select);
     sync_keys_ui(&window, &controller.borrow(), &key_ui_state.borrow());
     sync_server_ui(
         &window,
@@ -977,25 +989,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let window_weak = window.as_weak();
+        let browse_dialog_open = Rc::new(Cell::new(false));
+        window.on_browse_key_file(move |mode| {
+            if browse_dialog_open.replace(true) {
+                return;
+            }
+            let current_path = window_weak
+                .upgrade()
+                .map(|win| win.get_import_key_file_path().to_string())
+                .unwrap_or_default();
+            let dialog = build_import_key_file_dialog(mode, &current_path);
+            let window_weak = window_weak.clone();
+            let browse_dialog_open_done = Rc::clone(&browse_dialog_open);
+            if slint::spawn_local(async move {
+                let picked = dialog.pick_file().await;
+                browse_dialog_open_done.set(false);
+                if let Some(handle) = picked
+                    && let Some(win) = window_weak.upgrade()
+                    && win.get_import_key_modal_open()
+                {
+                    load_key_file_into_dialog(&win, handle.path());
+                }
+            })
+            .is_err()
+            {
+                browse_dialog_open.set(false);
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
         window.on_load_key_file(move |path| {
             let trimmed = path.trim();
+            if trimmed.is_empty() {
+                return;
+            }
             if let Some(win) = window_weak.upgrade() {
-                match fs::read_to_string(trimmed) {
-                    Ok(contents) => {
-                        win.set_import_key_content(contents.into());
-                        win.set_import_key_error("".into());
-                        if win.get_import_key_name().is_empty()
-                            && let Some(stem) =
-                                Path::new(trimmed).file_name().and_then(|s| s.to_str())
-                        {
-                            win.set_import_key_name(stem.into());
-                        }
-                        show_toast(&win, "Loaded key file for import", 0);
-                    }
-                    Err(err) => {
-                        win.set_import_key_error(format!("Failed to read file: {err}").into());
-                    }
-                }
+                load_key_file_into_dialog(&win, Path::new(trimmed));
             }
         });
     }
@@ -2013,6 +2043,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    {
+        let controller = Rc::clone(&controller);
+        window.on_theme_changed(move |dark| {
+            let ctrl = controller.borrow();
+            if let Ok(mut settings) = ctrl.load_settings() {
+                settings.theme = if dark {
+                    ThemePreference::Dark
+                } else {
+                    ThemePreference::Light
+                };
+                let _ = ctrl.save_settings(&settings);
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let controller = Rc::clone(&controller);
+        window.on_keepalive_changed(move |enabled| {
+            let ctrl = controller.borrow();
+            if let Ok(mut settings) = ctrl.load_settings() {
+                settings.keepalive_interval_secs = if enabled { 30 } else { 0 };
+                let _ = ctrl.save_settings(&settings);
+            }
+            if let Some(win) = window_weak.upgrade() {
+                show_toast(
+                    &win,
+                    if enabled {
+                        "Keepalive enabled (30s)"
+                    } else {
+                        "Keepalive disabled"
+                    },
+                    0,
+                );
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let controller = Rc::clone(&controller);
+        window.on_copy_on_select_changed(move |enabled| {
+            let ctrl = controller.borrow();
+            if let Ok(mut settings) = ctrl.load_settings() {
+                settings.copy_on_select = enabled;
+                let _ = ctrl.save_settings(&settings);
+            }
+            if let Some(win) = window_weak.upgrade() {
+                show_toast(
+                    &win,
+                    if enabled {
+                        "Copy on select enabled"
+                    } else {
+                        "Copy on select disabled"
+                    },
+                    0,
+                );
+            }
+        });
+    }
 
     // SFTP file manager
     sftp_adapter::install(&window, Rc::clone(&controller));
@@ -2033,8 +2121,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let ctrl = controller_for_refresh.borrow();
             sync_keys_ui(win, &ctrl, &key_ui_state.borrow());
             if let Ok(settings) = ctrl.load_settings() {
+                win.global::<Theme>()
+                    .set_dark_mode(!matches!(settings.theme, ThemePreference::Light));
                 win.set_terminal_font_family(settings.terminal_font.clone().into());
                 win.set_terminal_font_size(i32::from(settings.terminal_font_size));
+                win.set_keepalive_enabled(settings.keepalive_interval_secs > 0);
+                win.set_copy_on_select(settings.copy_on_select);
                 let _ = terminal_adapter.borrow_mut().set_scrollback_limit(
                     win,
                     &ctrl,
@@ -2043,6 +2135,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             drop(ctrl);
             server_adapter::dispatch_ui_server_refresh(win);
+            advanced_adapter::dispatch_ui_refresh(win);
         });
         backup_adapter::install(&window, Rc::clone(&controller), on_data_changed);
     }
@@ -2258,6 +2351,103 @@ pub(crate) fn show_toast(window: &MainWindow, message: &str, kind: i32) {
     window.set_toast_visible(true);
 }
 
+const MAX_IMPORT_KEY_FILE_BYTES: u64 = 1024 * 1024;
+
+fn read_key_file_for_import(path: &Path) -> Result<String, String> {
+    let meta = fs::metadata(path).map_err(|err| format!("Failed to read file: {err}"))?;
+    if !meta.is_file() {
+        return Err("Selected path is not a regular file.".to_owned());
+    }
+    if meta.len() > MAX_IMPORT_KEY_FILE_BYTES {
+        return Err(format!(
+            "Key file is too large ({} bytes; maximum supported size is 1 MiB).",
+            meta.len()
+        ));
+    }
+    fs::read_to_string(path).map_err(|err| format!("Failed to read file: {err}"))
+}
+
+fn load_key_file_into_dialog(win: &MainWindow, path: &Path) {
+    match read_key_file_for_import(path) {
+        Ok(contents) => {
+            win.set_import_key_file_path(path.display().to_string().into());
+            win.set_import_key_content(contents.into());
+            win.set_import_key_error("".into());
+            if win.get_import_key_name().is_empty()
+                && let Some(stem) = path.file_name().and_then(|s| s.to_str())
+            {
+                win.set_import_key_name(stem.into());
+            }
+            show_toast(win, "Loaded key file for import", 0);
+        }
+        Err(err) => {
+            win.set_import_key_error(err.into());
+        }
+    }
+}
+
+fn default_ssh_key_browse_dir(current_path: &str) -> Option<PathBuf> {
+    let trimmed = current_path.trim();
+    if !trimmed.is_empty() {
+        let candidate = Path::new(trimmed);
+        if candidate.is_dir() {
+            return Some(candidate.to_path_buf());
+        }
+        if let Some(parent) = candidate.parent()
+            && !parent.as_os_str().is_empty()
+            && parent.is_dir()
+        {
+            return Some(parent.to_path_buf());
+        }
+    }
+
+    let home = env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)?;
+    let ssh_dir = home.join(".ssh");
+    if ssh_dir.is_dir() {
+        Some(ssh_dir)
+    } else if home.is_dir() {
+        Some(home)
+    } else {
+        None
+    }
+}
+
+fn build_import_key_file_dialog(mode: i32, current_path: &str) -> rfd::AsyncFileDialog {
+    let title = match mode {
+        1 => "Select SSH Public Key",
+        2 => "Select Terbax Encrypted Key Backup",
+        _ => "Select SSH Private Key",
+    };
+
+    let mut dialog = rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .set_show_hidden_files(true);
+
+    if let Some(dir) = default_ssh_key_browse_dir(current_path) {
+        dialog = dialog.set_directory(dir);
+    }
+
+    // Private SSH keys commonly have no file extension (e.g. `id_ed25519`, `id_rsa`), so keep
+    // mode 0 unfiltered. On macOS, `rfd` merges filters into a flat allowed-types list where `*`
+    // is not a wildcard, so only attach extension filters on non-macOS targets.
+    #[cfg(not(target_os = "macos"))]
+    {
+        dialog = match mode {
+            1 => dialog
+                .add_filter("SSH Public Keys (*.pub)", &["pub"])
+                .add_filter("All Files", &["*"]),
+            2 => dialog
+                .add_filter("Terbax Key Backups (*.tbxkey)", &["tbxkey"])
+                .add_filter("All Files", &["*"]),
+            _ => dialog,
+        };
+    }
+
+    dialog
+}
+
 fn write_exported_file(path: &Path, bytes: &[u8], sensitive: bool) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -2303,4 +2493,60 @@ pub(crate) fn format_unix_date(timestamp: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
     format!("{year:04}-{m:02}-{d:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_key_file_for_import_reads_regular_file_and_rejects_oversized_or_dir() {
+        let dir = env::temp_dir().join(format!("terbax_key_import_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        let key_path = dir.join("id_ed25519.pub");
+        let sample = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest user@host\n";
+        fs::write(&key_path, sample).expect("write sample key");
+
+        assert_eq!(
+            read_key_file_for_import(&key_path).expect("read key"),
+            sample
+        );
+        assert!(read_key_file_for_import(&dir).is_err());
+
+        let big_path = dir.join("huge.key");
+        let big_file = fs::File::create(&big_path).expect("create big file");
+        big_file
+            .set_len(MAX_IMPORT_KEY_FILE_BYTES + 1)
+            .expect("extend big file");
+        assert!(
+            read_key_file_for_import(&big_path)
+                .expect_err("reject >1MiB file")
+                .contains("too large")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_ssh_key_browse_dir_prefers_existing_path_or_parent() {
+        let dir = env::temp_dir().join(format!("terbax_browse_dir_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        let file = dir.join("id_ed25519");
+        fs::write(&file, "dummy").expect("write file");
+
+        assert_eq!(
+            default_ssh_key_browse_dir(&dir.to_string_lossy()).as_deref(),
+            Some(dir.as_path())
+        );
+        assert_eq!(
+            default_ssh_key_browse_dir(&file.to_string_lossy()).as_deref(),
+            Some(dir.as_path())
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

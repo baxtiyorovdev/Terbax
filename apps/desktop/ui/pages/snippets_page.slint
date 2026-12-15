@@ -80,7 +80,7 @@ component SnippetCard inherits Rectangle {
     height: card-layout.preferred-height;
     background: Theme.bg-surface;
     border-width: 1px;
-    border-color: root.selected ? Theme.accent : (card-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
+    border-color: root.selected ? Theme.accent-border : (card-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
     border-radius: Theme.radius-xl;
 
     card-touch := TouchArea {
@@ -194,7 +194,7 @@ component SnippetDetail inherits VerticalLayout {
             y: 14px;
             width: parent.width - 28px;
             text: root.item.command;
-            color: Theme.term-fg;
+            color: Theme.text-code;
             font-family: Theme.font-mono;
             font-size: Theme.font-sm;
             wrap: word-wrap;
@@ -208,7 +208,7 @@ component SnippetDetail inherits VerticalLayout {
             border-radius: Theme.radius-md;
             background: Theme.status-error-soft;
             border-width: 1px;
-            border-color: #EF444455;
+            border-color: Theme.status-error-border;
             height: risk-text.preferred-height + 20px;
 
             risk-text := Text {
@@ -256,7 +256,7 @@ component SnippetDetail inherits VerticalLayout {
 
         Text {
             text: SnippetsUi.run-target-connected ? "connected" : "not connected";
-            color: SnippetsUi.run-target-connected ? Theme.status-online : Theme.text-secondary;
+            color: SnippetsUi.run-target-connected ? Theme.status-online-text : Theme.text-secondary;
             font-size: Theme.font-xs;
             vertical-alignment: center;
         }
@@ -610,7 +610,7 @@ export component SnippetsPage inherits Rectangle {
                 x: 12px;
                 width: parent.width - 24px;
                 text: SnippetsUi.confirm-command;
-                color: Theme.term-fg;
+                color: Theme.text-code;
                 font-family: Theme.font-mono;
                 font-size: Theme.font-sm;
                 wrap: word-wrap;

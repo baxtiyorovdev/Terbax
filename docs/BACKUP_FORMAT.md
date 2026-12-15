@@ -52,6 +52,8 @@ preferences.json            application settings
 keys/index.json             SSH key metadata (public keys, fingerprints)
 keys/private/0001.key       OpenSSH private key (only with explicit consent; encrypted archives only)
 metadata/known_hosts.json   trusted host keys
+extensions/profiles.json    per-host connection profiles (forward-compatible v1 extension)
+extensions/snippets.json    reusable command snippets (forward-compatible v1 extension)
 extensions/...              reserved for future, optional data (ignored by v1 readers)
 ```
 
@@ -94,7 +96,9 @@ itself be unencrypted: nested encryption is rejected.
     "keys": 1,
     "private_keys": 0,
     "known_hosts": 1,
-    "preferences": true
+    "preferences": true,
+    "profiles": 1,
+    "snippets": 2
   },
   "entries": [
     { "path": "hosts.json", "size": 1673,
@@ -115,7 +119,7 @@ itself be unencrypted: nested encryption is rejected.
 | `encrypted` | `true` if and only if `encryption` is present. A mismatch is rejected. |
 | `encryption` | Encryption descriptor (§4), encrypted archives only. |
 | `contents` | Summary shown in the preview. It is cross-checked against the decoded entries, and a mismatch is rejected. Omitted in the outer manifest of encrypted files. |
-| `contents.kind` | `full`, `all_servers`, `selected_servers`, `groups`, `ssh_keys`, `settings` or `custom`. Unknown values decode as `unknown`. Informational only. |
+| `contents.kind` | `full`, `all_servers`, `selected_servers`, `groups`, `ssh_keys`, `settings`, `snippets` or `custom`. Unknown values decode as `unknown`. Informational only. |
 | `entries` | Every file in the archive except `mimetype` and `manifest.json`, with exact byte `size` and lowercase hex `sha256`. The list must match the archive's files **exactly**: missing, extra or mismatched entries fail with `IntegrityCheckFailed`. In the outer manifest of an encrypted archive the only entry is `payload.enc`, whose integrity comes from the AEAD tag. |
 
 ### 2.1 Versioning and extensibility
@@ -258,14 +262,32 @@ for port 22, `[hostname]:port` otherwise.
 `theme` is `dark`, `light` or `system`. Values are range-checked by the same
 validation used by the Settings page.
 
-### 3.7 Duplicate detection inside an archive
+### 3.7 `extensions/profiles.json`
+
+Optional v1-compatible extension entry storing per-host connection profiles
+(timeouts, keepalive, preferred auth, terminal type, environment variables,
+compression, saved port-forwarding rules, jump host chains, and `ProxyCommand`).
+Older v1 readers ignore unknown entries under `extensions/` with a warning;
+current readers validate and restore profiles atomically alongside hosts,
+remapping `host_id` and `jump_host_ids` when hosts are imported under fresh IDs.
+
+### 3.8 `extensions/snippets.json`
+
+Optional v1-compatible extension entry storing saved command snippets (`id`,
+`name`, `description`, `command`, `category`, `tags`, timestamps). Snippets
+never store secrets and support `Skip`, `Overwrite`, and `Keep both` conflict
+resolutions on restore.
+
+### 3.9 Duplicate detection inside an archive
 
 An archive is rejected with `DuplicateId` if it contains any of the following:
 
 - two hosts with the same `id`;
 - two groups with the same `id` or the same name;
 - two keys with the same `id` or `fingerprint`;
-- two known-host entries for the same `host_pattern` and `algorithm`.
+- two known-host entries for the same `host_pattern` and `algorithm`;
+- two connection profiles for the same `host_id`;
+- two command snippets with the same `id`.
 
 ---
 

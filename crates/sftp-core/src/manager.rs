@@ -6,7 +6,7 @@ use crate::error::SftpError;
 use crate::path::RemotePath;
 use crate::transfer::{
     OverwritePolicy, TransferControl, TransferDirection, TransferId, TransferNotifyFn,
-    TransferProgress, TransferState, download_file, upload_file,
+    TransferProgress, TransferState, download_dir, download_file, upload_dir, upload_file,
 };
 use ssh_core::{CancellationToken, SessionId, SharedRuntime, SshSession};
 use std::collections::HashMap;
@@ -185,9 +185,30 @@ impl SftpManager {
     ) -> TransferHandle {
         self.start_transfer(
             TransferDirection::Upload,
+            false,
             ssh,
             local_path,
             remote_path,
+            overwrite,
+            notify,
+        )
+    }
+
+    /// Starts a recursive folder upload of `local_dir` to `remote_dir` on the shared runtime.
+    pub fn start_upload_dir(
+        &self,
+        ssh: Arc<SshSession>,
+        local_dir: PathBuf,
+        remote_dir: RemotePath,
+        overwrite: OverwritePolicy,
+        notify: Option<TransferNotifyFn>,
+    ) -> TransferHandle {
+        self.start_transfer(
+            TransferDirection::Upload,
+            true,
+            ssh,
+            local_dir,
+            remote_dir,
             overwrite,
             notify,
         )
@@ -204,6 +225,7 @@ impl SftpManager {
     ) -> TransferHandle {
         self.start_transfer(
             TransferDirection::Download,
+            false,
             ssh,
             local_path,
             remote_path,
@@ -212,9 +234,31 @@ impl SftpManager {
         )
     }
 
+    /// Starts a recursive folder download of `remote_dir` to `local_dir` on the shared runtime.
+    pub fn start_download_dir(
+        &self,
+        ssh: Arc<SshSession>,
+        remote_dir: RemotePath,
+        local_dir: PathBuf,
+        overwrite: OverwritePolicy,
+        notify: Option<TransferNotifyFn>,
+    ) -> TransferHandle {
+        self.start_transfer(
+            TransferDirection::Download,
+            true,
+            ssh,
+            local_dir,
+            remote_dir,
+            overwrite,
+            notify,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn start_transfer(
         &self,
         direction: TransferDirection,
+        is_dir: bool,
         ssh: Arc<SshSession>,
         local_path: PathBuf,
         remote_path: RemotePath,
@@ -222,7 +266,11 @@ impl SftpManager {
         notify: Option<TransferNotifyFn>,
     ) -> TransferHandle {
         let id = TransferId(self.next_transfer_id.fetch_add(1, Ordering::Relaxed));
-        let initial = TransferProgress::new(id, direction, local_path.clone(), remote_path.clone());
+        let initial = if is_dir {
+            TransferProgress::new_dir(id, direction, local_path.clone(), remote_path.clone())
+        } else {
+            TransferProgress::new(id, direction, local_path.clone(), remote_path.clone())
+        };
         let (control, progress_rx) =
             TransferControl::new(initial, notify, self.config().progress_notify_interval);
         let cancel = control.cancel_token().clone();
@@ -244,12 +292,18 @@ impl SftpManager {
                     })?,
                 };
                 let client = cache.client(&ssh).await?;
-                match direction {
-                    TransferDirection::Upload => {
+                match (direction, is_dir) {
+                    (TransferDirection::Upload, false) => {
                         upload_file(&client, &local_path, &remote_path, overwrite, &control).await
                     }
-                    TransferDirection::Download => {
+                    (TransferDirection::Upload, true) => {
+                        upload_dir(&client, &local_path, &remote_path, overwrite, &control).await
+                    }
+                    (TransferDirection::Download, false) => {
                         download_file(&client, &remote_path, &local_path, overwrite, &control).await
+                    }
+                    (TransferDirection::Download, true) => {
+                        download_dir(&client, &remote_path, &local_path, overwrite, &control).await
                     }
                 }
             }

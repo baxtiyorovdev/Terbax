@@ -8,6 +8,7 @@ pub mod connection_profile;
 pub mod server_manager;
 pub mod sftp_browser;
 pub mod snippets;
+pub mod ssh_config_import;
 pub mod terminal_session;
 
 pub use connection_profile::{
@@ -18,6 +19,10 @@ pub use connection_profile::{
 pub use snippets::{
     CommandRiskAssessment, CommandRiskLevel, SnippetExecutionPlan, SnippetInput,
     assess_command_risk, command_to_terminal_input,
+};
+pub use ssh_config_import::{
+    ParsedSshConfigHost, SshConfigImportReport, SshConfigParseResult, default_ssh_config_path,
+    default_system_username, parse_ssh_config_file, parse_ssh_config_str,
 };
 
 pub use server_manager::{
@@ -1528,6 +1533,102 @@ impl AppController {
             section_status,
         })
     }
+
+    /// Imports parsed OpenSSH `~/.ssh/config` hosts into local storage (idempotently).
+    ///
+    /// Existing servers with the same alias (case-insensitive) or identical
+    /// `(hostname, port, username)` are skipped. Per-host connection profiles
+    /// (timeouts, keepalive, compression, forwarding rules, `ProxyCommand`, and
+    /// `ProxyJump` references resolved by host name) are saved automatically.
+    pub fn import_ssh_config_hosts(
+        &self,
+        parsed: &[ParsedSshConfigHost],
+    ) -> Result<SshConfigImportReport, AppError> {
+        let existing = self.services.hosts.list_hosts(HostSort::default())?;
+        let mut known_by_name: std::collections::BTreeMap<String, HostId> = existing
+            .iter()
+            .map(|h| (h.name.trim().to_ascii_lowercase(), h.id.clone()))
+            .collect();
+        let mut known_endpoints: std::collections::BTreeSet<(String, u16, String)> = existing
+            .iter()
+            .map(|h| {
+                (
+                    h.hostname.trim().to_ascii_lowercase(),
+                    h.port,
+                    h.username.clone(),
+                )
+            })
+            .collect();
+
+        let mut report = SshConfigImportReport::default();
+        let mut imported_pairs: Vec<(HostId, &ParsedSshConfigHost)> = Vec::new();
+
+        for item in parsed {
+            let name_key = item.alias.trim().to_ascii_lowercase();
+            let endpoint_key = (
+                item.hostname.trim().to_ascii_lowercase(),
+                item.port,
+                item.username.clone(),
+            );
+            if known_by_name.contains_key(&name_key) || known_endpoints.contains(&endpoint_key) {
+                report.skipped_existing += 1;
+                continue;
+            }
+            let random_hex = crypto::random_bytes(6)
+                .map(|bytes| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+                .unwrap_or_else(|_| format!("{}", storage::now_unix_timestamp()));
+            let id = HostId(format!("host-sshcfg-{random_hex}"));
+            let candidate = ssh_config_import::parsed_host_to_ssh_host(item, id);
+            if let Err(err) = candidate.validate() {
+                report.skipped_invalid += 1;
+                report
+                    .warnings
+                    .push(format!("Skipped `{}`: {err}", item.alias));
+                continue;
+            }
+            let saved = self.services.hosts.create_host(candidate)?;
+            known_by_name.insert(name_key, saved.id.clone());
+            known_endpoints.insert(endpoint_key);
+            imported_pairs.push((saved.id, item));
+            report.imported += 1;
+        }
+
+        // Second pass: save per-host connection profiles once all hosts exist so
+        // ProxyJump aliases can resolve to either newly imported or pre-existing hosts.
+        for (host_id, item) in imported_pairs {
+            if !item.has_profile_overrides() {
+                continue;
+            }
+            let mut jump_ids = Vec::new();
+            for hop in &item.proxy_jump {
+                let hop_key = hop.trim().to_ascii_lowercase();
+                if let Some(resolved) = known_by_name.get(&hop_key) {
+                    if resolved != &host_id && !jump_ids.contains(resolved) {
+                        jump_ids.push(resolved.clone());
+                    }
+                } else {
+                    report.warnings.push(format!(
+                        "Host `{}` references ProxyJump `{hop}` which was not found.",
+                        item.alias
+                    ));
+                }
+            }
+            let profile = ssh_config_import::parsed_host_to_profile(item, host_id, jump_ids);
+            if profile.is_default() {
+                continue;
+            }
+            if let Err(err) = self.save_connection_profile(profile) {
+                report.warnings.push(format!(
+                    "Imported `{}` but could not save its connection profile: {err}",
+                    item.alias
+                ));
+            } else {
+                report.profiles_saved += 1;
+            }
+        }
+
+        Ok(report)
+    }
 }
 
 #[cfg(test)]
@@ -1596,6 +1697,55 @@ mod tests {
         assert_eq!(
             controller.select_section_by_index(99),
             NavigationSection::Settings
+        );
+    }
+
+    #[test]
+    fn import_ssh_config_hosts_is_idempotent_and_wires_profiles_and_jumps() {
+        let controller = sqlite_controller();
+        let raw = r#"
+Host bastion
+    HostName bastion.example.com
+    User ops
+    Port 2222
+
+Host app-1
+    HostName 10.0.0.10
+    User deploy
+    ProxyJump bastion
+    LocalForward 15432 127.0.0.1:5432
+    ServerAliveInterval 30
+    Compression yes
+"#;
+        let parsed = crate::parse_ssh_config_str(raw, "fallback");
+        let first = controller
+            .import_ssh_config_hosts(&parsed.hosts)
+            .expect("first import");
+        assert_eq!(first.imported, 2);
+        assert_eq!(first.profiles_saved, 1);
+        assert_eq!(first.skipped_existing, 0);
+
+        let hosts = controller.list_hosts(HostSort::default()).expect("hosts");
+        assert_eq!(hosts.len(), 2);
+        let bastion = hosts.iter().find(|h| h.name == "bastion").expect("bastion");
+        let app = hosts.iter().find(|h| h.name == "app-1").expect("app-1");
+        let profile = controller
+            .get_connection_profile(&app.id)
+            .expect("profile");
+        assert_eq!(profile.jump_host_ids, vec![bastion.id.clone()]);
+        assert_eq!(profile.keepalive_interval_secs, Some(30));
+        assert!(profile.compression);
+        assert_eq!(profile.forwarding_rules.len(), 1);
+
+        // Re-importing the exact same config skips both hosts without duplicating.
+        let second = controller
+            .import_ssh_config_hosts(&parsed.hosts)
+            .expect("second import");
+        assert_eq!(second.imported, 0);
+        assert_eq!(second.skipped_existing, 2);
+        assert_eq!(
+            controller.list_hosts(HostSort::default()).expect("hosts").len(),
+            2
         );
     }
 

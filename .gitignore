@@ -8,3 +8,11 @@ Thumbs.db
 *.swo
 .vscode/
 .idea/
+
+# Local signing certificates and private keys (never commit secrets)
+packaging/certs/
+*.pfx
+*.p12
+*.private.asc
+*.privkey.asc
+*.key

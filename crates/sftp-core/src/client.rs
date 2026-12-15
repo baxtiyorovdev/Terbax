@@ -262,7 +262,7 @@ impl SftpClient {
         Ok(entries)
     }
 
-    async fn list_dir_raw(&self, dir: &RemotePath) -> Result<Vec<RemoteEntry>, SftpError> {
+    pub(crate) async fn list_dir_raw(&self, dir: &RemotePath) -> Result<Vec<RemoteEntry>, SftpError> {
         self.ensure_open()?;
         let read = self
             .session

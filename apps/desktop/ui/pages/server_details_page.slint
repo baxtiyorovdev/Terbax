@@ -306,7 +306,7 @@ export component ServerDetailsPage inherits Flickable {
 
                 Text {
                     text: root.host.tags == "" ? "No tags assigned" : root.host.tags;
-                    color: Theme.accent;
+                    color: root.host.tags == "" ? Theme.text-muted : Theme.accent-text;
                     font-size: Theme.font-sm;
                     font-family: Theme.font-mono;
                 }

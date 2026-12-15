@@ -18,8 +18,9 @@ app-core.workspace = true
 backup.workspace = true
 crypto.workspace = true
 platform.workspace = true
+rfd.workspace = true
 sftp-core.workspace = true
-slint.workspace = true
+slint = { workspace = true, features = ["unstable-winit-030"] }
 ssh-core.workspace = true
 ssh-keys.workspace = true
 storage.workspace = true
@@ -28,3 +29,6 @@ tokio.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true

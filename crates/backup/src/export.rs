@@ -6,11 +6,12 @@ use crate::format::{
     ContentsSummary, ENCRYPTION_SCHEME_VERSION, ENTRY_SCHEMA_VERSION, EncryptionInfo, ExportKind,
     FORMAT_ID, FORMAT_VERSION, GROUPS_ENTRY, HOSTS_ENTRY, KEYS_INDEX_ENTRY, KNOWN_HOSTS_ENTRY,
     MIN_PASSWORD_CHARS, Manifest, ManifestEntry, PAYLOAD_AAD_CONTEXT, PAYLOAD_ENTRY,
-    PREFERENCES_ENTRY, PRIVATE_KEYS_DIR, sha256_hex,
+    PREFERENCES_ENTRY, PRIVATE_KEYS_DIR, PROFILES_ENTRY, SNIPPETS_ENTRY, sha256_hex,
 };
 use crate::model::{
     GroupRecord, GroupsFile, HostRecord, HostsFile, KeyRecord, KeysFile, KnownHostEntry,
-    KnownHostsFile, PreferencesFile, SettingsRecord, to_json,
+    KnownHostsFile, PreferencesFile, ProfileRecord, ProfilesFile, SettingsRecord, SnippetRecord,
+    SnippetsFile, to_json,
 };
 use crate::store::LocalState;
 use crypto::{ENVELOPE_OVERHEAD, KdfParams, SecretBytes, seal_with_passphrase};
@@ -19,8 +20,8 @@ use ssh_keys::{PrivateKeyExportConfirmation, SSH_KEY_SECRET_SERVICE, private_key
 use std::collections::BTreeSet;
 use std::fmt;
 use storage::{
-    AuthenticationMethod, GroupId, HostId, KnownHostRecord, SshGroup, SshHost, SshKeyMetadata,
-    now_unix_timestamp,
+    AuthenticationMethod, ConnectionProfile, GroupId, HostId, KnownHostRecord, Snippet, SshGroup,
+    SshHost, SshKeyMetadata, now_unix_timestamp,
 };
 use zeroize::Zeroize;
 
@@ -68,6 +69,26 @@ pub enum KnownHostScope {
     All,
     /// Fingerprints whose pattern matches an exported server.
     MatchingHosts,
+}
+
+/// Which per-host connection profiles to export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileScope {
+    /// No connection profiles.
+    None,
+    /// Every saved connection profile.
+    All,
+    /// Connection profiles belonging to the exported servers.
+    MatchingHosts,
+}
+
+/// Which reusable command snippets to export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnippetScope {
+    /// No command snippets.
+    None,
+    /// Every saved command snippet.
+    All,
 }
 
 /// Private key handling. Private keys are excluded unless explicitly included **and**
@@ -144,6 +165,10 @@ pub struct ExportOptions {
     pub include_settings: bool,
     /// Known-host fingerprints to export.
     pub known_hosts: KnownHostScope,
+    /// Per-host connection profiles to export.
+    pub profiles: ProfileScope,
+    /// Reusable command snippets to export.
+    pub snippets: SnippetScope,
     /// Password for an encrypted backup (`None` = unencrypted).
     pub password: Option<BackupPassword>,
     /// Argon2id parameters for encrypted backups.
@@ -161,12 +186,14 @@ impl ExportOptions {
             private_keys: PrivateKeyPolicy::Exclude,
             include_settings: false,
             known_hosts: KnownHostScope::None,
+            profiles: ProfileScope::None,
+            snippets: SnippetScope::None,
             password: None,
             kdf_params: KdfParams::interactive(),
         }
     }
 
-    /// Full backup: all servers, groups, key metadata, settings, and known hosts.
+    /// Full backup: all servers, groups, key metadata, profiles, snippets, settings, and known hosts.
     #[must_use]
     pub fn full() -> Self {
         Self {
@@ -175,6 +202,8 @@ impl ExportOptions {
             keys: KeyScope::All,
             include_settings: true,
             known_hosts: KnownHostScope::All,
+            profiles: ProfileScope::All,
+            snippets: SnippetScope::All,
             ..Self::base(ExportKind::Full)
         }
     }
@@ -188,7 +217,16 @@ impl ExportOptions {
         }
     }
 
-    /// All servers with their groups, key metadata, and known-host fingerprints.
+    /// All saved command snippets.
+    #[must_use]
+    pub fn snippets() -> Self {
+        Self {
+            snippets: SnippetScope::All,
+            ..Self::base(ExportKind::Snippets)
+        }
+    }
+
+    /// All servers with their groups, key metadata, connection profiles, and known-host fingerprints.
     #[must_use]
     pub fn all_servers() -> Self {
         Self {
@@ -196,11 +234,12 @@ impl ExportOptions {
             groups: GroupScope::Referenced,
             keys: KeyScope::Referenced,
             known_hosts: KnownHostScope::MatchingHosts,
+            profiles: ProfileScope::MatchingHosts,
             ..Self::base(ExportKind::AllServers)
         }
     }
 
-    /// Selected servers with their groups, key metadata, and known-host fingerprints.
+    /// Selected servers with their groups, key metadata, connection profiles, and known-host fingerprints.
     #[must_use]
     pub fn selected_servers(ids: Vec<HostId>) -> Self {
         Self {
@@ -208,11 +247,12 @@ impl ExportOptions {
             groups: GroupScope::Referenced,
             keys: KeyScope::Referenced,
             known_hosts: KnownHostScope::MatchingHosts,
+            profiles: ProfileScope::MatchingHosts,
             ..Self::base(ExportKind::SelectedServers)
         }
     }
 
-    /// Server groups (empty = all) with their member servers.
+    /// Server groups (empty = all) with their member servers and connection profiles.
     #[must_use]
     pub fn groups(ids: Vec<GroupId>) -> Self {
         Self {
@@ -220,6 +260,7 @@ impl ExportOptions {
             include_group_members: true,
             keys: KeyScope::Referenced,
             known_hosts: KnownHostScope::MatchingHosts,
+            profiles: ProfileScope::MatchingHosts,
             ..Self::base(ExportKind::Groups)
         }
     }
@@ -299,6 +340,8 @@ struct Selection {
     groups: Vec<SshGroup>,
     keys: Vec<SshKeyMetadata>,
     known_hosts: Vec<KnownHostRecord>,
+    profiles: Vec<ConnectionProfile>,
+    snippets: Vec<Snippet>,
 }
 
 fn select(state: &LocalState, options: &ExportOptions) -> Result<Selection, BackupError> {
@@ -406,11 +449,32 @@ fn select(state: &LocalState, options: &ExportOptions) -> Result<Selection, Back
         }
     };
 
+    let profiles: Vec<ConnectionProfile> = match options.profiles {
+        ProfileScope::None => Vec::new(),
+        ProfileScope::All => state.profiles.clone(),
+        ProfileScope::MatchingHosts => {
+            let exported_hosts: BTreeSet<&str> = hosts.iter().map(|h| h.id.0.as_str()).collect();
+            state
+                .profiles
+                .iter()
+                .filter(|p| exported_hosts.contains(p.host_id.0.as_str()))
+                .cloned()
+                .collect()
+        }
+    };
+
+    let snippets: Vec<Snippet> = match options.snippets {
+        SnippetScope::None => Vec::new(),
+        SnippetScope::All => state.snippets.clone(),
+    };
+
     Ok(Selection {
         hosts,
         groups,
         keys,
         known_hosts,
+        profiles,
+        snippets,
     })
 }
 
@@ -445,10 +509,14 @@ pub(crate) fn build_export(
     let groups_requested = options.groups != GroupScope::None;
     let keys_requested = options.keys != KeyScope::None;
     let known_requested = options.known_hosts != KnownHostScope::None;
+    let profiles_requested = options.profiles != ProfileScope::None;
+    let snippets_requested = options.snippets != SnippetScope::None;
     if !hosts_requested
         && !groups_requested
         && !keys_requested
         && !known_requested
+        && !profiles_requested
+        && !snippets_requested
         && !options.include_settings
     {
         return Err(BackupError::InvalidSelection(
@@ -480,6 +548,21 @@ pub(crate) fn build_export(
     if missing_keys > 0 {
         warnings.push(format!(
             "{missing_keys} server(s) reference SSH keys that are not part of this export."
+        ));
+    }
+    let exported_host_ids: BTreeSet<&str> = sel.hosts.iter().map(|h| h.id.0.as_str()).collect();
+    let missing_jumps = sel
+        .profiles
+        .iter()
+        .filter(|p| {
+            p.jump_host_ids
+                .iter()
+                .any(|jid| !exported_host_ids.contains(jid.0.as_str()))
+        })
+        .count();
+    if missing_jumps > 0 {
+        warnings.push(format!(
+            "{missing_jumps} connection profile(s) reference jump hosts that are not part of this export."
         ));
     }
 
@@ -568,6 +651,20 @@ pub(crate) fn build_export(
         };
         push_json(&mut entries, PREFERENCES_ENTRY, to_json(&file)?);
     }
+    if profiles_requested && !sel.profiles.is_empty() {
+        let file = ProfilesFile {
+            schema_version: ENTRY_SCHEMA_VERSION,
+            profiles: sel.profiles.iter().map(ProfileRecord::from).collect(),
+        };
+        push_json(&mut entries, PROFILES_ENTRY, to_json(&file)?);
+    }
+    if snippets_requested && !sel.snippets.is_empty() {
+        let file = SnippetsFile {
+            schema_version: ENTRY_SCHEMA_VERSION,
+            snippets: sel.snippets.iter().map(SnippetRecord::from).collect(),
+        };
+        push_json(&mut entries, SNIPPETS_ENTRY, to_json(&file)?);
+    }
 
     let summary = ContentsSummary {
         kind: options.kind,
@@ -577,6 +674,8 @@ pub(crate) fn build_export(
         private_keys: private_count,
         known_hosts: sel.known_hosts.len(),
         preferences: options.include_settings,
+        profiles: sel.profiles.len(),
+        snippets: sel.snippets.len(),
     };
     let created_at = now_unix_timestamp();
     let manifest = Manifest {

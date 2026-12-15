@@ -55,7 +55,7 @@ component TermTab inherits Rectangle {
     preferred-width: tab-row.preferred-width;
     border-top-left-radius: Theme.radius-md;
     border-top-right-radius: Theme.radius-md;
-    background: root.active ? Theme.bg-terminal : (tab-touch.has-hover ? #ffffff08 : transparent);
+    background: root.active ? Theme.bg-terminal : (tab-touch.has-hover ? Theme.bg-hover : transparent);
 
     tab-touch := TouchArea {
         mouse-cursor: pointer;
@@ -70,7 +70,7 @@ component TermTab inherits Rectangle {
         border-top-left-radius: Theme.radius-md;
         border-top-right-radius: Theme.radius-md;
         border-width: 1px;
-        border-color: Theme.border-subtle;
+        border-color: Theme.dark-mode ? Theme.border-subtle : Theme.bg-terminal;
     }
 
     if root.active : Rectangle {
@@ -96,7 +96,7 @@ component TermTab inherits Rectangle {
 
         Text {
             text: root.label;
-            color: root.active ? Theme.text-primary : Theme.text-secondary;
+            color: root.active ? Theme.text-terminal-bright : Theme.text-secondary;
             font-size: Theme.font-md;
             font-weight: root.active ? 600 : 400;
             vertical-alignment: center;
@@ -105,7 +105,7 @@ component TermTab inherits Rectangle {
 
         if root.status == 0 || root.status == 3 : Text {
             text: root.status == 3 ? "Error" : "Disconnected";
-            color: Theme.status-error;
+            color: root.active ? Theme.term-error : Theme.status-error;
             font-size: Theme.font-sm;
             vertical-alignment: center;
         }
@@ -113,7 +113,7 @@ component TermTab inherits Rectangle {
         if root.active && root.status != 0 && root.status != 3 && root.subtitle != "" : Text {
             max-width: 110px;
             text: root.subtitle;
-            color: Theme.text-secondary;
+            color: Theme.text-terminal-muted;
             font-size: Theme.font-sm;
             vertical-alignment: center;
             overflow: elide;
@@ -124,7 +124,7 @@ component TermTab inherits Rectangle {
             height: 20px;
             y: (parent.height - self.height) / 2;
             border-radius: Theme.radius-sm;
-            background: close-touch.has-hover ? #ffffff14 : transparent;
+            background: close-touch.has-hover ? (root.active ? #ffffff1a : Theme.bg-active) : transparent;
 
             close-touch := TouchArea {
                 mouse-cursor: pointer;
@@ -136,7 +136,9 @@ component TermTab inherits Rectangle {
                 y: 4px;
                 name: "close";
                 size: 12px;
-                color: close-touch.has-hover ? Theme.text-primary : Theme.text-muted;
+                color: root.active
+                    ? (close-touch.has-hover ? Theme.text-terminal-bright : Theme.text-terminal-muted)
+                    : (close-touch.has-hover ? Theme.text-primary : Theme.text-muted);
             }
         }
     }
@@ -184,6 +186,7 @@ export component TerminalPage inherits VerticalLayout {
     // Typography settings (synced with persisted AppSettings)
     in property <string> terminal-font-family: "JetBrains Mono";
     in property <int> terminal-font-size: 13;
+    in property <bool> copy-on-select: false;
 
     in property <bool> compact: false;
 
@@ -500,6 +503,9 @@ export component TerminalPage inherits VerticalLayout {
                                     }
                                 }
                             } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                if root.dragging-selection && root.copy-on-select && root.has-selection {
+                                    root.copy-clicked();
+                                }
                                 root.dragging-selection = false;
                             }
                         }
@@ -562,7 +568,7 @@ export component TerminalPage inherits VerticalLayout {
                 border-radius: Theme.radius-sm;
                 background: Theme.bg-surface-elevated;
                 border-width: 1px;
-                border-color: Theme.accent;
+                border-color: Theme.accent-border;
 
                 TouchArea {
                     mouse-cursor: pointer;
@@ -593,9 +599,9 @@ export component TerminalPage inherits VerticalLayout {
                 y: parent.height - self.height - 10px;
                 height: 24px;
                 border-radius: Theme.radius-xs;
-                background: #151a23dd;
+                background: Theme.bg-terminal-chip;
                 border-width: 1px;
-                border-color: Theme.border-subtle;
+                border-color: Theme.border-terminal;
 
                 TouchArea {
                     mouse-cursor: pointer;
@@ -608,7 +614,7 @@ export component TerminalPage inherits VerticalLayout {
 
                     Text {
                         text: "Click terminal to focus keyboard input";
-                        color: Theme.text-muted;
+                        color: Theme.text-terminal-muted;
                         font-size: Theme.font-2xs;
                         vertical-alignment: center;
                     }
@@ -629,7 +635,7 @@ export component TerminalPage inherits VerticalLayout {
                 border-radius: Theme.radius-lg;
                 background: Theme.bg-surface;
                 border-width: 1px;
-                border-color: root.active-status == 3 ? #EF444466 : Theme.border-strong;
+                border-color: root.active-status == 3 ? Theme.status-error-border : Theme.border-strong;
 
                 HorizontalLayout {
                     padding-left: 14px;
@@ -715,7 +721,7 @@ export component TerminalPage inherits VerticalLayout {
                     StatusCell {
                         max-width: 280px;
                         text: root.active-status-label;
-                        color: Palette.status-color(root.active-status);
+                        color: Palette.status-text-color(root.active-status);
                     }
                 }
 
@@ -924,7 +930,7 @@ export component TerminalPage inherits VerticalLayout {
                         border-radius: Theme.radius-md;
                         background: snip-touch.has-hover ? Theme.bg-elevated : Theme.bg-surface;
                         border-width: 1px;
-                        border-color: snip.risky ? #EF444455 : Theme.border-subtle;
+                        border-color: snip.risky ? Theme.status-error-border : Theme.border-subtle;
 
                         snip-touch := TouchArea {
                             mouse-cursor: pointer;

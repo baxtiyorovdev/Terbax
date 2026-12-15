@@ -221,6 +221,8 @@ export component MainWindow inherits Window {
     in property <bool> terminal-has-selection: false;
     in-out property <string> terminal-font-family: "JetBrains Mono";
     in-out property <int> terminal-font-size: 13;
+    in-out property <bool> keepalive-enabled: true;
+    in-out property <bool> copy-on-select: false;
 
     // Quick Connect & Host Key Verification modal state
     in-out property <bool> connect-ssh-modal-open: false;
@@ -333,6 +335,7 @@ export component MainWindow inherits Window {
 
     // SSH Key Manager callbacks
     callback create-ssh-key(string, string, string);
+    callback browse-key-file(int);
     callback load-key-file(string);
     callback import-private-key(string, string, string);
     callback import-public-key(string, string);
@@ -376,6 +379,9 @@ export component MainWindow inherits Window {
 
     callback confirm-dialog-accepted();
     callback show-toast(string, int);
+    callback theme-changed(bool);
+    callback keepalive-changed(bool);
+    callback copy-on-select-changed(bool);
 
     // Responsive viewport breakpoints
     property <bool> is-compact: root.width < Theme.breakpoint-compact;
@@ -877,6 +883,7 @@ export component MainWindow inherits Window {
                         has-selection: root.terminal-has-selection;
                         terminal-font-family: root.terminal-font-family;
                         terminal-font-size: root.terminal-font-size;
+                        copy-on-select: root.copy-on-select;
                         compact: root.is-compact;
                         tab-selected(idx) => { root.select-terminal-tab(idx); }
                         tab-closed(idx) => { root.close-terminal-tab(idx); }
@@ -933,9 +940,12 @@ export component MainWindow inherits Window {
                         terminal-font-family: root.terminal-font-family;
                         font-size-pt: root.terminal-font-size;
                         scrollback-limit: root.terminal-scrollback-limit;
+                        keepalive-enabled <=> root.keepalive-enabled;
+                        copy-on-select <=> root.copy-on-select;
                         compact: root.is-compact;
                         tab <=> root.settings-tab;
                         theme-changed(dark) => {
+                            root.theme-changed(dark);
                             root.show-toast(dark ? "Dark theme active" : "Light theme active", 0);
                         }
                         open-import-export => { root.settings-subview = 1; }
@@ -943,6 +953,8 @@ export component MainWindow inherits Window {
                         terminal-font-changed(font) => { root.terminal-font-changed(font); }
                         terminal-font-size-changed(size) => { root.terminal-font-size-changed(size); }
                         scrollback-limit-changed(limit) => { root.terminal-scrollback-limit-changed(limit); }
+                        keepalive-changed(enabled) => { root.keepalive-changed(enabled); }
+                        copy-on-select-changed(enabled) => { root.copy-on-select-changed(enabled); }
                     }
 
                     // 5.1 Backup & Restore
@@ -999,6 +1011,7 @@ export component MainWindow inherits Window {
         backup-passphrase <=> root.import-key-backup-passphrase;
         error-message <=> root.import-key-error;
         closed => { root.import-key-modal-open = false; }
+        browse-file-clicked(mode) => { root.browse-key-file(mode); }
         load-file-clicked(path) => { root.load-key-file(path); }
         import-private-submitted(name, pem, pass) => {
             root.import-private-key(name, pem, pass);

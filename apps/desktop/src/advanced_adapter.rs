@@ -857,6 +857,14 @@ fn stop_forward(window: &MainWindow, ctx: &Ctx, forward_id: ForwardId) {
     });
 }
 
+/// Refreshes both Snippets and Profiles views from storage (e.g. after a backup restore).
+pub fn dispatch_ui_refresh(window: &MainWindow) {
+    with_ctx(|ctx| {
+        refresh_snippets(window, ctx);
+        refresh_profiles(window, ctx);
+    });
+}
+
 /// Starts the rules of `host_id` explicitly marked *auto-start* on a freshly connected
 /// session. Does nothing when there are none. Failures are reported in a toast.
 pub fn start_auto_forwards(window: &MainWindow, session: Arc<SshSession>, host_id: &HostId) {

@@ -2,8 +2,9 @@
 
 use crate::BackupError;
 use storage::{
-    AppSettings, GroupRepository, HostRepository, HostSort, KeyMetadataRepository, KnownHostRecord,
-    KnownHostsRepository, SettingsRepository, SqliteStorage, SqliteTransaction, SshGroup, SshHost,
+    AppSettings, ConnectionProfile, ConnectionProfileRepository, GroupRepository, HostRepository,
+    HostSort, KeyMetadataRepository, KnownHostRecord, KnownHostsRepository, SettingsRepository,
+    Snippet, SnippetRepository, SqliteStorage, SqliteTransaction, SshGroup, SshHost,
     SshKeyMetadata, StorageError,
 };
 
@@ -20,6 +21,10 @@ pub struct LocalState {
     pub known_hosts: Vec<KnownHostRecord>,
     /// Application settings.
     pub settings: AppSettings,
+    /// Per-host connection profiles.
+    pub profiles: Vec<ConnectionProfile>,
+    /// Saved command snippets.
+    pub snippets: Vec<Snippet>,
 }
 
 /// One database mutation performed during a restore.
@@ -37,6 +42,12 @@ pub enum RestoreOp {
     InsertHost(SshHost),
     /// Overwrite an existing host (matched by id).
     UpdateHost(SshHost),
+    /// Insert or replace a per-host connection profile.
+    SaveProfile(ConnectionProfile),
+    /// Insert a new command snippet.
+    InsertSnippet(Snippet),
+    /// Overwrite an existing command snippet (matched by id).
+    UpdateSnippet(Snippet),
     /// Add or replace a trusted known-host fingerprint.
     TrustHost(KnownHostRecord),
     /// Replace application settings.
@@ -69,6 +80,9 @@ pub fn apply_op(tx: &mut SqliteTransaction<'_>, op: &RestoreOp) -> Result<(), St
         RestoreOp::UpdateKey(k) => tx.update_key(k.clone()).map(drop),
         RestoreOp::InsertHost(h) => tx.create_host(h.clone()).map(drop),
         RestoreOp::UpdateHost(h) => tx.update_host(h.clone()).map(drop),
+        RestoreOp::SaveProfile(p) => tx.save_connection_profile(p.clone()).map(drop),
+        RestoreOp::InsertSnippet(s) => tx.create_snippet(s.clone()).map(drop),
+        RestoreOp::UpdateSnippet(s) => tx.update_snippet(s.clone()).map(drop),
         RestoreOp::TrustHost(r) => tx.trust_host(r),
         RestoreOp::SaveSettings(s) => tx.save_settings(s),
     }
@@ -82,6 +96,8 @@ impl RestoreStore for SqliteStorage {
             keys: KeyMetadataRepository::list_keys(self)?,
             known_hosts: self.list_known_hosts()?,
             settings: self.load_settings()?,
+            profiles: self.list_connection_profiles()?,
+            snippets: self.list_snippets()?,
         })
     }
 
