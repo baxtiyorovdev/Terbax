@@ -18,6 +18,9 @@ members = [
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
+authors = ["baxtiyorov.dev <baxtiyorov.dev@gmail.com>"]
+homepage = "https://baxtiyorov.dev"
+repository = "https://github.com/baxtiyorovdev/Terbax"
 license = "MIT OR Apache-2.0"
 publish = false
 

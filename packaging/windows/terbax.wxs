@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
     Name="Terbax"
-    Manufacturer="Terbax"
+    Manufacturer="baxtiyorov.dev"
     Version="$(var.Version)"
     UpgradeCode="9f4b2c7e-6d18-4b5a-a921-3c8e4d7b10f2"
     Scope="perMachine">

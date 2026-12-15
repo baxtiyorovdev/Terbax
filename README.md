@@ -76,3 +76,16 @@ cargo run --release -p terbax-desktop
 - [ROADMAP.md](ROADMAP.md) — Phased implementation plan from Phase 1 foundation through desktop and mobile releases.
 - [docs/BACKUP_FORMAT.md](docs/BACKUP_FORMAT.md) — The `.sshx` backup format: container layout, versioning, encryption, validation, and restore semantics.
 - [docs/MOBILE.md](docs/MOBILE.md) — Android and iOS build requirements, signing, installation, lifecycle guarantees, and platform limitations.
+
+## Creator
+
+Created by **baxtiyorov.dev** ([https://baxtiyorov.dev](https://baxtiyorov.dev)).
+
+## License
+
+Dual-licensed under either of:
+
+- MIT License ([LICENSE-MIT](LICENSE-MIT))
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+
+at your option.
