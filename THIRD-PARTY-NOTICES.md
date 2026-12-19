@@ -1,0 +1,42 @@
+# Third-Party Notices
+
+Terbax is © baxtiyorov.dev and is dual-licensed under either the
+[MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE),
+at your option.
+
+Terbax binaries (desktop, Android APK, iOS IPA) include the third-party
+components listed below. Their license terms apply to those components.
+
+## Slint UI toolkit
+
+- Project: https://slint.dev — © SixtyFPS GmbH
+- License used by Terbax: **Slint Royalty-free Desktop, Mobile, and Web
+  Applications License 2.0** (`LicenseRef-Slint-Royalty-free-2.0`).
+- Attribution (section 2a of that license): the `AboutSlint` widget is shown in
+  *Settings → About* on desktop and in *Settings → About Terbax* on Android/iOS.
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
+
+Full license text: <https://github.com/slint-ui/slint/blob/master/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md>
+
+## Fonts
+
+- **Inter** — © The Inter Project Authors, SIL Open Font License 1.1
+  (`apps/desktop/ui/fonts/Inter-LICENSE.txt`).
+- **JetBrains Mono** — © The JetBrains Mono Project Authors, SIL Open Font
+  License 1.1 (`apps/desktop/ui/fonts/JetBrainsMono-LICENSE.txt`).
+
+## Rust crates
+
+Terbax is built from Rust crates published on crates.io, including `russh`,
+`russh-sftp`, `ssh-key`, `rusqlite` (with bundled SQLite, public domain),
+`tokio`, `ring`, `argon2`, `chacha20poly1305`, `serde`, `zip`, `vte` and
+`keyring-core`. They are distributed under permissive licenses (MIT,
+Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 or public domain). The exact list of
+crates and versions is recorded in [`Cargo.lock`](Cargo.lock); each crate's
+license is published with its source on crates.io.
+
+## Android libraries
+
+`androidx.core` and `androidx.security:security-crypto` — © The Android Open
+Source Project, Apache License 2.0.

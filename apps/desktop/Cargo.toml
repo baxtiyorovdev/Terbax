@@ -23,7 +23,10 @@ crypto.workspace = true
 platform.workspace = true
 rfd.workspace = true
 sftp-core.workspace = true
-slint = { workspace = true, features = ["unstable-winit-030"] }
+slint = { workspace = true, features = [
+    "std", "backend-default", "renderer-femtovg", "renderer-software", "accessibility", "compat-1-2", "system-tray",
+    "unstable-winit-030",
+] }
 ssh-core.workspace = true
 ssh-keys.workspace = true
 storage.workspace = true

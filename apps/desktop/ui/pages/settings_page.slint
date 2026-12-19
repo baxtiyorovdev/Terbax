@@ -1,3 +1,4 @@
+import { AboutSlint } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { AppButton } from "../components/button.slint";
 import { IconButton } from "../components/icon_button.slint";
@@ -609,6 +610,17 @@ export component SettingsPage inherits Rectangle {
                     SettingRow { title: "Platform"; caption: root.platform-label; }
                     SettingRow { title: "Config directory"; caption: root.config-dir; }
                     SettingRow { title: "Fonts"; caption: "Inter and JetBrains Mono, SIL Open Font License 1.1"; }
+                    SettingRow { title: "UI toolkit"; caption: "Slint, Slint Royalty-free License 2.0"; }
+
+                    // Attribution required by the Slint Royalty-free Desktop, Mobile,
+                    // and Web Applications License 2.0 (section 2a).
+                    HorizontalLayout {
+                        alignment: center;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+
+                        AboutSlint { }
+                    }
                 }
             }
         }

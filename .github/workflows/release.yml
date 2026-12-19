@@ -691,8 +691,12 @@ jobs:
               "${OUT_APK}.aligned"
             rm -f "${KEYSTORE_FILE}" "${OUT_APK}.aligned"
           else
-            cp "${APK_SRC}" "dist/terbax-${TAG}-android-unsigned.apk"
+            # No release keystore configured: Gradle signs the APK with the debug key
+            # so it can still be installed (Android rejects unsigned APKs).
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; publishing a debug-signed APK."
+            cp "${APK_SRC}" "${OUT_APK}"
           fi
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "${OUT_APK}"
 
       - name: Upload Android release artifacts
         uses: actions/upload-artifact@v4

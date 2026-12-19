@@ -52,7 +52,11 @@ slint = { workspace = true, default-features = false, features = [
 ] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-slint.workspace = true
+# Slint default feature set (the workspace dependency disables defaults so the
+# Android/iOS targets above can pick a minimal backend/renderer set).
+slint = { workspace = true, features = [
+    "std", "backend-default", "renderer-femtovg", "renderer-software", "accessibility", "compat-1-2", "system-tray",
+] }
 
 [build-dependencies]
 slint-build.workspace = true
