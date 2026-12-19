@@ -64,6 +64,8 @@ jobs:
             packaging/linux/sign_artifacts.sh \
             packaging/windows/generate_cert.sh \
             apps/mobile/android/build_android.sh \
+            apps/mobile/android/smoke_test.sh \
+            apps/mobile/android/check_native_libs.sh \
             apps/mobile/ios/build_for_ios_with_cargo.bash; do
             bash -n "${script}"
           done
@@ -93,16 +95,25 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
+          # The prebuilt Skia binaries (skia-bindings) are compiled with a recent NDK and
+          # link libc++ statically from the NDK we link with, so it must be at least as new.
+          # Use the newest stable NDK (no beta/rc); check_native_libs.sh verifies the result.
+          NDK_VERSION="$("${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --list 2>/dev/null \
+            | grep -oE '^[[:space:]]*ndk;[0-9]+\.[0-9]+\.[0-9]+[[:space:]]' \
+            | sed -E 's/[[:space:]]//g' | cut -d';' -f2 | sort -V | tail -n 1)"
+          echo "Using Android NDK ${NDK_VERSION}"
           "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" \
-            "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VERSION}"
           {
             echo "ANDROID_HOME=${SDK_ROOT}"
             echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
-            echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018"
+            echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/${NDK_VERSION}"
+            echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/${NDK_VERSION}"
             echo "ANDROID_JAR=${SDK_ROOT}/platforms/android-35/android.jar"
             echo "ANDROID_D8_JAR=${SDK_ROOT}/build-tools/35.0.0/lib/d8.jar"
             echo "ANDROID_BUILD_TOOLS_VERSION=35.0.0"
           } >> "$GITHUB_ENV"
+          "${SDK_ROOT}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | head -n 1
 
       - name: Install Rust Android targets
         uses: dtolnay/rust-toolchain@stable
@@ -125,6 +136,7 @@ jobs:
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 26 \
             -o apps/mobile/android/app/src/main/jniLibs \
             build -p terbax-mobile --lib --release --locked
+          apps/mobile/android/check_native_libs.sh apps/mobile/android/app/src/main/jniLibs
           (cd apps/mobile/android && gradle assembleRelease --no-daemon)
           APK_SRC=$(find apps/mobile/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "${APK_SRC}"
@@ -137,3 +149,43 @@ jobs:
           name: terbax-android-apk
           path: dist/*.apk
           if-no-files-found: error
+
+  android-smoke-test:
+    name: Android emulator launch test
+    needs: build-android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: terbax-android-apk
+          path: dist
+
+      - name: Launch APK on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          disable-animations: true
+          script: bash apps/mobile/android/smoke_test.sh "$(ls dist/*.apk | head -n 1)" smoke-out
+
+      - name: Upload logcat and screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-smoke-test
+          path: smoke-out/
+          if-no-files-found: ignore
