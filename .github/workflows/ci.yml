@@ -95,17 +95,25 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
+          # The prebuilt Skia binaries (skia-bindings) are compiled with a recent NDK and
+          # link libc++ statically from the NDK we link with, so it must be at least as new.
+          # Use the newest stable NDK (no beta/rc); check_native_libs.sh verifies the result.
+          NDK_VERSION="$("${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --list 2>/dev/null \
+            | grep -oE '^[[:space:]]*ndk;[0-9]+\.[0-9]+\.[0-9]+[[:space:]]' \
+            | sed -E 's/[[:space:]]//g' | cut -d';' -f2 | sort -V | tail -n 1)"
+          echo "Using Android NDK ${NDK_VERSION}"
           "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" \
-            "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865"
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VERSION}"
           {
             echo "ANDROID_HOME=${SDK_ROOT}"
             echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
-            echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/29.0.14206865"
-            echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/29.0.14206865"
+            echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/${NDK_VERSION}"
+            echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/${NDK_VERSION}"
             echo "ANDROID_JAR=${SDK_ROOT}/platforms/android-35/android.jar"
             echo "ANDROID_D8_JAR=${SDK_ROOT}/build-tools/35.0.0/lib/d8.jar"
             echo "ANDROID_BUILD_TOOLS_VERSION=35.0.0"
           } >> "$GITHUB_ENV"
+          "${SDK_ROOT}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | head -n 1
 
       - name: Install Rust Android targets
         uses: dtolnay/rust-toolchain@stable

@@ -40,7 +40,7 @@ Zero SSH protocol, key-management, backup, or terminal-emulation logic is duplic
 
 ### Android Build Requirements
 - **Android SDK** (API 35 compile/target SDK, minSdk 26 / Android 8.0+).
-- **Android NDK** r29 (`ANDROID_NDK_HOME` set). Must match the NDK used for the prebuilt Skia binaries, otherwise the app crashes at launch with `cannot locate symbol "_ZNSt6__ndk1..."`; `android/check_native_libs.sh` detects this.
+- **Android NDK**: the newest stable release (CI installs it automatically; `ANDROID_NDK_HOME` set). It must be at least as new as the NDK used for the prebuilt Skia binaries; otherwise the app crashes at launch with `cannot locate symbol "_ZNSt6__ndk1..."`; `android/check_native_libs.sh` detects this.
 - **Java JDK 17** and Gradle 8.x (or Android Studio Ladybug+).
 - **Rust Android targets**:
   ```bash
