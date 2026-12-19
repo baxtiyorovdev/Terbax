@@ -64,6 +64,7 @@ jobs:
             packaging/linux/sign_artifacts.sh \
             packaging/windows/generate_cert.sh \
             apps/mobile/android/build_android.sh \
+            apps/mobile/android/smoke_test.sh \
             apps/mobile/ios/build_for_ios_with_cargo.bash; do
             bash -n "${script}"
           done
@@ -137,3 +138,43 @@ jobs:
           name: terbax-android-apk
           path: dist/*.apk
           if-no-files-found: error
+
+  android-smoke-test:
+    name: Android emulator launch test
+    needs: build-android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: terbax-android-apk
+          path: dist
+
+      - name: Launch APK on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          disable-animations: true
+          script: bash apps/mobile/android/smoke_test.sh "$(ls dist/*.apk | head -n 1)" smoke-out
+
+      - name: Upload logcat and screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-smoke-test
+          path: smoke-out/
+          if-no-files-found: ignore

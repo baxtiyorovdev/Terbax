@@ -26,6 +26,9 @@ use std::sync::Arc;
 /// Android `NativeActivity` Rust entry point invoked by `android-activity`.
 #[unsafe(no_mangle)]
 pub fn android_main(app: slint::android::AndroidApp) {
+    install_panic_logger();
+    android_log("Terbax android_main started");
+
     // Initialize Slint with an Android activity lifecycle listener.
     if let Err(err) = slint::android::init_with_event_listener(app.clone(), |event| {
         if let PollEvent::Main(main_event) = event {
@@ -59,7 +62,7 @@ pub fn android_main(app: slint::android::AndroidApp) {
             }
         }
     }) {
-        eprintln!("Terbax Android Slint initialization failed: {err}");
+        android_log(&format!("Terbax Android Slint initialization failed: {err}"));
         return;
     }
 
@@ -71,7 +74,7 @@ pub fn android_main(app: slint::android::AndroidApp) {
     {
         Ok(ctx) => ctx,
         Err(err) => {
-            eprintln!("Terbax Android path resolution failed: {err}");
+            android_log(&format!("Terbax Android path resolution failed: {err}"));
             return;
         }
     };
@@ -79,14 +82,41 @@ pub fn android_main(app: slint::android::AndroidApp) {
     let bundle = match build_jni_bundle(&app, platform_context.clone()) {
         Ok(b) => b,
         Err(err) => {
-            eprintln!("Terbax Android JNI bridge fallback: {err}");
+            android_log(&format!("Terbax Android JNI bridge fallback: {err}"));
             MobilePlatformBundle::minimal(platform_context)
         }
     };
 
     if let Err(err) = run_mobile_app(bundle) {
-        eprintln!("Terbax Android runtime error: {err}");
+        android_log(&format!("Terbax Android runtime error: {err}"));
     }
+}
+
+unsafe extern "C" {
+    fn __android_log_write(
+        prio: std::ffi::c_int,
+        tag: *const std::ffi::c_char,
+        text: *const std::ffi::c_char,
+    ) -> std::ffi::c_int;
+}
+
+/// Writes a line to Android logcat (tag `Terbax`). `eprintln!` output is discarded on Android.
+pub(crate) fn android_log(message: &str) {
+    const ANDROID_LOG_ERROR: std::ffi::c_int = 6;
+    let text = std::ffi::CString::new(message.replace('\0', " ")).unwrap_or_default();
+    // SAFETY: both pointers are valid NUL-terminated strings for the duration of the call.
+    unsafe {
+        __android_log_write(ANDROID_LOG_ERROR, c"Terbax".as_ptr(), text.as_ptr());
+    }
+}
+
+fn install_panic_logger() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        android_log(&format!("PANIC: {info}\n{backtrace}"));
+        previous(info);
+    }));
 }
 
 struct AndroidJniContext {
