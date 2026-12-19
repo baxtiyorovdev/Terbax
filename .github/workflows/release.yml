@@ -432,7 +432,6 @@ jobs:
             echo "PKG_CONFIG_PATH="
             echo "PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
           } >> "$GITHUB_ENV"
-          "${SDK_ROOT}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | head -n 1
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -639,6 +638,7 @@ jobs:
             echo "ANDROID_D8_JAR=${SDK_ROOT}/build-tools/35.0.0/lib/d8.jar"
             echo "ANDROID_BUILD_TOOLS_VERSION=35.0.0"
           } >> "$GITHUB_ENV"
+          "${SDK_ROOT}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | head -n 1
           test -f "${SDK_ROOT}/platforms/android-35/android.jar"
           test -f "${SDK_ROOT}/build-tools/35.0.0/lib/d8.jar"
 
