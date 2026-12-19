@@ -65,6 +65,7 @@ jobs:
             packaging/windows/generate_cert.sh \
             apps/mobile/android/build_android.sh \
             apps/mobile/android/smoke_test.sh \
+            apps/mobile/android/copy_libcxx.sh \
             apps/mobile/ios/build_for_ios_with_cargo.bash; do
             bash -n "${script}"
           done
@@ -126,10 +127,11 @@ jobs:
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 26 \
             -o apps/mobile/android/app/src/main/jniLibs \
             build -p terbax-mobile --lib --release --locked
+          apps/mobile/android/copy_libcxx.sh apps/mobile/android/app/src/main/jniLibs arm64-v8a armeabi-v7a x86_64
           (cd apps/mobile/android && gradle assembleRelease --no-daemon)
           APK_SRC=$(find apps/mobile/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "${APK_SRC}"
-          unzip -l "${APK_SRC}" | grep -E "assets/licenses/|lib/.*/libterbax_mobile.so"
+          unzip -l "${APK_SRC}" | grep -E "assets/licenses/|lib/.*/libterbax_mobile.so|lib/.*/libc\+\+_shared.so"
           cp "${APK_SRC}" "dist/terbax-${GITHUB_SHA::8}-android.apk"
 
       - name: Upload APK

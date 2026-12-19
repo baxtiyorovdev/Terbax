@@ -51,6 +51,7 @@ echo "==> Building terbax-mobile (${PROFILE}) for Android ABIs: ${ABIS[*]}"
     cargo ndk "${NDK_ARGS[@]}" --platform 26 -o "${JNI_LIBS_DIR}" \
         build -p terbax-mobile --lib "${CARGO_FLAGS[@]}"
 )
+"${SCRIPT_DIR}/copy_libcxx.sh" "${JNI_LIBS_DIR}" "${ABIS[@]}"
 
 if [[ -x "${SCRIPT_DIR}/gradlew" ]]; then
     echo "==> Packaging Android APK via Gradle (${GRADLE_TASK})"
