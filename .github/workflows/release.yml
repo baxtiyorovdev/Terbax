@@ -621,11 +621,12 @@ jobs:
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0" \
-            "ndk;27.2.12479018"
+            "ndk;29.0.14206865"
           {
             echo "ANDROID_HOME=${SDK_ROOT}"
             echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
-            echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018"
+            echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/29.0.14206865"
+            echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/29.0.14206865"
             echo "ANDROID_JAR=${SDK_ROOT}/platforms/android-35/android.jar"
             echo "ANDROID_D8_JAR=${SDK_ROOT}/build-tools/35.0.0/lib/d8.jar"
             echo "ANDROID_BUILD_TOOLS_VERSION=35.0.0"
@@ -668,7 +669,7 @@ jobs:
             --platform 26 \
             -o apps/mobile/android/app/src/main/jniLibs \
             build -p terbax-mobile --lib --release --locked
-          apps/mobile/android/copy_libcxx.sh apps/mobile/android/app/src/main/jniLibs arm64-v8a armeabi-v7a x86_64
+          apps/mobile/android/check_native_libs.sh apps/mobile/android/app/src/main/jniLibs
 
           (cd apps/mobile/android && gradle assembleRelease --no-daemon)
           APK_SRC=$(find apps/mobile/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)

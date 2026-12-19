@@ -65,7 +65,7 @@ jobs:
             packaging/windows/generate_cert.sh \
             apps/mobile/android/build_android.sh \
             apps/mobile/android/smoke_test.sh \
-            apps/mobile/android/copy_libcxx.sh \
+            apps/mobile/android/check_native_libs.sh \
             apps/mobile/ios/build_for_ios_with_cargo.bash; do
             bash -n "${script}"
           done
@@ -96,11 +96,12 @@ jobs:
           SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
           "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" \
-            "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865"
           {
             echo "ANDROID_HOME=${SDK_ROOT}"
             echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
-            echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018"
+            echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/29.0.14206865"
+            echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/29.0.14206865"
             echo "ANDROID_JAR=${SDK_ROOT}/platforms/android-35/android.jar"
             echo "ANDROID_D8_JAR=${SDK_ROOT}/build-tools/35.0.0/lib/d8.jar"
             echo "ANDROID_BUILD_TOOLS_VERSION=35.0.0"
@@ -127,11 +128,11 @@ jobs:
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 26 \
             -o apps/mobile/android/app/src/main/jniLibs \
             build -p terbax-mobile --lib --release --locked
-          apps/mobile/android/copy_libcxx.sh apps/mobile/android/app/src/main/jniLibs arm64-v8a armeabi-v7a x86_64
+          apps/mobile/android/check_native_libs.sh apps/mobile/android/app/src/main/jniLibs
           (cd apps/mobile/android && gradle assembleRelease --no-daemon)
           APK_SRC=$(find apps/mobile/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "${APK_SRC}"
-          unzip -l "${APK_SRC}" | grep -E "assets/licenses/|lib/.*/libterbax_mobile.so|lib/.*/libc\+\+_shared.so"
+          unzip -l "${APK_SRC}" | grep -E "assets/licenses/|lib/.*/libterbax_mobile.so"
           cp "${APK_SRC}" "dist/terbax-${GITHUB_SHA::8}-android.apk"
 
       - name: Upload APK
