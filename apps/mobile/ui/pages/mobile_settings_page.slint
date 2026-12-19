@@ -1,3 +1,4 @@
+import { AboutSlint } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import {
     MobileButton,
@@ -391,6 +392,44 @@ export component MobileSettingsPage inherits VerticalLayout {
                         variant: "secondary";
                         compact: true;
                         clicked => { root.prune-idle-sessions(); }
+                    }
+                }
+            }
+
+            // About & Licenses
+            MobileCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+
+                    Text {
+                        text: "About Terbax";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-lg;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: "Terbax v" + root.app-version + " · © baxtiyorov.dev\nLicensed under MIT OR Apache-2.0.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "Third-party components:\n• Slint UI toolkit, Slint Royalty-free License 2.0\n• Inter and JetBrains Mono fonts, SIL Open Font License 1.1\n• Rust crates (russh, rusqlite/SQLite, tokio and others) under their MIT / Apache-2.0 / BSD licenses";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+
+                    // Attribution required by the Slint Royalty-free Desktop, Mobile,
+                    // and Web Applications License 2.0 (section 2a).
+                    HorizontalLayout {
+                        alignment: center;
+                        padding-top: 6px;
+
+                        AboutSlint { }
                     }
                 }
             }

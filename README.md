@@ -89,3 +89,13 @@ Dual-licensed under either of:
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 
 at your option.
+
+### Third-party components
+
+Terbax's user interface is built with [Slint](https://slint.dev), used under the
+Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0. The
+required `AboutSlint` attribution is shown in the app's About screen. Fonts
+(Inter, JetBrains Mono) are under the SIL Open Font License 1.1. See
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for details.
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)

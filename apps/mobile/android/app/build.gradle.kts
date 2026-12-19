@@ -22,6 +22,8 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.srcDirs("src/main/jniLibs")
+            // Ship project and third-party license texts inside the APK (assets/licenses/).
+            assets.srcDirs("src/main/assets", "build/generated/licenseAssets")
         }
     }
 
@@ -52,7 +54,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfigs.findByName("release")?.let { signingConfig = it }
+            // Android refuses to install unsigned APKs. Use the release keystore when
+            // TERBAX_ANDROID_KEYSTORE_PATH is set, otherwise fall back to the local
+            // debug key so `assembleRelease` always produces an installable APK.
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -65,6 +71,17 @@ android {
         jvmTarget = "17"
     }
 }
+
+val copyLicenseAssets by tasks.registering(Copy::class) {
+    val repoRoot = rootProject.projectDir.resolve("../../..")
+    from(repoRoot.resolve("LICENSE-MIT"))
+    from(repoRoot.resolve("LICENSE-APACHE"))
+    from(repoRoot.resolve("apps/desktop/ui/fonts")) { include("*LICENSE*.txt") }
+    from(repoRoot.resolve("THIRD-PARTY-NOTICES.md"))
+    into(layout.buildDirectory.dir("generated/licenseAssets/licenses"))
+}
+
+tasks.named("preBuild") { dependsOn(copyLicenseAssets) }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
