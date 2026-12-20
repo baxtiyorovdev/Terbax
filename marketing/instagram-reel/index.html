@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Terbax reel</title>
+<script src="node_modules/gsap/dist/gsap.min.js"></script>
+<style>
+:root{
+  --bg:#0B0B0C; --panel:#18181B; --panel2:#202024; --line:#2B2B30;
+  --y:#F2C94C; --y2:#F7D877; --g:#22C55E; --r:#EF4444; --o:#FB923C;
+  --t1:#F5F5F5; --t2:#A1A1AA; --t3:#71717A;
+  --mono:"DejaVu Sans Mono",monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1080px;height:1920px;overflow:hidden;background:var(--bg);font-family:Inter,sans-serif;color:var(--t1)}
+#stage{position:absolute;inset:0;overflow:hidden;background:var(--bg)}
+.abs{position:absolute}
+.center{left:50%;top:50%;transform:translate(-50%,-50%)}
+/* background */
+#grid{position:absolute;inset:-200px;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:60px 60px}
+.glow{position:absolute;border-radius:50%;filter:blur(120px);opacity:0}
+#glowR{width:1100px;height:1100px;left:-10px;top:300px;background:#b91c1c}
+#glowY{width:1000px;height:1000px;left:40px;top:420px;background:#F2C94C}
+#vignette{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(0,0,0,.75) 100%);pointer-events:none}
+#redflash{position:absolute;inset:0;background:#EF4444;opacity:0;mix-blend-mode:screen}
+#whiteflash{position:absolute;inset:0;background:#fff;opacity:0}
+#grain{position:absolute;inset:-100px;opacity:.07;pointer-events:none}
+
+/* captions */
+#captions{position:absolute;left:60px;right:60px;top:1515px;height:200px;display:flex;align-items:center;justify-content:center;text-align:center;z-index:50}
+.cap{position:absolute;left:0;right:0;font-weight:800;font-size:58px;line-height:1.12;letter-spacing:-.5px;opacity:0;text-shadow:0 6px 30px rgba(0,0,0,.9)}
+.cap .w{display:inline-block;opacity:.0;transform:translateY(24px) scale(.9);margin:0 7px}
+.cap .w.hl{color:var(--y)}
+.cap .w.bad{color:#ff5a5a}
+
+/* lock screen */
+#lock{position:absolute;inset:0;text-align:center}
+#clock{position:absolute;top:330px;left:0;right:0;font-size:230px;font-weight:200;letter-spacing:-6px;line-height:1}
+#date{position:absolute;top:300px;left:0;right:0;font-size:38px;color:var(--t2);font-weight:500}
+.notif{position:absolute;left:70px;right:70px;height:170px;border-radius:40px;background:rgba(40,40,46,.85);border:1px solid rgba(255,255,255,.08);backdrop-filter:blur(20px);display:flex;align-items:center;padding:0 34px;gap:28px;text-align:left;box-shadow:0 30px 60px rgba(0,0,0,.5)}
+.notif .ic{width:96px;height:96px;border-radius:24px;background:#EF4444;display:flex;align-items:center;justify-content:center;flex:none}
+.notif .tt{font-size:34px;font-weight:700}
+.notif .tx{font-size:30px;color:#d4d4d8;margin-top:6px}
+.notif .tm{position:absolute;right:34px;top:26px;font-size:24px;color:var(--t3)}
+
+/* windows */
+.win{position:absolute;background:#1c1c20;border:1px solid #33333a;border-radius:22px;box-shadow:0 40px 80px rgba(0,0,0,.6);overflow:hidden}
+.win .bar{height:58px;background:#26262b;display:flex;align-items:center;padding:0 20px;gap:10px;border-bottom:1px solid #33333a}
+.win .dot{width:16px;height:16px;border-radius:50%}
+.win .ttl{margin-left:14px;font-size:24px;color:var(--t2);font-weight:600}
+.win .body{padding:24px 28px;font-size:28px}
+.mono{font-family:var(--mono)}
+.notes .body{font-family:var(--mono);font-size:26px;line-height:1.55;color:#e4e4e7;background:#fffbe8;color:#2a2618}
+.notes .bar{background:#f1e7b8;border-color:#e2d59a}
+.notes .ttl{color:#6b5f2e}
+.strike{text-decoration:line-through;color:#b4a77a}
+.chat .body{display:flex;flex-direction:column;gap:16px;background:#121214}
+.bub{max-width:80%;padding:16px 22px;border-radius:24px;font-size:28px;line-height:1.3}
+.bub.l{background:#2a2a30;align-self:flex-start;border-bottom-left-radius:6px}
+.bub.r{background:#2563eb;align-self:flex-end;border-bottom-right-radius:6px}
+.bub .who{font-size:21px;color:var(--y);font-weight:700;margin-bottom:4px}
+.files .row{display:flex;align-items:center;gap:18px;padding:10px 0;font-family:var(--mono);font-size:27px;color:#d4d4d8;border-bottom:1px solid #26262b}
+.fic{width:34px;height:40px;border-radius:5px;background:#3f3f46;position:relative;flex:none}
+.fic:after{content:"";position:absolute;right:0;top:0;border-left:10px solid #52525b;border-bottom:10px solid #52525b;border-top:10px solid #1c1c20;border-right:10px solid #1c1c20;width:0;height:0}
+.qm{position:absolute;font-weight:900;color:var(--r);font-size:120px;opacity:0}
+.sticky{position:absolute;width:250px;height:230px;background:#fde68a;color:#3b2f0b;font-family:"DejaVu Sans Mono";font-size:26px;padding:26px 22px;box-shadow:0 20px 40px rgba(0,0,0,.5);line-height:1.4}
+.term .body{background:#0d0d0f;font-family:var(--mono);font-size:25px;line-height:1.5;color:#d4d4d8;white-space:pre}
+.term .err{color:#ff5a5a}
+.term .pr{color:#22C55E}
+
+/* chaos title */
+#stop{position:absolute;left:0;right:0;top:760px;text-align:center;font-size:150px;font-weight:900;letter-spacing:-4px;line-height:.95;opacity:0}
+#stop span{display:inline-block}
+
+/* logo */
+#logoWrap{position:absolute;left:540px;top:900px;width:0;height:0}
+#logo{position:absolute;left:-110px;top:-110px;width:220px;height:220px}
+#word{position:absolute;left:0;top:-70px;font-size:140px;font-weight:800;letter-spacing:-4px;white-space:nowrap;opacity:0}
+#tagS{position:absolute;left:0;right:0;top:1060px;text-align:center;font-size:40px;color:var(--t2);opacity:0}
+
+/* phone */
+#phone{position:absolute;left:210px;top:190px;width:660px;height:1310px;border-radius:92px;background:#050505;border:3px solid #3a3a40;box-shadow:0 0 0 12px #141416,0 60px 140px rgba(0,0,0,.8),0 0 200px rgba(242,201,76,.10);opacity:0;transform-origin:50% 50%}
+#screen{position:absolute;inset:14px;border-radius:78px;overflow:hidden;background:#0B0B0C}
+#island{position:absolute;left:50%;top:22px;width:190px;height:54px;background:#000;border-radius:30px;transform:translateX(-50%);z-index:30}
+.sb{position:absolute;top:0;left:0;right:0;height:96px;display:flex;justify-content:space-between;align-items:center;padding:16px 58px 0;font-size:27px;font-weight:700;z-index:20}
+.view{position:absolute;inset:0;padding-top:100px}
+.hdr{display:flex;align-items:center;gap:18px;padding:18px 34px}
+.hdr h1{font-size:46px;font-weight:800;letter-spacing:-1px}
+.hdr .plus{margin-left:auto;width:62px;height:62px;border-radius:20px;background:var(--y);color:#0B0B0C;font-size:44px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.search{margin:6px 34px 18px;height:64px;border-radius:20px;background:#18181B;border:1px solid #2B2B30;display:flex;align-items:center;padding:0 22px;color:var(--t3);font-size:25px;gap:14px}
+.chips{display:flex;gap:12px;padding:0 34px 18px}
+.chip{padding:10px 22px;border-radius:999px;background:#18181B;border:1px solid #2B2B30;font-size:22px;color:var(--t2);font-weight:600;white-space:nowrap}
+.chip.on{background:var(--y);color:#0B0B0C;border-color:var(--y)}
+.grp{padding:14px 38px 8px;font-size:20px;letter-spacing:2px;color:var(--t3);font-weight:700}
+.srv{margin:0 26px 12px;height:110px;border-radius:26px;background:#18181B;border:1px solid #232327;display:flex;align-items:center;padding:0 24px;gap:20px;position:relative;overflow:hidden}
+.srv .av{width:64px;height:64px;border-radius:18px;background:#202024;border:1px solid #2B2B30;display:flex;align-items:center;justify-content:center;flex:none}
+.srv .nm{font-size:29px;font-weight:700}
+.srv .ad{font-size:22px;color:var(--t2);font-family:var(--mono);margin-top:4px}
+.srv .st{margin-left:auto;width:16px;height:16px;border-radius:50%;background:var(--g);box-shadow:0 0 14px var(--g)}
+.srv .st.a{background:var(--o);box-shadow:0 0 14px var(--o)}
+.srv .st.off{background:#52525b;box-shadow:none}
+.tabs{position:absolute;left:0;right:0;bottom:0;height:150px;background:rgba(18,18,20,.96);border-top:1px solid #232327;display:flex;justify-content:space-around;padding-top:22px;z-index:15}
+.tab{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:19px;color:var(--t3);font-weight:600}
+.tab.on{color:var(--y)}
+.tab .ti{width:40px;height:40px;border-radius:12px;border:3px solid currentColor}
+.ripple{position:absolute;width:40px;height:40px;border-radius:50%;background:rgba(242,201,76,.35);transform:translate(-50%,-50%) scale(0)}
+#finger{position:absolute;width:90px;height:90px;border-radius:50%;background:rgba(255,255,255,.22);border:3px solid rgba(255,255,255,.7);opacity:0;z-index:40;transform:translate(-50%,-50%)}
+
+/* connect view */
+#vConn{background:#0B0B0C;opacity:0}
+.step{display:flex;align-items:center;gap:22px;margin:0 46px 26px;font-size:29px;opacity:0}
+.step .ck{width:46px;height:46px;border-radius:50%;border:3px solid #3f3f46;display:flex;align-items:center;justify-content:center;flex:none}
+.step.ok .ck{background:var(--g);border-color:var(--g)}
+.spinner{width:120px;height:120px;border-radius:50%;border:8px solid #232327;border-top-color:var(--y);margin:80px auto 60px}
+
+/* terminal view */
+#vTerm{background:#0B0B0C;opacity:0}
+.tbar{display:flex;align-items:center;gap:14px;padding:16px 30px;border-bottom:1px solid #232327}
+.tbar .live{width:14px;height:14px;border-radius:50%;background:var(--g);box-shadow:0 0 12px var(--g)}
+.tbar .tn{font-size:27px;font-weight:700}
+.tbar .tl{margin-left:auto;font-size:21px;color:var(--g);font-weight:700;padding:6px 14px;border-radius:10px;background:rgba(34,197,94,.12)}
+#tout{padding:24px 28px;font-family:var(--mono);font-size:22.5px;line-height:1.55;white-space:pre;color:#d4d4d8;height:760px;overflow:hidden}
+.c-g{color:#22C55E}.c-y{color:#F2C94C}.c-d{color:#71717A}.c-b{color:#60a5fa}
+.cursor{display:inline-block;width:13px;height:26px;background:var(--y);vertical-align:-4px}
+.kbar{position:absolute;left:0;right:0;bottom:150px;height:74px;background:#141416;border-top:1px solid #232327;display:flex;gap:10px;padding:12px 16px;z-index:14}
+.kbar div{flex:1;border-radius:12px;background:#232327;font-family:var(--mono);font-size:20px;color:var(--t2);display:flex;align-items:center;justify-content:center}
+.sheet{position:absolute;left:14px;right:14px;bottom:160px;border-radius:40px;background:#1a1a1e;border:1px solid #2f2f35;padding:30px 34px;box-shadow:0 -30px 60px rgba(0,0,0,.55);z-index:25;transform:translateY(900px)}
+.sheet h3{font-size:30px;font-weight:800;display:flex;align-items:center;gap:14px}
+.sheet .sub{font-size:22px;color:var(--t2);margin-top:6px;font-family:var(--mono)}
+.prog{height:18px;border-radius:9px;background:#2a2a30;margin-top:24px;overflow:hidden}
+.prog i{display:block;height:100%;width:0;background:linear-gradient(90deg,#F2C94C,#F7D877);border-radius:9px}
+.pmeta{display:flex;justify-content:space-between;font-size:22px;color:var(--t2);margin-top:12px;font-family:var(--mono)}
+.pf{position:absolute;left:40px;right:40px;top:178px;height:92px;border-radius:24px;background:rgba(34,197,94,.10);border:1px solid rgba(34,197,94,.45);display:flex;align-items:center;gap:16px;padding:0 24px;font-family:var(--mono);font-size:23px;z-index:26;opacity:0}
+.pf b{color:var(--g)}
+
+/* keys view */
+#vKeys{opacity:0;background:#0B0B0C}
+.key{margin:0 26px 14px;height:122px;border-radius:26px;background:#18181B;border:1px solid #232327;display:flex;align-items:center;gap:22px;padding:0 24px;opacity:0}
+.key .kic{width:68px;height:68px;border-radius:20px;background:rgba(242,201,76,.12);display:flex;align-items:center;justify-content:center;flex:none}
+.key .kn{font-size:28px;font-weight:700}
+.key .kt{font-size:21px;color:var(--t2);font-family:var(--mono);margin-top:4px}
+.key .lk{margin-left:auto;padding:8px 16px;border-radius:12px;background:rgba(34,197,94,.12);color:var(--g);font-size:19px;font-weight:800;letter-spacing:1px}
+.enc{margin:18px 26px;border-radius:26px;padding:24px;border:1px dashed rgba(242,201,76,.5);background:rgba(242,201,76,.06);font-family:var(--mono);font-size:22px;color:var(--y);line-height:1.6;opacity:0}
+
+/* platforms */
+#plat{position:absolute;inset:0;opacity:0}
+.dev{position:absolute;background:#0f0f11;border:3px solid #34343a;box-shadow:0 40px 80px rgba(0,0,0,.6);overflow:hidden}
+.dev .scr{position:absolute;inset:10px;border-radius:inherit;background:#0B0B0C;overflow:hidden}
+.mini-row{height:34px;margin:8px 12px;border-radius:9px;background:#18181B;border:1px solid #232327;display:flex;align-items:center;gap:8px;padding:0 10px}
+.mini-row i{width:9px;height:9px;border-radius:50%;background:var(--g);margin-left:auto}
+.mini-row s{display:block;height:8px;border-radius:4px;background:#3f3f46;text-decoration:none}
+.pchip{position:absolute;padding:20px 34px;border-radius:999px;background:#18181B;border:2px solid #2B2B30;font-size:38px;font-weight:800;opacity:0;white-space:nowrap}
+.pchip.on{border-color:var(--y);color:var(--y);background:rgba(242,201,76,.08)}
+
+/* end card */
+#end{position:absolute;inset:0;opacity:0;text-align:center}
+#endLogo{position:absolute;left:390px;top:470px;width:300px;height:300px}
+#endName{position:absolute;left:0;right:0;top:820px;font-size:170px;font-weight:900;letter-spacing:-6px}
+#endTag{position:absolute;left:0;right:0;top:1030px;font-size:64px;font-weight:700;color:var(--t2)}
+#endTag b{color:var(--y)}
+#endChips{position:absolute;left:0;right:0;top:1170px;display:flex;justify-content:center;gap:16px}
+#endChips div{padding:14px 28px;border-radius:999px;border:2px solid #2B2B30;background:#141416;font-size:30px;font-weight:700;color:#d4d4d8;opacity:0}
+#endUrl{position:absolute;left:0;right:0;top:1300px;font-family:var(--mono);font-size:34px;color:var(--t2);opacity:0}
+#shine{position:absolute;left:-400px;top:0;width:200px;height:100%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);transform:skewX(-20deg)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="world" class="abs" style="inset:0">
+    <div id="grid"></div>
+    <div class="glow" id="glowR"></div>
+    <div class="glow" id="glowY"></div>
+
+    <!-- SCENE 1: lock screen -->
+    <div id="lock">
+      <div id="date">Воскресенье, 20 декабря</div>
+      <div id="clock">03:00</div>
+      <div class="notif" id="n1" style="top:680px">
+        <div class="ic"><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.5"/></svg></div>
+        <div><div class="tt">CRITICAL · api-prod-03</div><div class="tx">Сервер не отвечает · 502 Bad Gateway</div></div><div class="tm">сейчас</div>
+      </div>
+      <div class="notif" id="n2" style="top:870px">
+        <div class="ic" style="background:#f97316"><svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M4 18h16M6 14l4-4 3 3 5-6"/></svg></div>
+        <div><div class="tt">Мониторинг</div><div class="tx">Ошибки 5xx: +3 400% за 5 минут</div></div><div class="tm">сейчас</div>
+      </div>
+      <div class="notif" id="n3" style="top:1060px">
+        <div class="ic" style="background:#3b82f6"><svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></div>
+        <div><div class="tt">Тимлид</div><div class="tx">Ты где?? Клиенты звонят!!!</div></div><div class="tm">сейчас</div>
+      </div>
+    </div>
+
+    <!-- SCENE 2: chaos windows -->
+    <div id="chaos" class="abs" style="inset:0">
+      <div class="win notes" id="wNotes" style="left:70px;top:250px;width:640px;height:560px">
+        <div class="bar"><div class="dot" style="background:#ff5f57"></div><div class="dot" style="background:#febc2e"></div><div class="dot" style="background:#28c840"></div><div class="ttl">servers_FINAL_v3(2).txt</div></div>
+        <div class="body">прод: 10.0.4.17 ??<br><span class="strike">прод: 10.0.3.12</span><br>db: 10.0.4.21 (или .22)<br>user: root / admin?<br>порт 2222 — НЕ 22!!<br>stage: спросить у Саши<br><span class="strike">vpn: 185.12.44.9</span></div>
+      </div>
+      <div class="win chat" id="wChat" style="left:390px;top:640px;width:620px;height:560px">
+        <div class="bar"><div class="dot" style="background:#ff5f57"></div><div class="dot" style="background:#febc2e"></div><div class="dot" style="background:#28c840"></div><div class="ttl">DevOps-чат · 3 непрочитанных</div></div>
+        <div class="body">
+          <div class="bub r">Кто знает пароль от прода??</div>
+          <div class="bub l"><div class="who">Дима</div>вроде Qwerty123! или старый</div>
+          <div class="bub l"><div class="who">Саша</div>ключ у меня на ноуте, я в отпуске</div>
+          <div class="bub r">...</div>
+        </div>
+      </div>
+      <div class="win files" id="wFiles" style="left:110px;top:1000px;width:600px;height:470px">
+        <div class="bar"><div class="dot" style="background:#ff5f57"></div><div class="dot" style="background:#febc2e"></div><div class="dot" style="background:#28c840"></div><div class="ttl">~/.ssh</div></div>
+        <div class="body">
+          <div class="row"><div class="fic"></div>id_rsa</div>
+          <div class="row"><div class="fic"></div>id_rsa_old</div>
+          <div class="row"><div class="fic"></div>id_rsa_new_FINAL</div>
+          <div class="row"><div class="fic"></div>prod (1).pem</div>
+          <div class="row"><div class="fic"></div>key_kotoryi_rabotaet</div>
+        </div>
+      </div>
+      <div class="sticky" id="st1" style="left:760px;top:290px;transform:rotate(7deg)">root<br>P@ssw0rd<br><span style="font-size:20px">(не работает)</span></div>
+      <div class="qm" id="q1" style="left:740px;top:1040px">?</div>
+      <div class="qm" id="q2" style="left:860px;top:1180px;font-size:90px">?</div>
+      <div class="qm" id="q3" style="left:660px;top:1250px;font-size:150px">?</div>
+    </div>
+
+    <!-- SCENE 3: error terminals -->
+    <div id="errs" class="abs" style="inset:0"></div>
+
+    <div id="stop"><span>ХВАТИТ</span><br><span style="color:var(--y)">ХАОСА.</span></div>
+
+    <!-- SCENE 5+ logo -->
+    <div id="logoWrap">
+      <svg id="logo" viewBox="0 0 28 28"><path id="lshape" d="M8 0h14l6 6v14a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8z" fill="#F2C94C"/><path id="lT" d="M7 8h14v3.5h-5.25V20h-3.5v-8.5H7z" fill="#0B0B0C"/><rect id="lC" x="17.5" y="16.5" width="3.5" height="3.5" rx="0.75" fill="#0B0B0C"/></svg>
+      <div id="word">Terbax</div>
+    </div>
+    <div id="tagS">SSH-клиент нового поколения</div>
+
+    <!-- PHONE -->
+    <div id="phone">
+      <div id="screen">
+        <div id="island"></div>
+        <div class="sb"><span>9:41</span><span style="display:flex;gap:10px;align-items:center"><svg width="34" height="22" viewBox="0 0 34 22"><rect x="0" y="14" width="6" height="8" rx="1.5" fill="#fff"/><rect x="9" y="9" width="6" height="13" rx="1.5" fill="#fff"/><rect x="18" y="4" width="6" height="18" rx="1.5" fill="#fff"/><rect x="27" y="0" width="6" height="22" rx="1.5" fill="#fff"/></svg><svg width="50" height="24" viewBox="0 0 50 24"><rect x="1" y="1" width="42" height="22" rx="7" fill="none" stroke="#888" stroke-width="2"/><rect x="5" y="5" width="30" height="14" rx="4" fill="#fff"/><rect x="45" y="8" width="4" height="8" rx="2" fill="#888"/></svg></span></div>
+
+        <!-- server list -->
+        <div class="view" id="vList">
+          <div class="hdr"><svg width="52" height="52" viewBox="0 0 28 28"><path d="M8 0h14l6 6v14a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8z" fill="#F2C94C"/><path d="M7 8h14v3.5h-5.25V20h-3.5v-8.5H7z" fill="#0B0B0C"/><rect x="17.5" y="16.5" width="3.5" height="3.5" rx="0.75" fill="#0B0B0C"/></svg><h1>Серверы</h1><div class="plus">+</div></div>
+          <div class="search"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#71717A" stroke-width="2.5"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>Поиск серверов…</div>
+          <div class="chips"><div class="chip on">Все · 12</div><div class="chip">Production</div><div class="chip">Staging</div><div class="chip">Личные</div></div>
+          <div class="grp">PRODUCTION</div>
+          <div class="srv" id="srvMain"><div class="av"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#F2C94C" stroke-width="2.2"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></div><div><div class="nm">api-prod-03</div><div class="ad">root@10.0.4.17:2222</div></div><div class="st a" id="mainDot"></div></div>
+          <div class="srv"><div class="av"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#A1A1AA" stroke-width="2.2"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div><div class="nm">db-primary</div><div class="ad">postgres@10.0.4.21</div></div><div class="st"></div></div>
+          <div class="srv"><div class="av"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#A1A1AA" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></div><div><div class="nm">web-01</div><div class="ad">deploy@web01.acme.dev</div></div><div class="st"></div></div>
+          <div class="grp">STAGING</div>
+          <div class="srv"><div class="av"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#A1A1AA" stroke-width="2.2"><path d="M12 3 3 8l9 5 9-5z"/><path d="m3 13 9 5 9-5"/></svg></div><div><div class="nm">staging-api</div><div class="ad">ci@stage.acme.dev · jump</div></div><div class="st"></div></div>
+          <div class="grp">ЛИЧНЫЕ</div>
+          <div class="srv"><div class="av"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#A1A1AA" stroke-width="2.2"><path d="M3 11 12 4l9 7v9H3z"/><path d="M9 20v-6h6v6"/></svg></div><div><div class="nm">home-nas</div><div class="ad">admin@192.168.1.10</div></div><div class="st off"></div></div>
+        </div>
+
+        <!-- connecting -->
+        <div class="view" id="vConn">
+          <div class="hdr"><h1 style="font-size:40px">api-prod-03</h1></div>
+          <div class="spinner" id="spin"></div>
+          <div class="step" id="s1"><div class="ck"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#0B0B0C" stroke-width="4" stroke-linecap="round"><path d="m5 12 5 5 9-10"/></svg></div>Jump host: bastion.acme.dev</div>
+          <div class="step" id="s2"><div class="ck"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#0B0B0C" stroke-width="4" stroke-linecap="round"><path d="m5 12 5 5 9-10"/></svg></div>Ключ хоста проверен</div>
+          <div class="step" id="s3"><div class="ck"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#0B0B0C" stroke-width="4" stroke-linecap="round"><path d="m5 12 5 5 9-10"/></svg></div>Вход по ключу Ed25519</div>
+        </div>
+
+        <!-- terminal -->
+        <div class="view" id="vTerm">
+          <div class="tbar"><div class="live"></div><div class="tn">api-prod-03</div><div class="tl">SSH · 24 ms</div></div>
+          <div id="tout"></div>
+          <div class="pf" id="pf"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#22C55E" stroke-width="2.5" stroke-linecap="round"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg><span>localhost:5432 → db-primary:5432</span><b style="margin-left:auto">● ON</b></div>
+          <div class="kbar"><div>esc</div><div>tab</div><div>ctrl</div><div>↑</div><div>↓</div><div>|</div><div>~</div></div>
+          <div class="sheet" id="sftp">
+            <h3><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#F2C94C" stroke-width="2.4" stroke-linecap="round"><path d="M12 16V4m0 0-5 5m5-5 5 5M4 20h16"/></svg>SFTP · Загрузка</h3>
+            <div class="sub">release-2.4.1.tar.gz → /srv/api/</div>
+            <div class="prog"><i id="pbar"></i></div>
+            <div class="pmeta"><span id="ppct">0%</span><span id="pspd">48.2 MB/s</span></div>
+          </div>
+        </div>
+
+        <!-- keys -->
+        <div class="view" id="vKeys">
+          <div class="hdr"><h1>Ключи SSH</h1><div class="plus">+</div></div>
+          <div class="key" id="k1"><div class="kic"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#F2C94C" stroke-width="2.4"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-3 3 3 3m-6 0 2 2"/></svg></div><div><div class="kn">work-laptop</div><div class="kt">Ed25519 · SHA256:9f3a…c1</div></div><div class="lk">ЗАШИФРОВАН</div></div>
+          <div class="key" id="k2"><div class="kic"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#F2C94C" stroke-width="2.4"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-3 3 3 3m-6 0 2 2"/></svg></div><div><div class="kn">deploy-ci</div><div class="kt">Ed25519 · SHA256:41be…7d</div></div><div class="lk">ЗАШИФРОВАН</div></div>
+          <div class="key" id="k3"><div class="kic"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#F2C94C" stroke-width="2.4"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-3 3 3 3m-6 0 2 2"/></svg></div><div><div class="kn">legacy-server</div><div class="kt">RSA 4096 · SHA256:c07e…2a</div></div><div class="lk">ЗАШИФРОВАН</div></div>
+          <div class="enc" id="enc">🔒 XChaCha20-Poly1305<br>   + Argon2id KDF<br><span style="color:#A1A1AA">   хранилище на устройстве</span></div>
+          <div class="sheet" id="bak">
+            <h3><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#F2C94C" stroke-width="2.4" stroke-linecap="round"><path d="M12 4v12m0 0-5-5m5 5 5-5M4 20h16"/></svg>Экспорт бэкапа</h3>
+            <div class="sub">terbax-2026-12-20.sshx</div>
+            <div class="prog"><i id="bbar"></i></div>
+            <div class="pmeta"><span id="bpct">0%</span><span id="bst" style="color:#A1A1AA">шифрование…</span></div>
+          </div>
+        </div>
+
+        <div class="tabs"><div class="tab on" id="tb1"><div class="ti"></div>Серверы</div><div class="tab" id="tb2"><div class="ti" style="border-radius:50%"></div>Ключи</div><div class="tab"><div class="ti"></div>Сниппеты</div><div class="tab"><div class="ti" style="border-radius:50%"></div>Настройки</div></div>
+        <div id="finger"></div>
+      </div>
+    </div>
+
+    <!-- platforms -->
+    <div id="plat">
+      <div class="dev" id="dDesk" style="left:90px;top:330px;width:680px;height:450px;border-radius:24px">
+        <div class="scr" style="border-radius:16px;display:flex">
+          <div style="width:170px;background:#121214;border-right:1px solid #232327;padding:14px">
+            <svg width="34" height="34" viewBox="0 0 28 28"><path d="M8 0h14l6 6v14a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8z" fill="#F2C94C"/><path d="M7 8h14v3.5h-5.25V20h-3.5v-8.5H7z" fill="#0B0B0C"/></svg>
+            <div style="height:12px;width:110px;background:#2B2B30;border-radius:5px;margin-top:22px"></div><div style="height:12px;width:90px;background:#F2C94C;border-radius:5px;margin-top:14px"></div><div style="height:12px;width:120px;background:#2B2B30;border-radius:5px;margin-top:14px"></div><div style="height:12px;width:80px;background:#2B2B30;border-radius:5px;margin-top:14px"></div>
+          </div>
+          <div style="flex:1;padding-top:6px">
+            <div class="mini-row"><s style="width:120px"></s><i></i></div><div class="mini-row"><s style="width:90px"></s><i></i></div><div class="mini-row"><s style="width:140px"></s><i style="background:#FB923C"></i></div>
+            <div style="margin:10px 12px;border-radius:9px;background:#050506;border:1px solid #232327;height:180px;padding:12px;font-family:var(--mono);font-size:15px;color:#22C55E;line-height:1.5">root@api-prod-03:~# uptime<br><span style="color:#d4d4d8">03:04 up 2 min, load 0.21</span><br>root@api-prod-03:~# <span style="background:#F2C94C">&nbsp;</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="dev" id="dPhone" style="left:700px;top:430px;width:290px;height:590px;border-radius:52px">
+        <div class="scr" style="border-radius:42px;padding-top:56px">
+          <div style="font-weight:800;font-size:24px;margin:0 16px 10px">Серверы</div>
+          <div class="mini-row" style="height:48px"><s style="width:100px"></s><i></i></div><div class="mini-row" style="height:48px"><s style="width:80px"></s><i></i></div><div class="mini-row" style="height:48px"><s style="width:120px"></s><i style="background:#FB923C"></i></div><div class="mini-row" style="height:48px"><s style="width:70px"></s><i></i></div><div class="mini-row" style="height:48px"><s style="width:110px"></s><i style="background:#52525b"></i></div>
+        </div>
+      </div>
+      <div class="pchip" id="p1" style="left:90px;top:1090px">Windows</div>
+      <div class="pchip" id="p2" style="left:390px;top:1090px">macOS</div>
+      <div class="pchip" id="p3" style="left:650px;top:1090px">Linux</div>
+      <div class="pchip" id="p4" style="left:200px;top:1220px">Android</div>
+      <div class="pchip" id="p5" style="left:520px;top:1220px">iOS</div>
+    </div>
+
+    <!-- end card -->
+    <div id="end">
+      <svg id="endLogo" viewBox="0 0 28 28"><path d="M8 0h14l6 6v14a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8z" fill="#F2C94C"/><path d="M7 8h14v3.5h-5.25V20h-3.5v-8.5H7z" fill="#0B0B0C"/><rect x="17.5" y="16.5" width="3.5" height="3.5" rx="0.75" fill="#0B0B0C"/></svg>
+      <div id="endName">Terbax</div>
+      <div id="endTag">SSH <b>без хаоса.</b></div>
+      <div id="endChips"><div>Rust</div><div>Open Source</div><div>5 платформ</div></div>
+      <div id="endUrl">github.com/baxtiyorovdev/terbax</div>
+    </div>
+  </div>
+
+  <div id="redflash"></div>
+  <div id="vignette"></div>
+  <svg id="grain" width="1280" height="2120"><filter id="nz"><feTurbulence id="turb" type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="1"/></filter><rect width="100%" height="100%" filter="url(#nz)"/></svg>
+  <div id="captions"></div>
+  <div id="whiteflash"></div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const DUR=36.5;
+// ---------- captions ----------
+const CAPS=[
+ [0.30,1.87,"Три часа ночи. *Прод* *упал.*"],
+ [2.80,5.54,"Ищешь IP в заметках, пароль в чате, а ключ — *непонятно* *где.*"],
+ [9.70,2.71,"!Permission !denied. !Timeout. Знакомо?"],
+ [13.10,1.13,""],
+ [14.80,3.10,"*Terbax.* Все твои серверы — в одном месте."],
+ [18.30,5.33,"Подключение в *одно* *касание.* Терминал, файлы, проброс портов."],
+ [24.20,3.92,"Ключи и пароли *зашифрованы.* Бэкап — *офлайн.*"],
+ [28.60,3.22,"Windows, macOS, Linux, Android и iOS."],
+ [32.30,2.37,""],
+];
+const capEls=[];
+CAPS.forEach(([st,d,txt])=>{
+  const el=document.createElement('div');el.className='cap';
+  const words=txt.split(' ').filter(Boolean);
+  el.innerHTML=words.map(w=>{let c='w';if(w[0]=='*'){c+=' hl';w=w.slice(1).replace(/\*$/,'')}else if(w[0]=='!'){c+=' bad';w=w.slice(1)}return `<span class="${c}">${w}</span>`}).join(' ');
+  $('#captions').appendChild(el);capEls.push({el,st,d,words:[...el.querySelectorAll('.w')]});
+});
+function captions(t){
+  capEls.forEach((c,i)=>{
+    const next=i+1<capEls.length?capEls[i+1].st:99;
+    const end=Math.min(c.st+c.d+0.5,next-0.05);
+    const on=t>=c.st-0.1&&t<end&&c.words.length;
+    c.el.style.opacity=on?1:0;
+    if(!on)return;
+    const n=c.words.length;
+    c.words.forEach((w,j)=>{
+      const wt=c.st+(j/n)*c.d*0.92;
+      const p=Math.max(0,Math.min(1,(t-wt)/0.16));
+      const e=1-Math.pow(1-p,3);
+      w.style.opacity=e;
+      const pop=p<1?(1-e):0;
+      w.style.transform=`translateY(${24*(1-e)}px) scale(${0.9+0.1*e+(p>0&&p<1?0.08*Math.sin(p*Math.PI):0)})`;
+    });
+  });
+}
+// ---------- error terminals ----------
+const ERR=[
+ ["ssh root@10.0.4.17","Permission denied (publickey)."],
+ ["ssh -p 22 root@10.0.4.17","ssh: connect to host 10.0.4.17\nport 22: Connection timed out"],
+ ["ssh admin@10.0.4.17","@@@@@@@@@@@@@@@@@@@@@@@@@@@\n WARNING: REMOTE HOST\n IDENTIFICATION HAS CHANGED!\n@@@@@@@@@@@@@@@@@@@@@@@@@@@"],
+ ["ssh -i id_rsa_old root@…","Load key \"id_rsa_old\":\nbad permissions"],
+ ["ssh root@10.0.3.12","No route to host"],
+ ["ssh -p 2222 root@10.0.4.17","root@10.0.4.17's password:\nPermission denied, please try again."],
+ ["ssh root@prod","Could not resolve hostname prod"],
+];
+const errPos=[[60,230],[380,470],[90,700],[430,930],[40,1130],[300,330],[360,1260]];
+ERR.forEach((e,i)=>{
+  const w=document.createElement('div');w.className='win term';w.id='e'+i;
+  w.style.cssText=`left:${errPos[i][0]}px;top:${errPos[i][1]}px;width:${640}px;opacity:0`;
+  w.innerHTML=`<div class="bar"><div class="dot" style="background:#ff5f57"></div><div class="dot" style="background:#febc2e"></div><div class="dot" style="background:#28c840"></div><div class="ttl">Terminal — ${i+1}</div></div><div class="body"><span class="pr">$</span> ${e[0]}\n<span class="err">${e[1]}</span></div>`;
+  $('#errs').appendChild(w);
+});
+// ---------- terminal typing ----------
+const TERM=[
+ [20.10,'<span class="c-d">Last login: Sun Dec 20 02:58 from 10.0.0.5</span>\n'],
+ [20.25,'<span class="c-g">root@api-prod-03</span>:<span class="c-b">~</span># ', 'systemctl restart api', 20.35, 0.040],
+ [21.30,'\n<span class="c-g">●</span> api.service - Acme API\n   Active: <span class="c-g">active (running)</span>\n   Memory: 182.4M\n'],
+ [21.45,'<span class="c-g">root@api-prod-03</span>:<span class="c-b">~</span># ','curl -s localhost/health',21.55,0.035],
+ [22.50,'\n<span class="c-g">{"status":"ok","latency":"12ms"}</span>\n<span class="c-g">root@api-prod-03</span>:<span class="c-b">~</span># '],
+];
+function term(t){
+  let h='';
+  for(const r of TERM){
+    if(t<r[0])break;
+    h+=r[1];
+    if(r[2]){const n=Math.max(0,Math.min(r[2].length,Math.floor((t-r[3])/r[4])));h+=r[2].slice(0,n);}
+  }
+  const blink=Math.floor(t*3)%2==0;
+  $('#tout').innerHTML=h+(blink?'<span class="cursor"></span>':'');
+}
+// ---------- timeline ----------
+const tl=gsap.timeline({paused:true});
+const E='power3.out', EI='power3.inOut';
+// S1
+tl.set('#glowR',{opacity:0});
+tl.fromTo('#clock',{opacity:0,scale:1.15},{opacity:1,scale:1,duration:.6,ease:E},0)
+  .fromTo('#date',{opacity:0},{opacity:1,duration:.5},0.1)
+  .to('#glowR',{opacity:.35,duration:1.2},0.2)
+  .fromTo('#n1',{y:-500,opacity:0,scale:.9},{y:0,opacity:1,scale:1,duration:.5,ease:'back.out(1.6)'},0.25)
+  .fromTo('#n2',{y:-500,opacity:0,scale:.9},{y:0,opacity:1,scale:1,duration:.5,ease:'back.out(1.6)'},0.75)
+  .fromTo('#n3',{y:-500,opacity:0,scale:.9},{y:0,opacity:1,scale:1,duration:.5,ease:'back.out(1.6)'},1.25)
+  .to('#redflash',{opacity:.22,duration:.08,yoyo:true,repeat:1},0.25)
+  .to('#redflash',{opacity:.22,duration:.08,yoyo:true,repeat:1},0.75)
+  .to('#redflash',{opacity:.22,duration:.08,yoyo:true,repeat:1},1.25)
+  .to('#lock',{scale:.6,opacity:0,filter:'blur(20px)',duration:.45,ease:'power2.in'},2.45);
+// S2 chaos
+tl.set('#chaos',{opacity:1},0)
+  .fromTo('#wNotes',{opacity:0,scale:.5,rotation:-14,y:200},{opacity:1,scale:1,rotation:-4,y:0,duration:.55,ease:'back.out(1.7)'},2.85)
+  .fromTo('#st1',{opacity:0,scale:2,rotation:30},{opacity:1,scale:1,rotation:7,duration:.4,ease:'back.out(2)'},3.6)
+  .fromTo('#wChat',{opacity:0,scale:.5,rotation:12,x:300},{opacity:1,scale:1,rotation:3,x:0,duration:.55,ease:'back.out(1.7)'},4.55)
+  .fromTo('#wFiles',{opacity:0,scale:.5,rotation:-10,y:300},{opacity:1,scale:1,rotation:-2,y:0,duration:.55,ease:'back.out(1.7)'},6.0)
+  .fromTo('#q1',{opacity:0,scale:0,rotation:-40},{opacity:1,scale:1,rotation:-12,duration:.35,ease:'back.out(3)'},7.0)
+  .fromTo('#q2',{opacity:0,scale:0,rotation:40},{opacity:1,scale:1,rotation:14,duration:.35,ease:'back.out(3)'},7.25)
+  .fromTo('#q3',{opacity:0,scale:0},{opacity:1,scale:1,rotation:-4,duration:.35,ease:'back.out(3)'},7.5)
+  .fromTo('#chaos',{scale:1},{scale:1.08,duration:6.5,ease:'none'},2.8)
+  .to('#chaos',{opacity:.35,filter:'blur(6px)',duration:.4},9.5);
+// highlight lines in chat
+tl.fromTo('#wChat .bub',{opacity:0,y:30},{opacity:1,y:0,stagger:.3,duration:.3,ease:E},4.8);
+// S3 errors
+ERR.forEach((e,i)=>{
+  const at=9.6+i*0.36;
+  tl.fromTo('#e'+i,{opacity:0,scale:.3,rotation:(i%2?1:-1)*20},{opacity:1,scale:1,rotation:(i%2?1:-1)*(3+i%3*2),duration:.25,ease:'back.out(2)'},at)
+    .to('#redflash',{opacity:.3,duration:.05,yoyo:true,repeat:1},at);
+});
+tl.to('#glowR',{opacity:.6,duration:2},9.6);
+// S4 implode
+tl.to(['#chaos','#errs'],{scale:0,rotation:200,opacity:0,duration:.55,ease:'power4.in',transformOrigin:'540px 960px'},12.75)
+  .to('#glowR',{opacity:0,duration:.4},12.9)
+  .fromTo('#stop',{opacity:0,scale:1.6},{opacity:1,scale:1,duration:.3,ease:'power4.out'},13.15)
+  .to('#stop',{opacity:0,scale:.85,duration:.3,ease:'power2.in'},14.3);
+// S5 logo
+tl.fromTo('#logo',{scale:0,rotation:-180,opacity:1},{scale:1,rotation:0,duration:.8,ease:'back.out(1.6)'},14.6)
+  .to('#whiteflash',{opacity:.5,duration:.06,yoyo:true,repeat:1},14.6)
+  .to('#glowY',{opacity:.22,duration:1},14.6)
+  .to('#logo',{x:-235,duration:.6,ease:EI},15.45)
+  .fromTo('#word',{opacity:0,x:-160,clipPath:'inset(0 100% 0 0)'},{opacity:1,x:-105,clipPath:'inset(0 0% 0 0)',duration:.6,ease:EI},15.5)
+  .fromTo('#tagS',{opacity:0,y:30},{opacity:1,y:0,duration:.5,ease:E},15.9)
+  .to('#logoWrap',{y:-1200,opacity:0,duration:.6,ease:'power3.in'},16.95)
+  .to('#tagS',{opacity:0,duration:.3},16.9)
+  .fromTo('#phone',{opacity:0,y:900,rotationX:25,scale:.85},{opacity:1,y:0,rotationX:0,scale:1,duration:.8,ease:'power4.out'},17.05)
+  .fromTo('#vList .srv',{opacity:0,x:80},{opacity:1,x:0,stagger:.06,duration:.4,ease:E},17.3);
+// S6 tap -> connect -> terminal
+tl.fromTo('#finger',{opacity:0,scale:1.6,left:520,top:720},{opacity:1,scale:1,left:330,top:530,duration:.4,ease:E},18.15)
+  .to('#finger',{scale:.8,duration:.08,yoyo:true,repeat:1},18.6)
+  .fromTo('#srvMain',{backgroundColor:'#18181B'},{backgroundColor:'#2a2614',borderColor:'#F2C94C',duration:.15},18.62)
+  .to('#finger',{opacity:0,duration:.25},18.85)
+  .to('#vList',{opacity:0,scale:.92,duration:.3},18.85)
+  .fromTo('#vConn',{opacity:0,scale:1.08},{opacity:1,scale:1,duration:.3},18.9)
+  .to('#spin',{rotation:720,duration:1.2,ease:'none'},18.9)
+  .to('#s1',{opacity:1,duration:.15},19.05).set('#s1',{attr:{class:'step ok'}},19.2)
+  .to('#s2',{opacity:1,duration:.15},19.3).set('#s2',{attr:{class:'step ok'}},19.45)
+  .to('#s3',{opacity:1,duration:.15},19.55).set('#s3',{attr:{class:'step ok'}},19.75)
+  .to('#vConn',{opacity:0,duration:.2},19.95)
+  .fromTo('#vTerm',{opacity:0,y:40},{opacity:1,y:0,duration:.25},20.0)
+  .to('#sftp',{y:0,duration:.5,ease:'power4.out'},22.15)
+  .to('#pbar',{width:'100%',duration:1.0,ease:'power1.inOut'},22.45)
+  .fromTo('#pf',{opacity:0,y:-60,scale:.8},{opacity:1,y:0,scale:1,duration:.4,ease:'back.out(2)'},22.95)
+  .to('#sftp',{y:900,duration:.4,ease:'power3.in'},23.6);
+// S7 keys
+tl.to('#vTerm',{opacity:0,x:-200,duration:.35,ease:EI},24.0)
+  .fromTo('#vKeys',{opacity:0,x:200},{opacity:1,x:0,duration:.35,ease:EI},24.05)
+  .set('#tb1',{attr:{class:'tab'}},24.05).set('#tb2',{attr:{class:'tab on'}},24.05)
+  .fromTo('#k1',{opacity:0,y:40},{opacity:1,y:0,duration:.35,ease:E},24.3)
+  .fromTo('#k2',{opacity:0,y:40},{opacity:1,y:0,duration:.35,ease:E},24.5)
+  .fromTo('#k3',{opacity:0,y:40},{opacity:1,y:0,duration:.35,ease:E},24.7)
+  .fromTo('.key .lk',{scale:0},{scale:1,stagger:.2,duration:.3,ease:'back.out(3)'},25.05)
+  .fromTo('#enc',{opacity:0,scale:.9},{opacity:1,scale:1,duration:.4,ease:E},25.6)
+  .to('#bak',{y:0,duration:.5,ease:'power4.out'},26.3)
+  .to('#bbar',{width:'100%',duration:1.1,ease:'power1.inOut'},26.6)
+  .to('#phone',{boxShadow:'0 0 0 12px #141416,0 60px 140px rgba(0,0,0,.8),0 0 260px rgba(242,201,76,.35)',duration:.4,yoyo:true,repeat:1},27.7);
+// S8 platforms
+tl.to('#phone',{scale:.5,opacity:0,y:200,duration:.45,ease:'power3.in'},28.35)
+  .set('#plat',{opacity:1},28.5)
+  .fromTo('#dDesk',{opacity:0,y:200,rotationY:-30},{opacity:1,y:0,rotationY:0,duration:.6,ease:E},28.55)
+  .fromTo('#dPhone',{opacity:0,y:300,rotation:12},{opacity:1,y:0,rotation:4,duration:.6,ease:E},28.75);
+[[1,28.6],[2,29.25],[3,29.8],[4,30.35],[5,31.15]].forEach(([i,at])=>{
+  tl.fromTo('#p'+i,{opacity:0,scale:.3,y:40},{opacity:1,scale:1,y:0,duration:.35,ease:'back.out(2.5)'},at)
+    .set('#p'+i,{attr:{class:'pchip on'}},at);
+});
+// S9 end
+tl.to('#plat',{opacity:0,scale:1.15,filter:'blur(10px)',duration:.4,ease:'power2.in'},31.95)
+  .set('#end',{opacity:1},32.2)
+  .to('#whiteflash',{opacity:.6,duration:.06,yoyo:true,repeat:1},32.25)
+  .fromTo('#endLogo',{scale:0,rotation:-90},{scale:1,rotation:0,duration:.7,ease:'back.out(1.8)'},32.25)
+  .fromTo('#endName',{opacity:0,y:80,letterSpacing:'30px'},{opacity:1,y:0,letterSpacing:'-6px',duration:.8,ease:'expo.out'},32.4)
+  .fromTo('#endTag',{opacity:0,y:40},{opacity:1,y:0,duration:.5,ease:E},32.9)
+  .fromTo('#endChips div',{opacity:0,y:30},{opacity:1,y:0,stagger:.12,duration:.4,ease:'back.out(2)'},33.5)
+  .fromTo('#endUrl',{opacity:0},{opacity:1,duration:.5},34.0)
+  .to('#glowY',{opacity:.3,scale:1.2,duration:3},32.2);
+tl.to({}, {duration:0.01}, DUR);
+
+// ---------- per-frame ----------
+function rnd(n){const x=Math.sin(n*12.9898)*43758.5453;return x-Math.floor(x)}
+window.seek=function(t){
+  tl.seek(t,false);
+  captions(t);
+  if(t>19.9&&t<24.4)term(t);
+  // progress text
+  const pp=Math.round(parseFloat(getComputedStyle($('#pbar')).width)/ $('#pbar').parentElement.clientWidth*100)||0;
+  $('#ppct').textContent=pp+'%'+(pp==100?'  ✓ готово':'');
+  const bp=Math.round(parseFloat(getComputedStyle($('#bbar')).width)/ $('#bbar').parentElement.clientWidth*100)||0;
+  $('#bpct').textContent=bp+'%';
+  $('#bst').textContent=bp>=100?'✓ сохранено офлайн':'шифрование…';$('#bst').style.color=bp>=100?'#22C55E':'#A1A1AA';
+  if(t>20.5)$('#mainDot').className='st';
+  // camera shake
+  let sx=0,sy=0,rot=0;
+  const f=Math.floor(t*30);
+  const shakeAt=(a,len,amp)=>{if(t>=a&&t<a+len){const k=1-(t-a)/len;sx+=(rnd(f)-.5)*amp*k;sy+=(rnd(f+7)-.5)*amp*k;rot+=(rnd(f+3)-.5)*amp*.02*k}};
+  [0.25,0.75,1.25].forEach(a=>shakeAt(a,.35,26));
+  for(let i=0;i<7;i++)shakeAt(9.6+i*.36,.3,40);
+  shakeAt(13.15,.4,50);shakeAt(32.25,.3,20);
+  // phone vibration on lockscreen idle
+  if(t<2.5){sx+=Math.sin(t*90)*2}
+  $('#world').style.transform=`translate(${sx}px,${sy}px) rotate(${rot}deg)`;
+  // glitch RGB on errors
+  if(t>9.6&&t<12.8&&rnd(f*3)>.6){$('#errs').style.filter=`drop-shadow(${(rnd(f)-.5)*20}px 0 0 rgba(255,0,60,.7)) drop-shadow(${(rnd(f+1)-.5)*-20}px 0 0 rgba(0,220,255,.6))`}else $('#errs').style.filter='';
+  // grain
+  $('#turb').setAttribute('seed',f%50);
+  $('#grain').style.transform=`translate(${(rnd(f)*100)|0}px,${(rnd(f+9)*100)|0}px)`;
+  // grid drift
+  $('#grid').style.transform=`translateY(${(t*20)%60}px)`;
+  // end card shine
+  if(t>33)$('#endLogo').style.filter=`drop-shadow(0 0 ${40+20*Math.sin(t*3)}px rgba(242,201,76,.5))`;
+};
+window.DUR=DUR;
+window.seek(0);
+</script>
+</body>
+</html>
