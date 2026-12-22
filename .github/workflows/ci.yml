@@ -162,8 +162,6 @@ jobs:
 
       - name: Build signed APK
         shell: bash
-        env:
-          TERBAX_RELEASE_TAG: v0.1.0-build.1
         run: |
           set -euo pipefail
           mkdir -p dist apps/mobile/android/app/src/main/jniLibs
@@ -205,16 +203,6 @@ jobs:
           name: terbax-android-apk
           path: dist
 
-      - name: Start SSH server
-        run: |
-          sudo useradd -M -d /srv/tbx -s /bin/bash tbx
-          sudo mkdir -p /srv/tbx/a-dir && echo hi-there | sudo tee /srv/tbx/hello.txt && echo inner | sudo tee /srv/tbx/a-dir/inner.txt
-          sudo chown -R tbx /srv/tbx && sudo chmod -R a+rwX /srv/tbx
-          echo 'tbx:tbxpass1' | sudo chpasswd
-          printf '#!/bin/sh\ntouch /srv/tbx/ime\n' | sudo tee /usr/local/bin/zz; sudo chmod +x /usr/local/bin/zz
-          printf 'PasswordAuthentication yes\nKbdInteractiveAuthentication yes\n' | sudo tee /etc/ssh/sshd_config.d/00-tbx.conf
-          sudo systemctl restart ssh; ss -tln
-
       - name: Launch APK on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -224,8 +212,7 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           disable-animations: true
-          enable-hw-keyboard: true
-          script: bash apps/mobile/android/e2e_tmp.sh "$(ls dist/*.apk | head -n 1)" smoke-out
+          script: bash apps/mobile/android/smoke_test.sh "$(ls dist/*.apk | head -n 1)" smoke-out
 
       - name: Upload logcat and screenshot
         if: always()

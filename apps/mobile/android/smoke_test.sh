@@ -41,13 +41,20 @@ screenshot() {
 
 # Opens every section of the bottom navigation bar, then leaves the app with Back.
 check_navigation() {
-    local size width height density y name index=0
+    local size width height density bar_top y name index=0
     size="$(adb shell wm size | tail -n 1 | tr -d '\r' | awk '{print $NF}')"
     width="${size%x*}"
     height="${size#*x}"
     density="$(adb shell wm density | tail -n 1 | tr -d '\r' | awk '{print $NF}')"
-    # 68 dp from the bottom is inside the bar with both gesture and button navigation.
-    y=$((height - 68 * density / 160))
+    # The app's bar is 60 dp high and sits above the system navigation bar, if there is one.
+    bar_top="$(adb shell dumpsys window | tr -d '\r' \
+        | sed -nE 's/.*type=(ITYPE_NAVIGATION_BAR|navigationBars),? frame=\[0,([0-9]+)\].*visible=true.*/\2/p' \
+        | sort -n | tail -n 1)"
+    if [ "${bar_top:-0}" -lt $((height / 2)) ]; then
+        bar_top="${height}"
+    fi
+    y=$((bar_top - 30 * density / 160))
+    echo "screen ${width}x${height} at ${density} dpi, navigation taps at y=${y}"
     for name in hosts files terminal snippets more; do
         adb shell input tap $((width * (2 * index + 1) / 10)) "${y}"
         sleep 2
