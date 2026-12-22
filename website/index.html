@@ -19,6 +19,7 @@
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
 
 <div class="hero">
+  <canvas id="hero-3d" aria-hidden="true"></canvas>
   <header>
     <a class="logo" href="./">
       <svg viewBox="0 0 28 28" width="32" height="32" aria-hidden="true"><path d="M8 0h14l6 6v14a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8z" fill="#0B0B0C"/><path d="M7 8h14v3.5h-5.25V20h-3.5v-8.5H7z" fill="#F2C94C"/><rect x="17.5" y="16.5" width="3.5" height="3.5" rx=".75" fill="#F2C94C"/></svg>
@@ -68,12 +69,27 @@
     <article>
       <img src="img/forwarding.webp" width="2000" height="1242" loading="lazy" data-i18n-alt="shotFwd" alt="Port forwarding settings in Terbax">
       <h2 data-i18n="fwdH">Tunnels without the long flags</h2>
-      <p data-i18n="fwdP">Local, remote and SOCKS5 forwarding, and chains of up to four jump hosts. Only loopback is listened on by default.</p>
+      <p data-i18n="fwdP">Local, remote and SOCKS5 forwarding with saved rules. Only loopback is listened on by default.</p>
     </article>
     <article class="wide text">
       <h2 data-i18n="termH">A terminal with your commands at hand</h2>
       <p data-i18n="termP">xterm-256color emulation, tabs and scrollback. Session status and saved commands sit alongside, ready to run in one click. Terbax asks before running a destructive one.</p>
     </article>
+  </section>
+
+  <section id="route" class="route">
+    <div class="pin">
+      <canvas id="route-3d" aria-hidden="true"></canvas>
+      <div class="story">
+        <h2 data-i18n="routeH">Through jump hosts, checked at every hop</h2>
+        <ol>
+          <li><h3 data-i18n="r1H">Your device</h3><p data-i18n="r1P">Every sign-in starts here. Your private key is never copied to a jump host.</p></li>
+          <li><h3 data-i18n="r2H">First jump host</h3><p data-i18n="r2P">Terbax checks its host key before going any further.</p></li>
+          <li><h3 data-i18n="r3H">Next hop</h3><p data-i18n="r3P">A new SSH session runs inside the previous one. A chain can have up to four jump hosts.</p></li>
+          <li><h3 data-i18n="r4H">Your server</h3><p data-i18n="r4P">Its key is checked separately, so a compromised jump host cannot pose as your server.</p></li>
+        </ol>
+      </div>
+    </div>
   </section>
 
   <section id="download" class="download">
@@ -128,5 +144,17 @@
 <script src="detect.js"></script>
 <script src="i18n.js"></script>
 <script src="app.js"></script>
+<script>
+  // 3D and scroll motion load after the page itself, and only where they are welcome.
+  addEventListener('load', async () => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || (navigator.connection || {}).saveData) return;
+    const load = (src) => new Promise((ok, no) => { document.body.append(Object.assign(document.createElement('script'), { src, onload: ok, onerror: no })); });
+    try {
+      await load('vendor/gsap.min.js');
+      await load('vendor/ScrollTrigger.min.js');
+      await import('./motion.js');
+    } catch (e) { console.warn('Motion is off:', e.message || e.type); }
+  });
+</script>
 </body>
 </html>

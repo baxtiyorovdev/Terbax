@@ -57,6 +57,33 @@ h1 { font-size: clamp(38px, 4.7vw, 64px); letter-spacing: -.035em; }
 .found a { font-weight: 600; }
 .screen { width: min(1080px, 78vw); max-width: none; border-radius: 14px; border: 1px solid #000; clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%); }
 
+/* The 3D canvas takes over from the image, which stays for layout and as the fallback */
+.hero { position: relative; }
+#hero-3d { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.is-3d #hero-3d { opacity: 1; }
+.is-3d .screen { visibility: hidden; }
+header, .copy { position: relative; z-index: 1; }
+
+/* Route: a plain list, or a pinned 3D scene driven by scrolling */
+.route { border-top: 1px solid var(--line); }
+#route-3d { display: none; }
+.route ol { list-style: none; margin: 32px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 24px 32px; }
+.route h3 { margin: 0 0 4px; }
+.route li p { color: #D4D4D8; }
+.route.is-3d { height: 420vh; padding: 0; border: 0; }
+.is-3d .pin { position: sticky; top: 0; height: 100vh; height: 100svh; max-width: none; overflow: hidden; display: flex; align-items: center; padding-inline: max(var(--gutter), calc((100vw - 1240px) / 2)); }
+.is-3d #route-3d { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+.is-3d .pin::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(90deg, var(--base) calc(max(var(--gutter), (100vw - 1240px) / 2) + 400px), transparent calc(max(var(--gutter), (100vw - 1240px) / 2) + 620px)); }
+.is-3d .story { position: relative; z-index: 1; width: min(400px, 100%); }
+.is-3d .story h2 { font-size: clamp(28px, 3vw, 42px); }
+.is-3d .story ol { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.is-3d .story li { padding-left: 24px; position: relative; color: var(--soft); transition: color .3s; }
+.is-3d .story li p { color: inherit; font-size: 16px; }
+.is-3d .story li::before { content: ""; position: absolute; left: 0; top: 7px; width: 12px; height: 12px; border-radius: 3px; background: #3A3A40; transition: background .3s; }
+.is-3d .story .now { color: var(--text); }
+.is-3d .story .now::before { background: var(--yellow); }
+.is-3d .story .past::before { background: #22C55E; }
+
 /* Features */
 .features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(56px, 7vw, 104px) clamp(24px, 3vw, 48px); max-width: calc(1240px + 2 * var(--gutter)); margin-inline: auto; }
 .features article { margin: 0; max-width: none; }
@@ -122,6 +149,15 @@ footer p + p { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px 24px; 
   .screen { width: 135%; }
   .features { grid-template-columns: minmax(0, 1fr); }
   h1 { max-width: 12em; }
+}
+@media (max-width: 900px) {
+  /* Only the current step fits under the scene */
+  .is-3d .pin { align-items: flex-end; padding-bottom: 32px; }
+  .is-3d .pin::before { background: linear-gradient(0deg, var(--base) 25%, transparent 55%); }
+  .is-3d .story { width: 100%; max-width: 560px; }
+  .is-3d .story ol { margin-top: 20px; gap: 0; }
+  .is-3d .story li { grid-area: 1 / 1; opacity: 0; transition: opacity .3s; }
+  .is-3d .story .now { opacity: 1; }
 }
 @media (max-width: 640px) {
   :root { --cut: 20px; }
