@@ -228,18 +228,12 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    name: Build macOS (${{ matrix.arch }})
+    # Both architectures share one runner: GitHub often has no second macOS runner in time and
+    # cancels the job that waits for it, which stops the whole release.
+    name: Build macOS (arm64, x64)
     needs: prepare
     if: ${{ needs.prepare.outputs.has_desktop == 'true' }}
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            target: aarch64-apple-darwin
-          - arch: x64
-            target: x86_64-apple-darwin
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -247,31 +241,31 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache Cargo build
         uses: Swatinem/rust-cache@v2
         with:
-          key: macos-${{ matrix.arch }}
+          key: macos
 
-      - name: Build Terbax desktop binary
+      - name: Build Terbax desktop binaries
         shell: bash
         env:
           MACOSX_DEPLOYMENT_TARGET: "12.0"
           TERBAX_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-        run: cargo build --release --locked --target ${{ matrix.target }} -p terbax-desktop
+        run: |
+          cargo build --release --locked -p terbax-desktop \
+            --target aarch64-apple-darwin --target x86_64-apple-darwin
 
       - name: Build Terbax.app, tar.gz, and DMG
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
-          ARCH: ${{ matrix.arch }}
-          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
 
-          mkdir -p dist target/dist/dmg
+          mkdir -p dist
 
           ICONSET="target/dist/Terbax.iconset"
           mkdir -p "${ICONSET}"
@@ -287,33 +281,38 @@ jobs:
           cp apps/desktop/assets/icons/terbax-1024.png "${ICONSET}/icon_512x512@2x.png"
           iconutil -c icns "${ICONSET}" -o target/dist/Terbax.icns
 
-          APP_DIR="target/dist/Terbax.app"
-          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
-          cp "target/${TARGET}/release/terbax" "${APP_DIR}/Contents/MacOS/terbax"
-          chmod +x "${APP_DIR}/Contents/MacOS/terbax"
-          cp target/dist/Terbax.icns "${APP_DIR}/Contents/Resources/Terbax.icns"
+          for BUILD in arm64:aarch64-apple-darwin x64:x86_64-apple-darwin; do
+            ARCH="${BUILD%%:*}"
+            TARGET="${BUILD#*:}"
+            OUT="target/dist/${ARCH}"
+            APP_DIR="${OUT}/Terbax.app"
+            mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources" "${OUT}/dmg"
+            cp "target/${TARGET}/release/terbax" "${APP_DIR}/Contents/MacOS/terbax"
+            chmod +x "${APP_DIR}/Contents/MacOS/terbax"
+            cp target/dist/Terbax.icns "${APP_DIR}/Contents/Resources/Terbax.icns"
 
-          sed -e "s/@VERSION@/${VERSION}/g" \
-            packaging/macos/Info.plist.in > "${APP_DIR}/Contents/Info.plist"
+            sed -e "s/@VERSION@/${VERSION}/g" \
+              packaging/macos/Info.plist.in > "${APP_DIR}/Contents/Info.plist"
 
-          # Ad-hoc signature required on Apple Silicon so macOS permits execution.
-          codesign --force --deep --sign - "${APP_DIR}"
+            # Ad-hoc signature required on Apple Silicon so macOS permits execution.
+            codesign --force --deep --sign - "${APP_DIR}"
 
-          tar -C target/dist -czf "dist/terbax-${TAG}-macos-${ARCH}.tar.gz" Terbax.app
+            tar -C "${OUT}" -czf "dist/terbax-${TAG}-macos-${ARCH}.tar.gz" Terbax.app
 
-          cp -R "${APP_DIR}" target/dist/dmg/Terbax.app
-          ln -s /Applications target/dist/dmg/Applications
-          hdiutil create \
-            -volname "Terbax" \
-            -srcfolder target/dist/dmg \
-            -ov \
-            -format UDZO \
-            "dist/terbax-${TAG}-macos-${ARCH}.dmg"
+            cp -R "${APP_DIR}" "${OUT}/dmg/Terbax.app"
+            ln -s /Applications "${OUT}/dmg/Applications"
+            hdiutil create \
+              -volname "Terbax" \
+              -srcfolder "${OUT}/dmg" \
+              -ov \
+              -format UDZO \
+              "dist/terbax-${TAG}-macos-${ARCH}.dmg"
+          done
 
       - name: Upload macOS release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: release-macos-${{ matrix.arch }}
+          name: release-macos
           path: dist/*
           if-no-files-found: error
 
