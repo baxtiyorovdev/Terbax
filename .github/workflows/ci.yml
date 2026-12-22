@@ -99,6 +99,7 @@ jobs:
 
       - name: "Temporary: upgrade a real MSI installation"
         if: ${{ always() && matrix.os == 'windows-latest' }}
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $base = "https://github.com/baxtiyorovdev/Terbax/releases/download"
@@ -114,6 +115,7 @@ jobs:
           "after $i s: $((Get-FileHash $exe).Hash)"
           Get-Process terbax | Format-List Id, Path
           Get-Package Terbax | Format-List Name, Version
+          Stop-Process -Name terbax, cmd, msiexec -Force -ErrorAction SilentlyContinue
 
   build-android:
     name: Android APK (test build)
