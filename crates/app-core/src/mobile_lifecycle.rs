@@ -360,6 +360,8 @@ impl MobileLifecycleCoordinator {
         terminals: &mut TerminalSessionManager,
     ) -> MobileLifecycleReport {
         self.memory_pressure = level;
+        // Without open tabs there is nothing to trim, so there is nothing to report.
+        let had_sessions = !terminals.is_empty();
         let mut pruned_sessions = 0usize;
         let mut user_notice = None;
 
@@ -400,7 +402,7 @@ impl MobileLifecycleCoordinator {
             interrupted_sessions: 0,
             pruned_sessions,
             vault_locked: false,
-            user_notice,
+            user_notice: user_notice.filter(|_| had_sessions),
         }
     }
 
@@ -496,8 +498,13 @@ mod tests {
             .expect("open tab");
 
         let mut coord = MobileLifecycleCoordinator::default();
+        let mut no_tabs = TerminalSessionManager::new(MOBILE_DEFAULT_SCROLLBACK_LIMIT);
+        let idle = coord.handle_memory_pressure(MemoryPressureLevel::Moderate, &mut no_tabs);
+        assert_eq!(idle.user_notice, None);
+
         let mem = coord.handle_memory_pressure(MemoryPressureLevel::Critical, &mut terminals);
         assert_eq!(mem.memory_pressure, MemoryPressureLevel::Critical);
+        assert!(mem.user_notice.is_some());
         assert_eq!(
             terminals
                 .active_session()

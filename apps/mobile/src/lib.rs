@@ -26,9 +26,10 @@ use backup_adapter::MobileBackupState;
 use crypto::SecretBytes;
 use device::{DeviceBridge, PreviewDevice};
 use platform::{
-    ClipboardService, DocumentFilter, DocumentPicker, EncryptedFileSecretStore, InMemoryClipboard,
-    PlatformContext, ShareService, UnsupportedDocumentPicker, UnsupportedShareService,
-    ensure_app_directories, platform_secure_secret_store,
+    AppLifecycleState, ClipboardService, DocumentFilter, DocumentPicker, EncryptedFileSecretStore,
+    InMemoryClipboard, MemoryPressureLevel, PlatformContext, ShareService,
+    UnsupportedDocumentPicker, UnsupportedShareService, ensure_app_directories,
+    platform_secure_secret_store,
 };
 use runtime_events::{
     MobileRuntimeEvent, register_runtime_event_sink, unregister_runtime_event_sink,
@@ -1791,6 +1792,19 @@ fn handle_runtime_event(
                 lifecycle.handle_lifecycle_change(state, &mut terminal_adapter.manager, vault);
             if let Some(notice) = report.user_notice {
                 show_toast(window, &notice, 2);
+            }
+            // Android reports low memory but not its end, so new output gets the chosen
+            // scrollback again once the user is back.
+            if state == AppLifecycleState::Foreground
+                && lifecycle.memory_pressure() != MemoryPressureLevel::Normal
+            {
+                let manager = &mut terminal_adapter.manager;
+                lifecycle.handle_memory_pressure(MemoryPressureLevel::Normal, manager);
+                manager.set_scrollback_limit(
+                    usize::try_from(window.get_terminal_scrollback_limit())
+                        .unwrap_or(MOBILE_DEFAULT_SCROLLBACK_LIMIT),
+                );
+                window.set_memory_pressure_label(MemoryPressureLevel::Normal.label().into());
             }
             if !report.rendering_paused {
                 terminal_adapter.sync_ui(window, true);
