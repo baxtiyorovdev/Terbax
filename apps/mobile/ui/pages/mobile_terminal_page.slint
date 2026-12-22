@@ -359,6 +359,16 @@ export component MobileTerminalPage inherits VerticalLayout {
             property <int> computed-cols: Math.max(16, Math.floor((viewport-inner.width - 4px) / root.cell-width));
             property <int> computed-rows: Math.max(4, Math.floor((viewport-inner.height - 4px) / root.cell-height));
 
+            // `changed` does not run for the size the page opens with.
+            Timer {
+                interval: 1ms;
+                running: true;
+                triggered => {
+                    self.running = false;
+                    root.terminal-resized(parent.computed-cols, parent.computed-rows);
+                }
+            }
+
             changed computed-cols => {
                 root.terminal-resized(self.computed-cols, self.computed-rows);
             }
@@ -613,6 +623,7 @@ export component MobileTerminalPage inherits VerticalLayout {
             if root.scroll-offset > 0 : Rectangle {
                 x: parent.width - self.width - 12px;
                 y: parent.height - self.height - 10px;
+                width: scroll-chip.preferred-width;
                 height: 40px;
                 border-radius: Theme.radius-lg;
                 background: Theme.bg-surface-elevated;
@@ -623,7 +634,7 @@ export component MobileTerminalPage inherits VerticalLayout {
                     clicked => { root.terminal-scroll-bottom(); }
                 }
 
-                HorizontalLayout {
+                scroll-chip := HorizontalLayout {
                     padding-left: 12px;
                     padding-right: 12px;
                     spacing: 6px;
