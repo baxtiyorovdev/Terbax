@@ -7,11 +7,7 @@
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "android", path = "android.rs")]
 #[cfg_attr(
-    not(any(
-        target_os = "linux",
-        target_os = "android",
-        windows
-    )),
+    not(any(target_os = "linux", target_os = "android", windows)),
     path = "unsupported.rs"
 )]
 mod imp;
