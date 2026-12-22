@@ -1,12 +1,18 @@
 import { Theme } from "theme.slint";
+import { Icon } from "components/icon.slint";
+import { ConfirmUi } from "../mobile_state.slint";
 import { MobileHostItem, MobileGroupItem, MobileKeyItem } from "../mobile_models.slint";
 import {
     MobileButton,
     MobileCard,
     MobileChip,
+    MobileEmptyState,
+    MobileIconButton,
+    MobileNotice,
     MobilePalette,
     MobileSectionHeader,
     MobileTextField,
+    MobileScroll,
 } from "../components/mobile_kit.slint";
 
 export component MobileHostsPage inherits VerticalLayout {
@@ -49,7 +55,10 @@ export component MobileHostsPage inherits VerticalLayout {
     callback connect-host(string);
     callback edit-host(string);
     callback toggle-favorite(string);
-    callback delete-host(string);
+    callback browse-files(string);
+    callback duplicate-host(string);
+    callback forget-host-key(string);
+    callback open-connection-options(string);
     callback save-host();
     callback cancel-editor();
 
@@ -67,7 +76,9 @@ export component MobileHostsPage inherits VerticalLayout {
             subtitle: root.active-group-filter-name != ""
                 ? "Group: " + root.active-group-filter-name
                 : root.total-host-count + " saved server(s)";
-            action-label: "+ Add";
+            icon: "hosts";
+            action-label: "Add";
+            action-icon: "plus";
             action-clicked => { root.add-host-clicked(); }
         }
 
@@ -77,7 +88,8 @@ export component MobileHostsPage inherits VerticalLayout {
             spacing: 10px;
 
             MobileTextField {
-                placeholder: "Search hosts, IP, username, or tag...";
+                icon: "search";
+                placeholder: "Search name, address, user or tag";
                 text <=> root.search-query;
                 edited(val) => { root.search-changed(val); }
             }
@@ -93,6 +105,7 @@ export component MobileHostsPage inherits VerticalLayout {
 
                 MobileChip {
                     label: "Favorites";
+                    icon: "star";
                     active: root.filter-mode == 1;
                     clicked => { root.filter-changed(1); }
                 }
@@ -107,6 +120,7 @@ export component MobileHostsPage inherits VerticalLayout {
 
                 MobileChip {
                     label: "Quick";
+                    icon: "bolt";
                     clicked => { root.quick-connect-clicked(); }
                 }
             }
@@ -115,7 +129,8 @@ export component MobileHostsPage inherits VerticalLayout {
                 spacing: 8px;
 
                 MobileChip {
-                    label: "Group: " + root.active-group-filter-name + " ×";
+                    label: root.active-group-filter-name;
+                    icon: "close";
                     active: true;
                     clicked => { root.clear-group-filter(); }
                 }
@@ -123,7 +138,7 @@ export component MobileHostsPage inherits VerticalLayout {
         }
 
         // Scrollable touch-friendly host list
-        Flickable {
+        MobileScroll {
             vertical-stretch: 1;
             content-height: list-col.preferred-height;
 
@@ -135,44 +150,29 @@ export component MobileHostsPage inherits VerticalLayout {
                 spacing: 10px;
                 alignment: start;
 
-                if root.hosts.length == 0 : MobileCard {
-                    VerticalLayout {
-                        padding: 20px;
-                        spacing: 12px;
-                        alignment: center;
+                if root.hosts.length == 0 : MobileEmptyState {
+                    icon: root.total-host-count == 0 ? "hosts" : "search";
+                    title: root.total-host-count == 0 ? "No hosts yet" : "Nothing found";
+                    text: root.total-host-count == 0
+                        ? "Save a server, or use Quick Connect for a one-time session."
+                        : "No saved host matches the search and filters.";
 
-                        Text {
-                            text: "No SSH hosts found";
-                            color: Theme.text-primary;
-                            font-size: Theme.font-lg;
-                            font-weight: 600;
-                            horizontal-alignment: center;
+                    if root.total-host-count == 0 : HorizontalLayout {
+                        spacing: 10px;
+
+                        MobileButton {
+                            horizontal-stretch: 1;
+                            label: "Add Host";
+                            icon: "plus";
+                            variant: "primary";
+                            clicked => { root.add-host-clicked(); }
                         }
 
-                        Text {
-                            text: "Add a server profile or connect quickly with Quick Connect.";
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-sm;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                        }
-
-                        HorizontalLayout {
-                            spacing: 10px;
-
-                            MobileButton {
-                                horizontal-stretch: 1;
-                                label: "Add Host";
-                                variant: "primary";
-                                clicked => { root.add-host-clicked(); }
-                            }
-
-                            MobileButton {
-                                horizontal-stretch: 1;
-                                label: "Quick Connect";
-                                variant: "secondary";
-                                clicked => { root.quick-connect-clicked(); }
-                            }
+                        MobileButton {
+                            horizontal-stretch: 1;
+                            label: "Quick Connect";
+                            icon: "bolt";
+                            clicked => { root.quick-connect-clicked(); }
                         }
                     }
                 }
@@ -253,34 +253,22 @@ export component MobileHostsPage inherits VerticalLayout {
                                 }
                             }
 
-                            // Favorite star touch target (44x44)
-                            Rectangle {
-                                width: 44px;
-                                height: 44px;
-                                border-radius: Theme.radius-md;
-                                background: fav-touch.pressed ? Theme.bg-active : transparent;
-
-                                fav-touch := TouchArea {
-                                    clicked => { root.toggle-favorite(host.id); }
-                                }
-
-                                Text {
-                                    text: host.favorite ? "★" : "☆";
-                                    color: host.favorite ? Theme.star-active : Theme.text-muted;
-                                    font-size: 20px;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
+                            MobileIconButton {
+                                icon: "star";
+                                label: host.favorite ? "Remove from favorites" : "Add to favorites";
+                                icon-color: host.favorite ? Theme.star-active : Theme.text-muted;
+                                filled: host.favorite;
+                                clicked => { root.toggle-favorite(host.id); }
                             }
                         }
 
-                        // Touch action row
                         HorizontalLayout {
                             spacing: 8px;
 
                             MobileButton {
-                                horizontal-stretch: 2;
-                                label: host.status == 1 ? "Open Terminal" : "Connect";
+                                horizontal-stretch: 1;
+                                label: host.status == 1 ? "Open" : "Connect";
+                                icon: "terminal";
                                 variant: "primary";
                                 compact: true;
                                 clicked => { root.connect-host(host.id); }
@@ -288,9 +276,15 @@ export component MobileHostsPage inherits VerticalLayout {
 
                             MobileButton {
                                 horizontal-stretch: 1;
-                                label: "Edit";
-                                variant: "secondary";
+                                label: "Files";
+                                icon: "sftp";
                                 compact: true;
+                                clicked => { root.browse-files(host.id); }
+                            }
+
+                            MobileIconButton {
+                                icon: "edit";
+                                label: "Edit";
                                 clicked => { root.edit-host(host.id); }
                             }
                         }
@@ -309,13 +303,14 @@ export component MobileHostsPage inherits VerticalLayout {
 
         MobileSectionHeader {
             title: root.form-editing-id == "" ? "New Host" : "Edit Host";
-            back-label: "← Back";
+            show-back: true;
             action-label: "Save";
+            action-icon: "check";
             back-clicked => { root.cancel-editor(); }
             action-clicked => { root.save-host(); }
         }
 
-        Flickable {
+        MobileScroll {
             vertical-stretch: 1;
             content-height: editor-col.preferred-height;
 
@@ -325,22 +320,7 @@ export component MobileHostsPage inherits VerticalLayout {
                 spacing: 14px;
                 alignment: start;
 
-                if root.form-error != "" : Rectangle {
-                    border-radius: Theme.radius-md;
-                    background: Theme.status-error-soft;
-                    border-width: 1px;
-                    border-color: Theme.status-error-border;
-
-                    HorizontalLayout {
-                        padding: 12px;
-                        Text {
-                            text: root.form-error;
-                            color: Theme.status-error;
-                            font-size: Theme.font-sm;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
+                if root.form-error != "" : MobileNotice { text: root.form-error; kind: 2; }
 
                 MobileTextField {
                     label: "Display Name";
@@ -371,6 +351,7 @@ export component MobileHostsPage inherits VerticalLayout {
                         label: "Port";
                         placeholder: "22";
                         mono: true;
+                        numeric: true;
                         text <=> root.form-port;
                     }
                 }
@@ -392,6 +373,7 @@ export component MobileHostsPage inherits VerticalLayout {
                         MobileChip {
                             horizontal-stretch: 1;
                             label: "SSH Key";
+                            icon: "key";
                             active: root.form-auth-method == 1;
                             clicked => { root.form-auth-method = 1; }
                         }
@@ -399,6 +381,7 @@ export component MobileHostsPage inherits VerticalLayout {
                         MobileChip {
                             horizontal-stretch: 1;
                             label: "Password";
+                            icon: "lock";
                             active: root.form-auth-method == 0;
                             clicked => { root.form-auth-method = 0; }
                         }
@@ -417,14 +400,14 @@ export component MobileHostsPage inherits VerticalLayout {
                     spacing: 8px;
 
                     Text {
-                        text: "Managed SSH Key (stored in OS Keystore / Keychain)";
+                        text: "SSH key";
                         color: Theme.text-secondary;
                         font-size: Theme.font-sm;
                         font-weight: 500;
                     }
 
                     if root.keys.length == 0 : Text {
-                        text: "No SSH keys yet. Generate or import a key in the Keys tab.";
+                        text: "No SSH keys yet. Generate or import one under More → SSH Keys.";
                         color: Theme.text-muted;
                         font-size: Theme.font-sm;
                         wrap: word-wrap;
@@ -432,6 +415,7 @@ export component MobileHostsPage inherits VerticalLayout {
 
                     for key in root.keys : MobileChip {
                         label: key.name + " (" + key.algorithm + ")";
+                        icon: "key";
                         active: root.form-key-id == key.id;
                         clicked => { root.form-key-id = key.id; }
                     }
@@ -443,8 +427,8 @@ export component MobileHostsPage inherits VerticalLayout {
 
                     MobileTextField {
                         label: root.form-has-saved-password
-                            ? "Password (saved securely; leave blank to keep)"
-                            : "Password (optional; saved in OS secure storage)";
+                            ? "Password (saved; leave blank to keep it)"
+                            : "Password (optional, stored in Android Keystore)";
                         placeholder: "••••••••";
                         password: true;
                         text <=> root.form-password;
@@ -478,6 +462,7 @@ export component MobileHostsPage inherits VerticalLayout {
 
                     for grp in root.groups : MobileChip {
                         label: grp.name;
+                        icon: "folder";
                         active: root.form-group-id == grp.id;
                         clicked => { root.form-group-id = grp.id; }
                     }
@@ -496,7 +481,9 @@ export component MobileHostsPage inherits VerticalLayout {
                 }
 
                 MobileChip {
-                    label: root.form-favorite ? "★ Favorite Host" : "☆ Mark as Favorite";
+                    label: root.form-favorite ? "Favorite" : "Add to favorites";
+                    icon: "star";
+                    icon-filled: root.form-favorite;
                     active: root.form-favorite;
                     clicked => { root.form-favorite = !root.form-favorite; }
                 }
@@ -515,15 +502,48 @@ export component MobileHostsPage inherits VerticalLayout {
                     MobileButton {
                         horizontal-stretch: 2;
                         label: "Save Host";
+                        icon: "check";
                         variant: "primary";
                         clicked => { root.save-host(); }
                     }
                 }
 
-                if root.form-editing-id != "" : MobileButton {
-                    label: "Delete Host";
-                    variant: "danger";
-                    clicked => { root.delete-host(root.form-editing-id); }
+                if root.form-editing-id != "" : VerticalLayout {
+                    spacing: 10px;
+
+                    MobileButton {
+                        label: "Tunnels & Connection Options";
+                        icon: "ports";
+                        clicked => { root.open-connection-options(root.form-editing-id); }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        MobileButton {
+                            horizontal-stretch: 1;
+                            label: "Duplicate";
+                            icon: "copy";
+                            clicked => { root.duplicate-host(root.form-editing-id); }
+                        }
+
+                        MobileButton {
+                            horizontal-stretch: 1;
+                            label: "Forget Host Key";
+                            icon: "shield";
+                            clicked => { root.forget-host-key(root.form-editing-id); }
+                        }
+                    }
+
+                    MobileButton {
+                        label: "Delete Host";
+                        icon: "trash";
+                        variant: "danger";
+                        clicked => {
+                            ConfirmUi.ask("host", root.form-editing-id, "Delete host?",
+                                root.form-name + " and its saved password will be removed from this device.");
+                        }
+                    }
                 }
             }
         }

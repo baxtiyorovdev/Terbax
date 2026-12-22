@@ -11,7 +11,8 @@
 
 use sftp_core::{
     Breadcrumb, EntryKind, OverwritePolicy, RemoteEntry, RemotePath, RemoveSummary, SftpError,
-    SftpManager, TransferHandle, TransferNotifyFn, safe_local_child, validate_file_name,
+    SftpManager, TransferHandle, TransferNotifyFn, TransferProgress, TransferState, format_size,
+    safe_local_child, validate_file_name,
 };
 use ssh_core::{SessionId, SshSession};
 use std::fmt;
@@ -329,6 +330,49 @@ impl fmt::Debug for SftpBrowserContext {
             .field("session_id", self.session.id())
             .field("label", &self.label)
             .finish_non_exhaustive()
+    }
+}
+
+/// One-line progress of a transfer: files, bytes and, while it runs, the speed.
+#[must_use]
+pub fn transfer_progress_text(p: &TransferProgress) -> String {
+    let total = p.total_bytes.map(format_size);
+    let done = format_size(p.bytes_transferred);
+    if p.is_dir {
+        match (&p.state, p.total_files, total) {
+            (TransferState::Running, Some(tf), Some(total)) => format!(
+                "{}/{tf} files · {done} / {total} · {}/s",
+                p.files_transferred,
+                format_size(p.bytes_per_second)
+            ),
+            (TransferState::Running, Some(tf), None) => {
+                format!("{}/{tf} files · {done}", p.files_transferred)
+            }
+            (TransferState::Running, None, _) => "Scanning folder…".to_owned(),
+            (TransferState::Completed, Some(tf), Some(total)) => {
+                let noun = if tf == 1 { "file" } else { "files" };
+                format!("{tf} {noun} · {total}")
+            }
+            (TransferState::Completed, Some(tf), None) => {
+                let noun = if tf == 1 { "file" } else { "files" };
+                format!("{tf} {noun} · {done}")
+            }
+            (_, Some(tf), Some(total)) => {
+                format!("{}/{tf} files · {done} / {total}", p.files_transferred)
+            }
+            (_, Some(tf), None) => format!("{}/{tf} files · {done}", p.files_transferred),
+            (_, None, Some(total)) => format!("{done} / {total}"),
+            (_, None, None) => done,
+        }
+    } else {
+        match (&p.state, total) {
+            (TransferState::Running, Some(total)) => {
+                format!("{done} / {total} · {}/s", format_size(p.bytes_per_second))
+            }
+            (TransferState::Completed, Some(total)) => total,
+            (_, Some(total)) => format!("{done} / {total}"),
+            (_, None) => done,
+        }
     }
 }
 

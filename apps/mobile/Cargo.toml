@@ -12,7 +12,7 @@ publish.workspace = true
 [lib]
 name = "terbax_mobile"
 path = "src/lib.rs"
-crate-type = ["cdylib", "staticlib", "rlib"]
+crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "terbax-mobile"
@@ -26,11 +26,13 @@ app-core.workspace = true
 backup.workspace = true
 crypto.workspace = true
 platform.workspace = true
+sftp-core.workspace = true
 ssh-core.workspace = true
 ssh-keys.workspace = true
 storage.workspace = true
 terminal-core.workspace = true
 tokio.workspace = true
+updater.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21.1"
@@ -42,18 +44,9 @@ slint = { workspace = true, default-features = false, features = [
     "renderer-software",
 ] }
 
-[target.'cfg(target_os = "ios")'.dependencies]
-slint = { workspace = true, default-features = false, features = [
-    "compat-1-2",
-    "std",
-    "backend-winit",
-    "renderer-skia",
-    "renderer-software",
-] }
-
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+[target.'cfg(not(target_os = "android"))'.dependencies]
 # Slint default feature set (the workspace dependency disables defaults so the
-# Android/iOS targets above can pick a minimal backend/renderer set).
+# Android target above can pick a minimal backend/renderer set).
 slint = { workspace = true, features = [
     "std", "backend-default", "renderer-femtovg", "renderer-software", "accessibility", "compat-1-2", "system-tray",
 ] }

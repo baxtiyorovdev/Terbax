@@ -16,6 +16,13 @@ rustls.workspace = true
 thiserror.workspace = true
 ureq.workspace = true
 
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ureq = { workspace = true, features = ["platform-verifier"] }
+
+# The platform verifier needs a Java helper class on Android, so use bundled roots.
+[target.'cfg(target_os = "android")'.dependencies]
+ureq = { workspace = true, features = ["rustls-webpki-roots"] }
+
 [target.'cfg(windows)'.dependencies]
 zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 

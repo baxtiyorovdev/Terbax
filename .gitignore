@@ -16,3 +16,12 @@ packaging/certs/
 *.private.asc
 *.privkey.asc
 *.key
+__pycache__/
+
+# Android build output
+apps/mobile/android/.gradle/
+apps/mobile/android/.kotlin/
+apps/mobile/android/build/
+apps/mobile/android/app/build/
+apps/mobile/android/app/src/main/jniLibs/
+apps/mobile/android/local.properties

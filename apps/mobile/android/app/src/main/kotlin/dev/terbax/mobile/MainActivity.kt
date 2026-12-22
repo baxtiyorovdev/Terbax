@@ -1,7 +1,9 @@
 package dev.terbax.mobile
 
+import android.Manifest
 import android.app.Activity
 import android.app.NativeActivity
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -9,6 +11,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -16,35 +19,35 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
-import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Android NativeActivity subclass hosting the Slint Rust library (`libterbax_mobile.so`).
  *
  * Responsibilities:
- * - Android Storage Access Framework (`ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`)
- * - Android Share Sheet (`Intent.ACTION_SEND` via `FileProvider`)
+ * - System pickers for documents, files and folders ([DocumentFiles] copies the contents)
+ * - Share Sheet, the public Downloads folder and package installation
  * - System Clipboard (`ClipboardManager`)
- * - Network reachability (`ConnectivityManager.NetworkCallback`)
- * - Screen lock detection (`ACTION_SCREEN_OFF` / `ACTION_USER_PRESENT`)
- * - Memory pressure forwarding (`onTrimMemory`)
- * - Soft keyboard (IME) inset forwarding (`WindowInsetsCompat`)
+ * - Network reachability, screen lock and memory pressure events
+ * - Soft keyboard (IME) insets, the Back gesture and documents opened by other apps
+ * - The notification that keeps SSH sessions alive in the background ([SessionService])
  *
  * Sensitive SSH keys are NEVER stored in plain SharedPreferences; Rust delegates
  * key material directly to Android Keystore via `platform::AndroidKeystoreStore`.
  */
 class MainActivity : NativeActivity() {
     companion object {
-        private const val REQ_OPEN_DOCUMENT = 1001
-        private const val REQ_CREATE_DOCUMENT = 1002
-        private const val MAX_PICKED_FILE_BYTES = 32 * 1024 * 1024 // 32 MiB safety cap
+        private const val REQ_NOTIFICATIONS = 1000
+        private const val REQ_FIRST_PICKER = 1001
+        private const val APK_MIME = "application/vnd.android.package-archive"
 
         init {
             System.loadLibrary("terbax_mobile")
@@ -55,13 +58,26 @@ class MainActivity : NativeActivity() {
     private var lastTransport: Int = TerbaxBridge.TRANSPORT_UNKNOWN
     private var screenReceiverRegistered = false
 
-    private val openLatch = AtomicReference<CountDownLatch?>()
-    private val openBytes = AtomicReference<ByteArray?>()
-    private val openDisplayName = AtomicReference<String?>()
+    private val files by lazy { DocumentFiles(this) }
 
-    private val saveLatch = AtomicReference<CountDownLatch?>()
-    private val pendingSaveBytes = AtomicReference<ByteArray?>()
-    private val saveSucceeded = AtomicReference<Boolean>(false)
+    /** Answer of the system picker that a native thread is waiting for. */
+    private class PickerRequest(val code: Int) {
+        val answered = CountDownLatch(1)
+
+        @Volatile
+        var data: Intent? = null
+    }
+
+    private val pickerLock = ReentrantLock()
+    private val picker = AtomicReference<PickerRequest?>()
+    private var nextPickerCode = REQ_FIRST_PICKER
+
+    /** Document that another app opened in Terbax and Rust has not read yet. */
+    private val openedDocument = AtomicReference<Uri?>()
+
+    @Volatile
+    private var activeSessions = 0
+    private var askedForNotifications = false
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -115,6 +131,11 @@ class MainActivity : NativeActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Before the native thread starts and asks for the document. A recreated activity
+        // gets its old intent again, which has already been handled.
+        if (savedInstanceState == null) {
+            rememberOpenedDocument(intent)
+        }
         super.onCreate(savedInstanceState)
 
         registerNetworkMonitoring()
@@ -122,7 +143,39 @@ class MainActivity : NativeActivity() {
         registerKeyboardInsetObserver()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (rememberOpenedDocument(intent)) {
+            TerbaxBridge.nativeOnDocumentOpened()
+        }
+    }
+
+    private fun rememberOpenedDocument(intent: Intent?): Boolean {
+        val uri = intent?.data
+        if (intent?.action != Intent.ACTION_VIEW || uri == null) return false
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+        openedDocument.set(uri)
+        return true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Android refuses to start a service from the background, so try again now.
+        if (activeSessions > 0) {
+            SessionService.update(this, activeSessions)
+        }
+    }
+
+    @Deprecated("NativeActivity has no OnBackPressedDispatcher")
+    override fun onBackPressed() {
+        // Rust closes a sheet or page, or asks to move the app to the background.
+        TerbaxBridge.nativeOnBackPressed()
+    }
+
     override fun onDestroy() {
+        // NativeActivity waits for the native thread, which may wait for this answer.
+        picker.get()?.answered?.countDown()
+        SessionService.update(this, 0)
         connectivityManager?.let { cm ->
             runCatching { cm.unregisterNetworkCallback(networkCallback) }
         }
@@ -135,12 +188,13 @@ class MainActivity : NativeActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        val mapped = when {
-            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
-                level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> TerbaxBridge.MEM_CRITICAL
-            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
-                level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> TerbaxBridge.MEM_MODERATE
-            else -> TerbaxBridge.MEM_NORMAL
+        // The levels are not ordered by severity: 5–15 are for a running app, 20 only means
+        // that the UI was hidden, and 40–80 are for an app in the background.
+        val mapped = when (level) {
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+            ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> TerbaxBridge.MEM_CRITICAL
+            ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> return
+            else -> TerbaxBridge.MEM_MODERATE
         }
         TerbaxBridge.nativeOnMemoryTrim(mapped)
     }
@@ -183,49 +237,133 @@ class MainActivity : NativeActivity() {
     }
 
     @Suppress("unused")
-    fun openDocumentBlocking(mimeType: String): ByteArray? {
-        val latch = CountDownLatch(1)
-        openBytes.set(null)
-        openDisplayName.set(null)
-        openLatch.set(latch)
+    fun openDocumentBlocking(): PickedFile? {
+        val uri = pick(openIntent())?.data ?: return null
+        return files.read(uri)
+    }
 
-        runOnUiThread {
-            val resolvedType = if (mimeType.isBlank()) "*/*" else mimeType
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = resolvedType
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(resolvedType, "application/octet-stream", "*/*"))
-            }
-            startActivityForResult(intent, REQ_OPEN_DOCUMENT)
+    /** Returns the name of the saved document, or `null` if the user cancelled. */
+    @Suppress("unused")
+    fun saveDocumentBlocking(suggestedName: String, mimeType: String, payload: ByteArray): String? {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType.ifBlank { DocumentFiles.DEFAULT_MIME }
+            putExtra(Intent.EXTRA_TITLE, suggestedName)
         }
+        val uri = pick(intent)?.data ?: return null
+        return files.write(uri, payload)
+    }
 
-        latch.await(5, TimeUnit.MINUTES)
-        return openBytes.getAndSet(null)
+    /** Copies the picked files into [staging] and returns their paths, one per line. */
+    @Suppress("unused")
+    fun pickFilesBlocking(staging: String): String? {
+        val intent = openIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        val result = pick(intent) ?: return null
+        val clip = result.clipData
+        val uris = if (clip != null) {
+            (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+        } else {
+            listOfNotNull(result.data)
+        }
+        return files.copyFiles(uris, File(staging)).joinToString("\n") { it.path }
+    }
+
+    /** Copies the picked folder into [staging] and returns its path. */
+    @Suppress("unused")
+    fun pickFolderBlocking(staging: String): String? {
+        val tree = pick(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE))?.data ?: return null
+        return files.copyFolder(tree, File(staging)).path
+    }
+
+    /** Copies a file or folder to the public Downloads folder and returns its name there. */
+    @Suppress("unused")
+    fun saveToDownloads(path: String): String = files.saveToDownloads(File(path))
+
+    @Suppress("unused")
+    fun installPackage(path: String) {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(shareableUri(File(path)), APK_MIME)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(intent)
     }
 
     @Suppress("unused")
-    fun lastPickedDisplayName(): String? = openDisplayName.get()
+    fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
+            throw IOException("There is no browser to open $url")
+        }
+    }
 
     @Suppress("unused")
-    fun saveDocumentBlocking(suggestedName: String, mimeType: String, payload: ByteArray): Boolean {
-        val latch = CountDownLatch(1)
-        pendingSaveBytes.set(payload)
-        saveSucceeded.set(false)
-        saveLatch.set(latch)
-
-        runOnUiThread {
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = if (mimeType.isBlank()) "application/octet-stream" else mimeType
-                putExtra(Intent.EXTRA_TITLE, suggestedName)
-            }
-            startActivityForResult(intent, REQ_CREATE_DOCUMENT)
-        }
-
-        latch.await(5, TimeUnit.MINUTES)
-        pendingSaveBytes.set(null)
-        return saveSucceeded.get()
+    fun moveToBackground() {
+        runOnUiThread { moveTaskToBack(true) }
     }
+
+    /** Document that another app opened in Terbax; each one is returned once. */
+    @Suppress("unused")
+    fun takeOpenedDocument(): PickedFile? = openedDocument.getAndSet(null)?.let(files::read)
+
+    /** Shows how many sessions run in the background; `0` removes the notification. */
+    @Suppress("unused")
+    fun setActiveSessions(count: Int) {
+        activeSessions = count
+        runOnUiThread {
+            if (count > 0) askForNotifications()
+            SessionService.update(this, activeSessions)
+        }
+    }
+
+    private fun askForNotifications() {
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || askedForNotifications) return
+        askedForNotifications = true
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(permission), REQ_NOTIFICATIONS)
+        }
+    }
+
+    private fun openIntent() = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+    }
+
+    /**
+     * Shows a system picker and waits for its answer; `null` if the user cancelled.
+     * Must not run on the main thread or on the native UI thread.
+     */
+    private fun pick(intent: Intent): Intent? {
+        // A second tap while a picker is opening must not queue another one.
+        if (!pickerLock.tryLock()) return null
+        try {
+            val request = PickerRequest(nextPickerCode++)
+            picker.set(request)
+            var failure: Exception? = null
+            runOnUiThread {
+                try {
+                    if (isDestroyed) {
+                        request.answered.countDown()
+                    } else {
+                        startActivityForResult(intent, request.code)
+                    }
+                } catch (err: ActivityNotFoundException) {
+                    failure = err
+                    request.answered.countDown()
+                }
+            }
+            request.answered.await()
+            failure?.let { throw IOException("This device has no file picker", it) }
+            return request.data
+        } finally {
+            picker.set(null)
+            pickerLock.unlock()
+        }
+    }
+
+    private fun shareableUri(file: File): Uri =
+        FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
 
     @Suppress("unused")
     fun shareFileBytes(title: String, fileName: String, mimeType: String, payload: ByteArray) {
@@ -237,11 +375,7 @@ class MainActivity : NativeActivity() {
             val outFile = File(shareDir, safeName)
             outFile.writeBytes(payload)
 
-            val uri = FileProvider.getUriForFile(
-                this,
-                "${applicationContext.packageName}.fileprovider",
-                outFile
-            )
+            val uri = shareableUri(outFile)
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = if (mimeType.isBlank()) "application/octet-stream" else mimeType
                 putExtra(Intent.EXTRA_SUBJECT, title)
@@ -255,30 +389,11 @@ class MainActivity : NativeActivity() {
     @Deprecated("Required for NativeActivity without AppCompat ActivityResultRegistry")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        when (requestCode) {
-            REQ_OPEN_DOCUMENT -> {
-                val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
-                if (uri != null) {
-                    openDisplayName.set(queryDisplayName(uri))
-                    openBytes.set(readUriBytesBounded(uri))
-                }
-                openLatch.getAndSet(null)?.countDown()
-            }
-            REQ_CREATE_DOCUMENT -> {
-                val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
-                val bytes = pendingSaveBytes.get()
-                if (uri != null && bytes != null) {
-                    runCatching {
-                        contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                            out.write(bytes)
-                            out.flush()
-                        }
-                        saveSucceeded.set(true)
-                    }
-                }
-                saveLatch.getAndSet(null)?.countDown()
-            }
+        val request = picker.get()?.takeIf { it.code == requestCode } ?: return
+        if (resultCode == Activity.RESULT_OK) {
+            request.data = data
         }
+        request.answered.countDown()
     }
 
     private fun registerNetworkMonitoring() {
@@ -324,35 +439,4 @@ class MainActivity : NativeActivity() {
         caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> TerbaxBridge.TRANSPORT_ETHERNET
         else -> TerbaxBridge.TRANSPORT_UNKNOWN
     }
-
-    private fun queryDisplayName(uri: Uri): String {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) {
-                    val name = c.getString(idx)
-                    if (!name.isNullOrBlank()) return name
-                }
-            }
-        }
-        return uri.lastPathSegment ?: "backup.sshx"
-    }
-
-    private fun readUriBytesBounded(uri: Uri): ByteArray? = runCatching {
-        contentResolver.openInputStream(uri)?.use { input ->
-            val buf = ByteArray(16 * 1024)
-            val out = java.io.ByteArrayOutputStream()
-            var total = 0
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                total += n
-                if (total > MAX_PICKED_FILE_BYTES) {
-                    return null
-                }
-                out.write(buf, 0, n)
-            }
-            out.toByteArray()
-        }
-    }.getOrNull()
 }

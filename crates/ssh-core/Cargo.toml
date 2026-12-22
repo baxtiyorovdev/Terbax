@@ -18,7 +18,7 @@ terminal-core.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+[target.'cfg(not(target_os = "android"))'.dependencies]
 tokio = { workspace = true, features = ["process"] }
 
 [dev-dependencies]

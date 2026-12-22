@@ -14,7 +14,6 @@ object TerbaxBridge {
     const val TRANSPORT_ETHERNET = 3
     const val TRANSPORT_VPN = 4
 
-    const val MEM_NORMAL = 0
     const val MEM_MODERATE = 1
     const val MEM_CRITICAL = 2
 
@@ -29,4 +28,10 @@ object TerbaxBridge {
 
     @JvmStatic
     external fun nativeOnKeyboardHeight(visible: Boolean, heightDp: Float, safeBottomDp: Float)
+
+    @JvmStatic
+    external fun nativeOnBackPressed()
+
+    @JvmStatic
+    external fun nativeOnDocumentOpened()
 }

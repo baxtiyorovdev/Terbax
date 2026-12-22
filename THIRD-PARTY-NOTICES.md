@@ -4,7 +4,7 @@ Terbax is © baxtiyorov.dev and is dual-licensed under either the
 [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE),
 at your option.
 
-Terbax binaries (desktop, Android APK, iOS IPA) include the third-party
+Terbax binaries (desktop and Android APK) include the third-party
 components listed below. Their license terms apply to those components.
 
 ## Slint UI toolkit
@@ -13,7 +13,7 @@ components listed below. Their license terms apply to those components.
 - License used by Terbax: **Slint Royalty-free Desktop, Mobile, and Web
   Applications License 2.0** (`LicenseRef-Slint-Royalty-free-2.0`).
 - Attribution (section 2a of that license): the `AboutSlint` widget is shown in
-  *Settings → About* on desktop and in *Settings → About Terbax* on Android/iOS.
+  *Settings → About* on desktop and in *Settings → About Terbax* on Android.
 
 [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
 
@@ -46,3 +46,6 @@ Used only by the landing page in `website/`, not by the app: three.js (MIT, see
 
 `androidx.core` and `androidx.security:security-crypto` — © The Android Open
 Source Project, Apache License 2.0.
+
+The Android app checks update downloads against Mozilla's list of certificate
+authorities from the `webpki-roots` crate, CDLA-Permissive-2.0.

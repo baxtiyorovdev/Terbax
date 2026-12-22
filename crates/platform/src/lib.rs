@@ -1,4 +1,4 @@
-//! Platform abstraction layer for Desktop (Windows, macOS, Linux), Android, and iOS.
+//! Platform abstraction layer for Desktop (Windows, macOS, Linux) and Android.
 //!
 //! All OS-specific concerns (data directories, system keychain / secure enclave,
 //! clipboard access, runtime target metadata) live behind traits here so core
@@ -12,11 +12,10 @@ pub use encrypted_vault::EncryptedFileSecretStore;
 pub use mobile::{
     AndroidPlatformPaths, AppLifecycleState, BridgeClipboard, CallbackDocumentPicker,
     CallbackShareService, ClipboardReadFn, ClipboardWriteFn, DocumentFilter, DocumentPicker,
-    InMemoryClipboard, IosPlatformPaths, MemoryPressureLevel, NetworkConnectivity,
-    NetworkTransport, PickOpenFn, PickSaveFn, PickedDocument, SaveDocumentRequest,
-    SaveDocumentResult, ShareFileFn, SharePayload, ShareService, SoftKeyboardMetrics,
-    StaticPlatformPaths, UnsupportedDocumentPicker, UnsupportedShareService,
-    ensure_app_directories,
+    InMemoryClipboard, MemoryPressureLevel, NetworkConnectivity, NetworkTransport, PickOpenFn,
+    PickSaveFn, PickedDocument, SaveDocumentRequest, SaveDocumentResult, ShareFileFn, SharePayload,
+    ShareService, SoftKeyboardMetrics, StaticPlatformPaths, UnsupportedDocumentPicker,
+    UnsupportedShareService, ensure_app_directories,
 };
 pub use secret_store::{
     InMemorySecretStore, SecretStoreBackend, SecureSecretStore, platform_secure_secret_store,
@@ -24,8 +23,6 @@ pub use secret_store::{
 
 #[cfg(target_os = "android")]
 pub use secret_store::AndroidKeystoreStore;
-#[cfg(target_os = "ios")]
-pub use secret_store::IosKeychainStore;
 #[cfg(target_os = "linux")]
 pub use secret_store::LinuxSecretServiceStore;
 #[cfg(target_os = "macos")]
@@ -91,8 +88,6 @@ pub enum PlatformKind {
     DesktopLinux,
     /// Mobile Android (`android`).
     Android,
-    /// Mobile iOS (`ios`).
-    Ios,
     /// Any other target platform.
     Other,
 }
@@ -109,8 +104,6 @@ impl PlatformKind {
             Self::DesktopLinux
         } else if cfg!(target_os = "android") {
             Self::Android
-        } else if cfg!(target_os = "ios") {
-            Self::Ios
         } else {
             Self::Other
         }
@@ -124,7 +117,6 @@ impl PlatformKind {
             Self::DesktopMacOs => "macOS Desktop",
             Self::DesktopLinux => "Linux Desktop",
             Self::Android => "Android",
-            Self::Ios => "iOS",
             Self::Other => "Unknown Platform",
         }
     }
@@ -132,7 +124,7 @@ impl PlatformKind {
     /// Returns `true` for mobile form-factor platforms.
     #[must_use]
     pub const fn is_mobile(self) -> bool {
-        matches!(self, Self::Android | Self::Ios)
+        matches!(self, Self::Android)
     }
 }
 
@@ -306,10 +298,8 @@ mod tests {
     }
 
     #[test]
-    fn android_and_ios_platform_paths_resolve_sandboxed_directories() {
-        use super::{
-            AndroidPlatformPaths, IosPlatformPaths, ensure_app_directories,
-        };
+    fn android_platform_paths_resolve_sandboxed_directories() {
+        use super::{AndroidPlatformPaths, ensure_app_directories};
 
         let tmp = TempDir::new().expect("tempdir");
         let files_dir = tmp.path().join("files");
@@ -319,26 +309,16 @@ mod tests {
         let android_ctx = android.resolve_context("terbax").expect("android context");
         assert_eq!(android_ctx.kind(), PlatformKind::Android);
         assert!(android_ctx.kind().is_mobile());
-        assert_eq!(android_ctx.directories().data_dir, files_dir.join("terbax/data"));
-        assert_eq!(android_ctx.directories().cache_dir, cache_dir.join("terbax"));
+        assert_eq!(
+            android_ctx.directories().data_dir,
+            files_dir.join("terbax/data")
+        );
+        assert_eq!(
+            android_ctx.directories().cache_dir,
+            cache_dir.join("terbax")
+        );
         ensure_app_directories(android_ctx.directories()).expect("create android dirs");
         assert!(android_ctx.directories().data_dir.is_dir());
-
-        let ios_container = tmp.path().join("ios-container");
-        let ios = IosPlatformPaths::from_container(&ios_container);
-        let ios_ctx = ios.resolve_context("terbax").expect("ios context");
-        assert_eq!(ios_ctx.kind(), PlatformKind::Ios);
-        assert!(ios_ctx.kind().is_mobile());
-        assert_eq!(
-            ios_ctx.directories().data_dir,
-            ios_container.join("Library/Application Support/terbax/data")
-        );
-        assert_eq!(
-            ios_ctx.directories().cache_dir,
-            ios_container.join("Library/Caches/terbax")
-        );
-        ensure_app_directories(ios_ctx.directories()).expect("create ios dirs");
-        assert!(ios_ctx.directories().config_dir.is_dir());
 
         // Path traversal app_id is rejected
         assert_eq!(
@@ -376,7 +356,9 @@ mod tests {
                 Ok(())
             }),
         );
-        bridge_clip.write_text("hello-mobile").expect("bridge write");
+        bridge_clip
+            .write_text("hello-mobile")
+            .expect("bridge write");
         assert_eq!(
             bridge_clip.read_text().expect("bridge read").as_deref(),
             Some("hello-mobile")

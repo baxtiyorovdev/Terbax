@@ -46,7 +46,7 @@ impl KeyModifiers {
     }
 }
 
-/// Logical keyboard key independent of UI toolkit (Slint, Android, iOS).
+/// Logical keyboard key independent of UI toolkit (Slint, Android).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalKey {
     /// Unicode character key.

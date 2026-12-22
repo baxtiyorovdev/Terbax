@@ -28,7 +28,6 @@ Get the file for your system from the [**latest release**](https://github.com/ba
 | **Ubuntu, Debian** | glibc 2.35+ | `linux-amd64.deb` or `linux-arm64.deb` |
 | **Other Linux** | glibc 2.35+ | `linux-x64.AppImage` or `linux-arm64.AppImage`. Also `.tar.gz` |
 | **Android** | Android 8.0+ | `android.apk` |
-| **iOS** | iOS 15+ | `ios-unsigned.ipa`, which you have to sign yourself |
 
 On Windows, macOS and Linux, Terbax looks for a new version when it starts and offers to install
 it. You can also check in **Settings → About**.
@@ -68,13 +67,6 @@ chmod +x terbax-*.AppImage && ./terbax-*.AppImage
 </details>
 
 <details>
-<summary><b>iOS</b>: install the unsigned package</summary>
-
-Sign the `.ipa` with your own Apple ID using a sideloading tool such as AltStore or Sideloadly.
-With a free Apple ID the signature has to be renewed every 7 days.
-</details>
-
-<details>
 <summary><b>Verify a download</b></summary>
 
 Download `SHA256SUMS.txt`, `SHA256SUMS.txt.asc` and `terbax-release-key.asc` from the same release:
@@ -100,8 +92,9 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 | **Profiles** | Timeout, keepalive, authentication, environment and compression per server |
 | **Backup** | One encrypted `.sshx` file, with a preview and conflict resolution on restore |
 
-The Android and iOS apps share the same SSH core and have a touch interface with hosts, groups, keys,
-terminal and `.sshx` import and export. See the [mobile guide](docs/MOBILE.md).
+The Android app shares the same SSH core and has all of these features in a touch interface, except
+`ProxyCommand`. Sessions, tunnels and transfers stay open in the background, and new versions install from
+the app. See the [Android guide](docs/MOBILE.md).
 
 <table>
 <tr>
@@ -116,7 +109,7 @@ terminal and `.sshx` import and export. See the [mobile guide](docs/MOBILE.md).
 
 ## Security
 
-- **Private keys never go into the database.** They are kept in Windows Credential Manager, the macOS or iOS
+- **Private keys never go into the database.** They are kept in Windows Credential Manager, the macOS
   Keychain, Secret Service on Linux, or Android Keystore.
 - **There is no plaintext fallback.** Without a system store, Terbax asks you to create a vault encrypted with
   XChaCha20-Poly1305 and Argon2id.
@@ -142,7 +135,7 @@ cd Terbax
 cargo run --release -p terbax-desktop
 ```
 
-To build for Android or iOS, follow the [mobile guide](docs/MOBILE.md).
+To build for Android, follow the [Android guide](docs/MOBILE.md).
 
 ### Check your changes
 
@@ -157,7 +150,7 @@ cargo test --workspace
 ```text
 apps/
   desktop/        Desktop app (Slint)
-  mobile/         Android and iOS app (Slint, Gradle, Xcode)
+  mobile/         Android app (Slint, Kotlin, Gradle)
 crates/
   app-core/       Application logic, independent of the UI
   ssh-core/       SSH sessions, host key checks, jump hosts, port forwarding
@@ -176,7 +169,7 @@ packaging/        Installers and signing
 
 - [Architecture](ARCHITECTURE.md): how the crates fit together
 - [Security](SECURITY.md): cryptography, key storage, limitations
-- [Mobile guide](docs/MOBILE.md): building and installing on Android and iOS
+- [Android guide](docs/MOBILE.md): features, building and signing
 - [Backup format](docs/BACKUP_FORMAT.md): the `.sshx` file
 - [Packaging](packaging/README.md): installers and code signing
 - [Website](website/README.md): running and publishing the landing page

@@ -1,15 +1,15 @@
-//! Mobile platform abstractions for Android and iOS.
+//! Mobile platform abstractions for Android.
 //!
 //! Covers:
-//! - App-sandboxed directory resolution ([`StaticPlatformPaths`], [`AndroidPlatformPaths`],
-//!   [`IosPlatformPaths`])
+//! - App-sandboxed directory resolution ([`StaticPlatformPaths`], [`AndroidPlatformPaths`])
 //! - Mobile clipboard bridges ([`BridgeClipboard`], [`InMemoryClipboard`])
 //! - System document picker & share sheet contracts ([`DocumentPicker`], [`ShareService`])
 //! - Mobile lifecycle, network reachability, memory pressure, and soft-keyboard metrics
 //!   consumed by `app-core` and `apps/mobile`
 
-use crate::{AppDirectories, ClipboardService, PlatformContext, PlatformError, PlatformKind, PlatformPaths};
-use std::env;
+use crate::{
+    AppDirectories, ClipboardService, PlatformContext, PlatformError, PlatformKind, PlatformPaths,
+};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -18,12 +18,11 @@ use std::sync::{Arc, RwLock};
 // Mobile Application Directory Resolvers
 // ============================================================================
 
-/// Explicit directory resolver for sandboxed mobile environments (Android / iOS)
+/// Explicit directory resolver for sandboxed mobile environments
 /// and deterministic testing.
 ///
 /// Android supplies `internal_data_path` (`Context.getFilesDir()`) and optional
-/// `cache_dir` (`Context.getCacheDir()`). iOS supplies the sandbox container's
-/// `Application Support` and `Caches` directories.
+/// `cache_dir` (`Context.getCacheDir()`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticPlatformPaths {
     data_root: PathBuf,
@@ -117,69 +116,6 @@ impl PlatformPaths for AndroidPlatformPaths {
     }
 }
 
-/// iOS app-sandbox path resolver using `<Container>/Library/Application Support`
-/// and `<Container>/Library/Caches`.
-///
-/// Sensitive keys must NEVER be stored in `NSUserDefaults`; use [`crate::IosKeychainStore`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IosPlatformPaths {
-    container_home: Option<PathBuf>,
-}
-
-impl IosPlatformPaths {
-    /// Creates an iOS path resolver using the standard iOS sandbox `$HOME` directory.
-    #[must_use]
-    pub const fn from_sandbox_env() -> Self {
-        Self {
-            container_home: None,
-        }
-    }
-
-    /// Creates an iOS path resolver rooted at an explicit sandbox container path.
-    #[must_use]
-    pub fn from_container(container_home: impl Into<PathBuf>) -> Self {
-        Self {
-            container_home: Some(container_home.into()),
-        }
-    }
-
-    /// Builds a [`PlatformContext`] tagged as [`PlatformKind::Ios`].
-    pub fn resolve_context(&self, app_id: &str) -> Result<PlatformContext, PlatformError> {
-        let directories = self.directories(app_id)?;
-        Ok(PlatformContext::new(PlatformKind::Ios, directories))
-    }
-
-    fn resolve_home(&self) -> Result<PathBuf, PlatformError> {
-        if let Some(home) = &self.container_home {
-            return Ok(home.clone());
-        }
-        env::var_os("HOME")
-            .map(PathBuf::from)
-            .ok_or(PlatformError::DirectoryUnavailable("HOME"))
-    }
-}
-
-impl Default for IosPlatformPaths {
-    fn default() -> Self {
-        Self::from_sandbox_env()
-    }
-}
-
-impl PlatformPaths for IosPlatformPaths {
-    fn directories(&self, app_id: &str) -> Result<AppDirectories, PlatformError> {
-        let safe_id = sanitize_app_id(app_id)?;
-        let home = self.resolve_home()?;
-        let library = home.join("Library");
-        let app_support = library.join("Application Support").join(safe_id);
-        let caches = library.join("Caches").join(safe_id);
-        Ok(AppDirectories {
-            config_dir: app_support.join("config"),
-            data_dir: app_support.join("data"),
-            cache_dir: caches,
-        })
-    }
-}
-
 fn sanitize_app_id(app_id: &str) -> Result<&str, PlatformError> {
     let trimmed = app_id.trim();
     if trimmed.is_empty()
@@ -245,14 +181,14 @@ impl ClipboardService for InMemoryClipboard {
     }
 }
 
-/// Callback type for reading text from a native mobile clipboard (Android JNI / iOS UIPasteboard).
+/// Callback type for reading text from a native mobile clipboard (Android JNI).
 pub type ClipboardReadFn = Arc<dyn Fn() -> Result<Option<String>, PlatformError> + Send + Sync>;
 
-/// Callback type for writing text to a native mobile clipboard (Android JNI / iOS UIPasteboard).
+/// Callback type for writing text to a native mobile clipboard (Android JNI).
 pub type ClipboardWriteFn = Arc<dyn Fn(&str) -> Result<(), PlatformError> + Send + Sync>;
 
-/// [`ClipboardService`] delegating to native Android (`ClipboardManager`) or iOS (`UIPasteboard`)
-/// bridge callbacks injected by the mobile host shell.
+/// [`ClipboardService`] delegating to native Android (`ClipboardManager`) bridge
+/// callbacks injected by the mobile host shell.
 pub struct BridgeClipboard {
     reader: ClipboardReadFn,
     writer: ClipboardWriteFn,
@@ -286,8 +222,7 @@ impl ClipboardService for BridgeClipboard {
 // System Document Picker & Share Sheet Abstractions
 // ============================================================================
 
-/// File filter passed to Android SAF (`ACTION_OPEN_DOCUMENT`) or iOS
-/// (`UIDocumentPickerViewController`).
+/// File filter passed to Android SAF (`ACTION_OPEN_DOCUMENT`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentFilter {
     /// Human-readable filter title (e.g. `"Terbax Backup (.sshx)"`).
@@ -339,7 +274,7 @@ pub struct PickedDocument {
     pub mime_type: Option<String>,
     /// Optional platform URI or sandbox path (informational only; content is in `bytes`).
     pub source_uri: Option<String>,
-    /// Raw file bytes read via the OS content resolver or security-scoped URL.
+    /// Raw file bytes read via the Android content resolver.
     pub bytes: Vec<u8>,
 }
 
@@ -354,8 +289,7 @@ impl fmt::Debug for PickedDocument {
     }
 }
 
-/// Request to save a document through the OS save-as picker (`ACTION_CREATE_DOCUMENT` /
-/// `UIDocumentPickerViewController(forExporting:)`).
+/// Request to save a document through the OS save-as picker (`ACTION_CREATE_DOCUMENT`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct SaveDocumentRequest {
     /// Suggested file name (e.g. `"terbax-backup-2026-12-15.sshx"`).
@@ -414,7 +348,6 @@ impl fmt::Debug for SharePayload {
 /// Platform-independent contract for opening and saving documents through the OS file picker.
 ///
 /// - Android: backed by Storage Access Framework (`ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`).
-/// - iOS: backed by `UIDocumentPickerViewController`.
 pub trait DocumentPicker: Send + Sync {
     /// Presents the OS document open picker and reads the chosen document's bytes.
     ///
@@ -441,11 +374,11 @@ pub trait ShareService: Send + Sync {
     fn share_file(&self, payload: &SharePayload) -> Result<(), PlatformError>;
 }
 
-/// Callback-backed [`DocumentPicker`] wired to Android JNI or iOS Swift bridges.
+/// Callback-backed [`DocumentPicker`] wired to Android JNI bridges.
 pub type PickOpenFn =
     Arc<dyn Fn(&DocumentFilter) -> Result<Option<PickedDocument>, PlatformError> + Send + Sync>;
 
-/// Callback-backed save handler wired to Android JNI or iOS Swift bridges.
+/// Callback-backed save handler wired to Android JNI bridges.
 pub type PickSaveFn = Arc<
     dyn Fn(&SaveDocumentRequest) -> Result<Option<SaveDocumentResult>, PlatformError> + Send + Sync,
 >;
@@ -568,7 +501,10 @@ impl AppLifecycleState {
     /// Returns `true` when the app should pause UI redraws and background polling.
     #[must_use]
     pub const fn should_pause_rendering(self) -> bool {
-        matches!(self, Self::Background | Self::ScreenLocked | Self::Terminating)
+        matches!(
+            self,
+            Self::Background | Self::ScreenLocked | Self::Terminating
+        )
     }
 
     /// Human-readable label for diagnostics and status indicators.
@@ -584,8 +520,7 @@ impl AppLifecycleState {
     }
 }
 
-/// Active network transport classification reported by Android `ConnectivityManager`
-/// or iOS `NWPathMonitor`.
+/// Active network transport classification reported by Android `ConnectivityManager`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NetworkTransport {
     /// Wi-Fi interface.
@@ -663,8 +598,7 @@ impl NetworkConnectivity {
     }
 }
 
-/// Memory pressure level reported by Android `ComponentCallbacks2.onTrimMemory`
-/// or iOS `didReceiveMemoryWarning`.
+/// Memory pressure level reported by Android `ComponentCallbacks2.onTrimMemory`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum MemoryPressureLevel {
     /// Normal memory availability.
@@ -672,7 +606,7 @@ pub enum MemoryPressureLevel {
     Normal,
     /// OS requested non-essential cache/buffer trimming (e.g. `TRIM_MEMORY_RUNNING_MODERATE`).
     Moderate,
-    /// Critical memory pressure (e.g. `TRIM_MEMORY_RUNNING_CRITICAL` or iOS memory warning).
+    /// Critical memory pressure (e.g. `TRIM_MEMORY_RUNNING_CRITICAL`).
     Critical,
 }
 
@@ -688,7 +622,7 @@ impl MemoryPressureLevel {
     }
 }
 
-/// Soft keyboard visibility and geometry reported by Android IME insets / iOS UIResponder
+/// Soft keyboard visibility and geometry reported by Android IME insets
 /// or Slint's `Window.virtual-keyboard-size`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SoftKeyboardMetrics {

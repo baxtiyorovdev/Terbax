@@ -1,6 +1,6 @@
 //! UI-independent application orchestration layer for Terbax.
 //!
-//! Frontends (Slint desktop now; Android and iOS later) interact solely with
+//! Frontends (the Slint desktop and Android shells) interact solely with
 //! `app-core` models and controllers rather than calling storage, platform,
 //! cryptographic, or SSH crates directly.
 
@@ -18,9 +18,7 @@ pub use connection_profile::{
     format_environment, forward_spec_from_rule, parse_environment_input,
     parse_forwarding_rule_input,
 };
-pub use mobile_input::{
-    MobileSpecialKey, MobileTerminalInputController, StickyModifierState,
-};
+pub use mobile_input::{MobileSpecialKey, MobileTerminalInputController, StickyModifierState};
 pub use mobile_lifecycle::{
     MOBILE_DEFAULT_MAX_SESSIONS, MOBILE_DEFAULT_SCROLLBACK_LIMIT, MOBILE_MAX_SCROLLBACK_LIMIT,
     MobileLifecycleCoordinator, MobileLifecycleReport, MobileResourcePolicy,
@@ -43,6 +41,7 @@ pub use server_manager::{
 };
 pub use sftp_browser::{
     SftpBrowserContext, SftpHostTarget, SftpListing, SftpSessionChoice, session_label,
+    transfer_progress_text,
 };
 pub use terminal_session::{
     InteractiveTerminalSession, TERMINAL_CMD_CHANNEL_CAPACITY, TerminalNotifyFn, TerminalSessionId,
@@ -288,9 +287,9 @@ pub struct AppServices {
     pub encrypted_vault: Option<Arc<EncryptedFileSecretStore>>,
     /// Optional OS clipboard adapter.
     pub clipboard: Option<Arc<dyn ClipboardService>>,
-    /// Optional OS document picker (Android SAF / iOS UIDocumentPickerViewController).
+    /// Optional OS document picker (Android SAF).
     pub document_picker: Option<Arc<dyn DocumentPicker>>,
-    /// Optional OS share sheet service (Android Intent.ACTION_SEND / iOS UIActivityViewController).
+    /// Optional OS share sheet service (Android Intent.ACTION_SEND).
     pub share_service: Option<Arc<dyn ShareService>>,
     /// SFTP manager multiplexing SFTP channels over live SSH sessions on the shared runtime.
     pub sftp: Option<Arc<SftpManager>>,
@@ -466,14 +465,14 @@ impl AppServices {
         }
     }
 
-    /// Attaches a platform [`DocumentPicker`] (Android SAF / iOS UIDocumentPickerViewController).
+    /// Attaches a platform [`DocumentPicker`] (Android SAF).
     #[must_use]
     pub fn with_document_picker(mut self, picker: Arc<dyn DocumentPicker>) -> Self {
         self.document_picker = Some(picker);
         self
     }
 
-    /// Attaches a platform [`ShareService`] (Android Share Sheet / iOS UIActivityViewController).
+    /// Attaches a platform [`ShareService`] (Android Share Sheet).
     #[must_use]
     pub fn with_share_service(mut self, share: Arc<dyn ShareService>) -> Self {
         self.share_service = Some(share);
@@ -534,7 +533,7 @@ impl fmt::Debug for AppServices {
     }
 }
 
-/// Immutable view-model snapshot consumed by UI adapters (Slint desktop, Android, iOS).
+/// Immutable view-model snapshot consumed by UI adapters (Slint desktop, Android).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppSnapshot {
     /// Application title.
@@ -1664,6 +1663,27 @@ impl AppController {
     }
 }
 
+/// Converts a UTC Unix timestamp in seconds into `YYYY-MM-DD`.
+#[must_use]
+pub fn format_unix_date(timestamp: i64) -> String {
+    if timestamp <= 0 {
+        return "—".to_owned();
+    }
+    let days = timestamp / 86_400;
+    // Howard Hinnant's civil-from-days algorithm
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{AppController, AppServices, NavigationSection};
@@ -1762,9 +1782,7 @@ Host app-1
         assert_eq!(hosts.len(), 2);
         let bastion = hosts.iter().find(|h| h.name == "bastion").expect("bastion");
         let app = hosts.iter().find(|h| h.name == "app-1").expect("app-1");
-        let profile = controller
-            .get_connection_profile(&app.id)
-            .expect("profile");
+        let profile = controller.get_connection_profile(&app.id).expect("profile");
         assert_eq!(profile.jump_host_ids, vec![bastion.id.clone()]);
         assert_eq!(profile.keepalive_interval_secs, Some(30));
         assert!(profile.compression);
@@ -1777,7 +1795,10 @@ Host app-1
         assert_eq!(second.imported, 0);
         assert_eq!(second.skipped_existing, 2);
         assert_eq!(
-            controller.list_hosts(HostSort::default()).expect("hosts").len(),
+            controller
+                .list_hosts(HostSort::default())
+                .expect("hosts")
+                .len(),
             2
         );
     }

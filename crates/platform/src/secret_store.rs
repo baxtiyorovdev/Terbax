@@ -6,8 +6,6 @@
 //! - Linux: FreeDesktop Secret Service over D-Bus (`zbus-secret-service-keyring-store`)
 //! - Android: Android Keystore + Encrypted SharedPreferences (`android-native-keyring-store`,
 //!   requires Android `ndk-context` initialization by the host activity)
-//! - iOS: Apple Data Protection Keychain (`apple-native-keyring-store` with `protected` feature,
-//!   requires valid iOS code signing and Keychain access entitlements)
 //!
 //! When no native OS secure store is available, callers must explicitly configure
 //! [`crate::EncryptedFileSecretStore`] protected by a user passphrase. Plaintext
@@ -31,8 +29,6 @@ pub enum SecretStoreBackend {
     LinuxSecretService,
     /// Android Keystore backed credential store.
     AndroidKeystore,
-    /// iOS Data Protection Keychain.
-    IosKeychain,
     /// Explicit passphrase-protected local encrypted vault file (Argon2id + XChaCha20-Poly1305).
     EncryptedFileVault,
     /// Non-persistent in-memory store strictly for automated tests.
@@ -48,7 +44,6 @@ impl SecretStoreBackend {
             Self::MacOsKeychain => "macOS Keychain",
             Self::LinuxSecretService => "Linux Secret Service",
             Self::AndroidKeystore => "Android Keystore",
-            Self::IosKeychain => "iOS Keychain",
             Self::EncryptedFileVault => "Encrypted File Vault (Passphrase)",
             Self::InMemoryTest => "In-Memory (Test Only)",
         }
@@ -63,7 +58,6 @@ impl SecretStoreBackend {
                 | Self::MacOsKeychain
                 | Self::LinuxSecretService
                 | Self::AndroidKeystore
-                | Self::IosKeychain
         )
     }
 }
@@ -673,104 +667,6 @@ mod android_store {
 pub use android_store::AndroidKeystoreStore;
 
 // ============================================================================
-// iOS Keychain Provider
-// ============================================================================
-
-#[cfg(target_os = "ios")]
-mod ios_store {
-    use super::{
-        PlatformError, SecretStoreBackend, SecureSecretStore, map_keyring_error,
-        validate_secret_locator,
-    };
-    use crypto::SecretBytes;
-    use keyring_core::api::CredentialStoreApi;
-    use std::fmt;
-    use std::sync::Arc;
-
-    /// [`SecureSecretStore`] backed by the iOS Data Protection Keychain.
-    ///
-    /// # iOS Runtime Requirements
-    /// Requires a properly signed iOS application bundle with Keychain access
-    /// entitlements. Keychain items are not accessible in unsigned simulator/CLI
-    /// harnesses without entitlements.
-    pub struct IosKeychainStore {
-        store: Arc<apple_native_keyring_store::protected::Store>,
-    }
-
-    impl fmt::Debug for IosKeychainStore {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.debug_struct("IosKeychainStore")
-                .field("backend", &SecretStoreBackend::IosKeychain)
-                .finish()
-        }
-    }
-
-    impl IosKeychainStore {
-        /// Connects to the iOS Data Protection Keychain.
-        pub fn new() -> Result<Self, PlatformError> {
-            let store = apple_native_keyring_store::protected::Store::new().map_err(|err| {
-                PlatformError::SecretStoreUnavailable(format!("iOS Keychain unavailable: {err}"))
-            })?;
-            Ok(Self { store })
-        }
-    }
-
-    impl SecureSecretStore for IosKeychainStore {
-        fn backend(&self) -> SecretStoreBackend {
-            SecretStoreBackend::IosKeychain
-        }
-
-        fn set_secret(
-            &self,
-            service: &str,
-            account: &str,
-            secret: &SecretBytes,
-        ) -> Result<(), PlatformError> {
-            validate_secret_locator(service, account)?;
-            let entry = self
-                .store
-                .build(service, account, None)
-                .map_err(map_keyring_error)?;
-            entry
-                .set_secret(secret.as_slice())
-                .map_err(map_keyring_error)
-        }
-
-        fn get_secret(
-            &self,
-            service: &str,
-            account: &str,
-        ) -> Result<Option<SecretBytes>, PlatformError> {
-            validate_secret_locator(service, account)?;
-            let entry = self
-                .store
-                .build(service, account, None)
-                .map_err(map_keyring_error)?;
-            match entry.get_secret() {
-                Ok(bytes) => Ok(Some(SecretBytes::new(bytes))),
-                Err(keyring_core::Error::NoEntry) => Ok(None),
-                Err(err) => Err(map_keyring_error(err)),
-            }
-        }
-
-        fn delete_secret(&self, service: &str, account: &str) -> Result<(), PlatformError> {
-            validate_secret_locator(service, account)?;
-            let entry = self
-                .store
-                .build(service, account, None)
-                .map_err(map_keyring_error)?;
-            match entry.delete_credential() {
-                Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-                Err(err) => Err(map_keyring_error(err)),
-            }
-        }
-    }
-}
-
-#[cfg(target_os = "ios")]
-pub use ios_store::IosKeychainStore;
-
-// ============================================================================
 // Platform Factory (Never Silently Falls Back to Plaintext)
 // ============================================================================
 
@@ -797,16 +693,11 @@ pub fn platform_secure_secret_store() -> Result<Arc<dyn SecureSecretStore>, Plat
     {
         Ok(Arc::new(AndroidKeystoreStore::new()?))
     }
-    #[cfg(target_os = "ios")]
-    {
-        Ok(Arc::new(IosKeychainStore::new()?))
-    }
     #[cfg(not(any(
         target_os = "windows",
         target_os = "macos",
         target_os = "linux",
-        target_os = "android",
-        target_os = "ios"
+        target_os = "android"
     )))]
     {
         Err(PlatformError::SecretStoreUnavailable(

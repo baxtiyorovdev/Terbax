@@ -63,7 +63,7 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt", "rt-multi-thread", "sync", "net", "time", "io-util"] }
 unicode-width = "0.2.3"
-ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider"] }
 vte = "0.15.0"
 windows-native-keyring-store = { version = "1.1.0", default-features = false }
 winresource = "0.1"
@@ -94,7 +94,7 @@ opt-level = 1
 #   compile-time and memory cost of fat LTO with a single codegen unit.
 # - `strip = "symbols"` trims symbol tables on Unix targets without removing unwind info.
 # - `panic = "unwind"` is intentionally preserved so `cargo test`, `catch_unwind` FFI
-#   boundaries (future Android JNI / iOS Swift bridges), and platform event loops remain
+#   boundaries (Android JNI), and platform event loops remain
 #   compatible across all targets.
 [profile.release]
 opt-level = 3

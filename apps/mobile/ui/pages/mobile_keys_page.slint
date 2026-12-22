@@ -1,15 +1,22 @@
 import { Theme } from "theme.slint";
+import { ConfirmUi, KeyUi } from "../mobile_state.slint";
 import { MobileKeyItem } from "../mobile_models.slint";
 import {
     MobileButton,
     MobileCard,
+    MobileCardTitle,
     MobileChip,
+    MobileEmptyState,
+    MobileListRow,
+    MobileNotice,
     MobileSectionHeader,
     MobileTextField,
+    MobileToggleRow,
+    MobileScroll,
 } from "../components/mobile_kit.slint";
 
 export component MobileKeysPage inherits VerticalLayout {
-    // 0 = Key List, 1 = Generate Key, 2 = Import Key
+    // 0 = Key List, 1 = Generate Key, 2 = Import Key, 3 = Key Details
     in-out property <int> subview: 0;
 
     in property <[MobileKeyItem]> keys: [];
@@ -29,7 +36,8 @@ export component MobileKeysPage inherits VerticalLayout {
     in-out property <string> import-name: "";
     in-out property <string> import-pem: "";
     in-out property <string> import-passphrase: "";
-    in-out property <bool> import-public-only: false;
+    // 0 = private key, 1 = public key, 2 = encrypted Terbax key backup
+    in-out property <int> import-mode: 0;
     in-out property <string> import-error: "";
 
     callback open-unlock-vault();
@@ -39,8 +47,8 @@ export component MobileKeysPage inherits VerticalLayout {
     callback submit-generate-key();
     callback submit-import-key();
     callback copy-public-key(string);
-    callback delete-key(string);
     callback back-to-list();
+    callback back-clicked();
 
     spacing: 0px;
 
@@ -54,11 +62,11 @@ export component MobileKeysPage inherits VerticalLayout {
         MobileSectionHeader {
             title: "SSH Keys";
             subtitle: root.secret-store-label;
-            action-label: "+ Generate";
-            action-clicked => { root.open-generate-key(); }
+            show-back: true;
+            back-clicked => { root.back-clicked(); }
         }
 
-        Flickable {
+        MobileScroll {
             vertical-stretch: 1;
             content-height: keys-col.preferred-height;
 
@@ -97,7 +105,7 @@ export component MobileKeysPage inherits VerticalLayout {
 
                         Text {
                             text: root.secret-store-available
-                                ? "Private keys are protected by OS secure storage and never written to plain app preferences."
+                                ? "Private keys are kept encrypted and never stored as plain text."
                                 : "Secure vault is locked. Unlock it before generating, importing, or authenticating with private keys.";
                             color: Theme.text-secondary;
                             font-size: Theme.font-xs;
@@ -106,6 +114,7 @@ export component MobileKeysPage inherits VerticalLayout {
 
                         if !root.secret-store-available && root.uses-encrypted-vault : MobileButton {
                             label: "Unlock Encrypted Vault";
+                            icon: "unlock";
                             variant: "primary";
                             compact: true;
                             clicked => { root.open-unlock-vault(); }
@@ -119,106 +128,35 @@ export component MobileKeysPage inherits VerticalLayout {
 
                     MobileButton {
                         horizontal-stretch: 1;
-                        label: "Generate Key";
+                        label: "Generate";
+                        icon: "plus";
                         variant: "primary";
                         clicked => { root.open-generate-key(); }
                     }
 
                     MobileButton {
                         horizontal-stretch: 1;
-                        label: "Import Key";
+                        label: "Import";
+                        icon: "download";
                         variant: "secondary";
                         clicked => { root.open-import-key(); }
                     }
                 }
 
-                if root.keys.length == 0 : MobileCard {
-                    VerticalLayout {
-                        padding: 20px;
-                        spacing: 8px;
-
-                        Text {
-                            text: "No SSH keys stored";
-                            color: Theme.text-primary;
-                            font-size: Theme.font-lg;
-                            font-weight: 600;
-                            horizontal-alignment: center;
-                        }
-
-                        Text {
-                            text: "Generate an Ed25519 keypair or import an existing OpenSSH key via the system document picker.";
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-sm;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                        }
-                    }
+                if root.keys.length == 0 : MobileEmptyState {
+                    icon: "key";
+                    title: "No SSH keys";
+                    text: "Generate an Ed25519 key or import an OpenSSH key file.";
                 }
 
-                for key in root.keys : MobileCard {
-                    VerticalLayout {
-                        padding: 14px;
-                        spacing: 8px;
-
-                        HorizontalLayout {
-                            spacing: 8px;
-
-                            Text {
-                                horizontal-stretch: 1;
-                                text: key.name;
-                                color: Theme.text-primary;
-                                font-size: Theme.font-lg;
-                                font-weight: 600;
-                                overflow: elide;
-                            }
-
-                            Text {
-                                text: key.algorithm + " · " + key.bits;
-                                color: Theme.accent-text;
-                                font-family: Theme.font-mono;
-                                font-size: Theme.font-xs;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        Text {
-                            text: key.fingerprint;
-                            color: Theme.text-secondary;
-                            font-family: Theme.font-mono;
-                            font-size: Theme.font-xs;
-                            overflow: elide;
-                        }
-
-                        Text {
-                            text: (key.has-private-key ? "Private key in " + key.storage-backend : "Public key only")
-                                + (key.passphrase-protected ? " · Passphrase" : "")
-                                + " · " + key.host-count + " host(s)";
-                            color: Theme.text-muted;
-                            font-size: Theme.font-xs;
-                            overflow: elide;
-                        }
-
-                        HorizontalLayout {
-                            spacing: 8px;
-
-                            MobileButton {
-                                horizontal-stretch: 2;
-                                label: "Copy Public Key";
-                                variant: "secondary";
-                                compact: true;
-                                clicked => { root.copy-public-key(key.id); }
-                            }
-
-                            MobileButton {
-                                horizontal-stretch: 1;
-                                label: "Delete";
-                                variant: "danger";
-                                compact: true;
-                                clicked => { root.delete-key(key.id); }
-                            }
-                        }
-                    }
+                for key in root.keys : MobileListRow {
+                    icon: "key";
+                    title: key.name;
+                    detail: key.algorithm
+                        + (key.has-private-key ? "" : " · public only")
+                        + (key.passphrase-protected ? " · passphrase" : "")
+                        + (key.host-count > 0 ? " · " + key.host-count + (key.host-count == 1 ? " host" : " hosts") : "");
+                    clicked => { KeyUi.open(key.id); }
                 }
             }
         }
@@ -233,11 +171,11 @@ export component MobileKeysPage inherits VerticalLayout {
 
         MobileSectionHeader {
             title: "Generate SSH Key";
-            back-label: "← Back";
+            show-back: true;
             back-clicked => { root.back-to-list(); }
         }
 
-        Flickable {
+        MobileScroll {
             vertical-stretch: 1;
             content-height: gen-col.preferred-height;
 
@@ -247,22 +185,7 @@ export component MobileKeysPage inherits VerticalLayout {
                 spacing: 14px;
                 alignment: start;
 
-                if root.gen-error != "" : Rectangle {
-                    border-radius: Theme.radius-md;
-                    background: Theme.status-error-soft;
-                    border-width: 1px;
-                    border-color: Theme.status-error-border;
-
-                    HorizontalLayout {
-                        padding: 12px;
-                        Text {
-                            text: root.gen-error;
-                            color: Theme.status-error;
-                            font-size: Theme.font-sm;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
+                if root.gen-error != "" : MobileNotice { text: root.gen-error; kind: 2; }
 
                 MobileTextField {
                     label: "Key Name";
@@ -314,13 +237,14 @@ export component MobileKeysPage inherits VerticalLayout {
 
                 MobileTextField {
                     label: "Key Passphrase (optional)";
-                    placeholder: "Leave blank for OS keystore-only protection";
+                    placeholder: "Leave blank to protect by Keystore only";
                     password: true;
                     text <=> root.gen-passphrase;
                 }
 
                 MobileButton {
-                    label: "Generate & Store Securely";
+                    label: "Generate & Store";
+                    icon: "key";
                     variant: "primary";
                     clicked => { root.submit-generate-key(); }
                 }
@@ -337,11 +261,11 @@ export component MobileKeysPage inherits VerticalLayout {
 
         MobileSectionHeader {
             title: "Import SSH Key";
-            back-label: "← Back";
+            show-back: true;
             back-clicked => { root.back-to-list(); }
         }
 
-        Flickable {
+        MobileScroll {
             vertical-stretch: 1;
             content-height: imp-col.preferred-height;
 
@@ -351,25 +275,11 @@ export component MobileKeysPage inherits VerticalLayout {
                 spacing: 14px;
                 alignment: start;
 
-                if root.import-error != "" : Rectangle {
-                    border-radius: Theme.radius-md;
-                    background: Theme.status-error-soft;
-                    border-width: 1px;
-                    border-color: Theme.status-error-border;
-
-                    HorizontalLayout {
-                        padding: 12px;
-                        Text {
-                            text: root.import-error;
-                            color: Theme.status-error;
-                            font-size: Theme.font-sm;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
+                if root.import-error != "" : MobileNotice { text: root.import-error; kind: 2; }
 
                 MobileButton {
-                    label: "Choose Key File (System Picker)";
+                    label: "Choose File";
+                    icon: "file";
                     variant: "secondary";
                     clicked => { root.pick-key-file(); }
                 }
@@ -379,16 +289,23 @@ export component MobileKeysPage inherits VerticalLayout {
 
                     MobileChip {
                         horizontal-stretch: 1;
-                        label: "Private Key PEM";
-                        active: !root.import-public-only;
-                        clicked => { root.import-public-only = false; }
+                        label: "Private";
+                        active: root.import-mode == 0;
+                        clicked => { root.import-mode = 0; }
                     }
 
                     MobileChip {
                         horizontal-stretch: 1;
-                        label: "Public Key Only";
-                        active: root.import-public-only;
-                        clicked => { root.import-public-only = true; }
+                        label: "Public";
+                        active: root.import-mode == 1;
+                        clicked => { root.import-mode = 1; }
+                    }
+
+                    MobileChip {
+                        horizontal-stretch: 1;
+                        label: "Key Backup";
+                        active: root.import-mode == 2;
+                        clicked => { root.import-mode = 2; }
                     }
                 }
 
@@ -399,23 +316,244 @@ export component MobileKeysPage inherits VerticalLayout {
                 }
 
                 MobileTextField {
-                    label: "Key Material (PEM / OpenSSH)";
-                    placeholder: "Paste OpenSSH key or use Choose Key File above";
+                    label: "Key text";
+                    placeholder: "Paste the key or choose a file above";
                     mono: true;
+                    multiline: true;
                     text <=> root.import-pem;
                 }
 
-                if !root.import-public-only : MobileTextField {
-                    label: "Passphrase (if encrypted)";
-                    placeholder: "Optional";
+                if root.import-mode != 1 : MobileTextField {
+                    label: root.import-mode == 2 ? "Backup passphrase" : "Passphrase (if encrypted)";
+                    placeholder: root.import-mode == 2 ? "" : "Optional";
                     password: true;
                     text <=> root.import-passphrase;
                 }
 
                 MobileButton {
-                    label: "Import into Secure Storage";
+                    label: "Import";
+                    icon: "download";
                     variant: "primary";
                     clicked => { root.submit-import-key(); }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Subview 3: Key Details
+    // ========================================================================
+    if root.subview == 3 : VerticalLayout {
+        vertical-stretch: 1;
+
+        MobileSectionHeader {
+            title: KeyUi.name;
+            subtitle: KeyUi.algorithm;
+            show-back: true;
+            back-clicked => { root.back-to-list(); }
+        }
+
+        MobileScroll {
+            vertical-stretch: 1;
+            content-height: detail-col.preferred-height;
+
+            detail-col := VerticalLayout {
+                width: parent.width;
+                padding: 12px;
+                spacing: 12px;
+                alignment: start;
+
+                if KeyUi.notice != "" : MobileNotice { text: KeyUi.notice; kind: KeyUi.notice-kind; }
+
+                MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+
+                        MobileCardTitle { icon: "key"; text: "Key"; }
+
+                        MobileTextField {
+                            label: "Name";
+                            text <=> KeyUi.name;
+                            accepted => { KeyUi.rename(); }
+                        }
+
+                        Text {
+                            text: KeyUi.fingerprint;
+                            color: Theme.text-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.font-xs;
+                            wrap: char-wrap;
+                        }
+
+                        Rectangle {
+                            border-radius: Theme.radius-sm;
+                            background: Theme.bg-input;
+
+                            HorizontalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: KeyUi.public-key;
+                                    color: Theme.text-code;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.font-xs;
+                                    wrap: char-wrap;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Copy";
+                                icon: "copy";
+                                variant: "primary";
+                                compact: true;
+                                clicked => { root.copy-public-key(KeyUi.id); }
+                            }
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Save .pub";
+                                icon: "download";
+                                compact: true;
+                                clicked => { KeyUi.save-public-key(); }
+                            }
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Rename";
+                                icon: "edit";
+                                compact: true;
+                                clicked => { KeyUi.rename(); }
+                            }
+                        }
+                    }
+                }
+
+                if KeyUi.hosts.length > 0 : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        MobileCardTitle { icon: "hosts"; text: "Used by hosts"; }
+
+                        for host in KeyUi.hosts : MobileToggleRow {
+                            label: host.name;
+                            detail: host.endpoint;
+                            checked: host.linked;
+                            toggled => { KeyUi.toggle-host(host.id, !host.linked); }
+                        }
+                    }
+                }
+
+                if KeyUi.has-private-key : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+
+                        MobileCardTitle { icon: "lock"; text: "Passphrase"; }
+
+                        if KeyUi.passphrase-protected : MobileTextField {
+                            label: "Current passphrase";
+                            password: true;
+                            text <=> KeyUi.current-passphrase;
+                        }
+
+                        MobileTextField {
+                            label: KeyUi.passphrase-protected ? "New passphrase (blank removes it)" : "New passphrase";
+                            password: true;
+                            text <=> KeyUi.new-passphrase;
+                        }
+
+                        MobileTextField {
+                            label: "Repeat new passphrase";
+                            password: true;
+                            text <=> KeyUi.new-passphrase-confirm;
+                        }
+
+                        MobileButton {
+                            label: "Change Passphrase";
+                            compact: true;
+                            clicked => { KeyUi.change-passphrase(); }
+                        }
+                    }
+                }
+
+                if KeyUi.has-private-key : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+
+                        MobileCardTitle { icon: "upload"; text: "Export private key"; }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            for name[index] in ["Backup", "As stored", "Decrypted"] : MobileChip {
+                                horizontal-stretch: 1;
+                                label: name;
+                                active: KeyUi.export-mode == index;
+                                danger: index == 2 && KeyUi.export-mode == 2;
+                                clicked => { KeyUi.export-mode = index; }
+                            }
+                        }
+
+                        Text {
+                            text: KeyUi.export-mode == 0
+                                ? "An encrypted file that Terbax can import on another device."
+                                : KeyUi.export-mode == 1
+                                ? "An OpenSSH private key file with the passphrase it has now."
+                                : "An OpenSSH private key file without a passphrase. Anyone who gets it can use it.";
+                            color: KeyUi.export-mode == 2 ? Theme.status-error : Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                        }
+
+                        if KeyUi.passphrase-protected : MobileTextField {
+                            label: "Key passphrase";
+                            password: true;
+                            text <=> KeyUi.export-key-passphrase;
+                        }
+
+                        if KeyUi.export-mode == 0 : MobileTextField {
+                            label: "Backup passphrase";
+                            password: true;
+                            text <=> KeyUi.export-backup-passphrase;
+                        }
+
+                        if KeyUi.export-mode == 0 : MobileTextField {
+                            label: "Repeat backup passphrase";
+                            password: true;
+                            text <=> KeyUi.export-backup-confirm;
+                        }
+
+                        MobileToggleRow {
+                            label: "I understand that this file gives access to my servers";
+                            checked: KeyUi.export-acknowledged;
+                            toggled => { KeyUi.export-acknowledged = !KeyUi.export-acknowledged; }
+                        }
+
+                        MobileButton {
+                            label: "Export";
+                            icon: "upload";
+                            compact: true;
+                            enabled: KeyUi.export-acknowledged;
+                            clicked => { KeyUi.export-key(); }
+                        }
+                    }
+                }
+
+                MobileButton {
+                    label: "Delete Key";
+                    icon: "trash";
+                    variant: "danger";
+                    clicked => {
+                        ConfirmUi.ask("key", KeyUi.id, "Delete key?",
+                            KeyUi.name + " will be erased from this device. Hosts that use it stop connecting until you choose another key.");
+                    }
                 }
             }
         }

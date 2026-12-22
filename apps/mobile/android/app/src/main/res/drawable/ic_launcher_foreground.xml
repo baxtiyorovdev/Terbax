@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Terbax logo, inside the 66dp safe zone of an adaptive icon -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="33"
+        android:translateY="33"
+        android:scaleX="1.5"
+        android:scaleY="1.5">
+        <path
+            android:fillColor="@color/brand"
+            android:pathData="M8,0h14l6,6v14a8,8 0 0 1 -8,8H8a8,8 0 0 1 -8,-8V8a8,8 0 0 1 8,-8z" />
+        <path
+            android:fillColor="@color/canvas"
+            android:pathData="M7,8h14v3.5h-5.25V20h-3.5v-8.5H7z" />
+        <path
+            android:fillColor="@color/canvas"
+            android:pathData="M18.25,16.5h2a0.75,0.75 0 0 1 0.75,0.75v2a0.75,0.75 0 0 1 -0.75,0.75h-2a0.75,0.75 0 0 1 -0.75,-0.75v-2a0.75,0.75 0 0 1 0.75,-0.75z" />
+    </group>
+</vector>

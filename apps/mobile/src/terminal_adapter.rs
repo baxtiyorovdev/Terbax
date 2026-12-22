@@ -3,6 +3,7 @@
 //! soft keyboard sentinel input, sticky `Ctrl`/`Alt` modifiers, touch scrolling,
 //! touch selection, and host-key verification prompts.
 
+use crate::shell::with_shell;
 use crate::ui::{MobileTabItem, MobileTerminalRowItem, MobileTerminalSpanItem, MobileWindow};
 use app_core::{
     AppController, MobileSpecialKey, MobileTerminalInputController, TerminalNotifyFn,
@@ -21,7 +22,7 @@ use terminal_core::{
 
 /// Sentinel zero-width space kept inside the mobile soft-keyboard `TextInput`
 /// so soft-keyboard Backspace reliably produces an empty-string edit diff on
-/// both Android IMEs and iOS UIKit keyboards.
+/// Android IMEs.
 pub const SOFT_INPUT_SENTINEL: &str = "\u{200B}";
 
 /// Mobile terminal adapter state bound to `MobileWindow`.
@@ -224,7 +225,7 @@ impl MobileTerminalAdapter {
         window.set_terminal_alt_state(self.input.alt_state().ui_code());
     }
 
-    /// Handles text committed by the Android/iOS soft keyboard via the sentinel `TextInput`.
+    /// Handles text committed by the Android soft keyboard via the sentinel `TextInput`.
     pub fn handle_soft_input_edited(&mut self, window: &MobileWindow, raw_text: &str) {
         if raw_text == SOFT_INPUT_SENTINEL {
             return;
@@ -259,7 +260,9 @@ impl MobileTerminalAdapter {
     pub fn handle_soft_input_enter(&mut self, window: &MobileWindow) {
         window.set_terminal_soft_input_buffer(SOFT_INPUT_SENTINEL.into());
         if let Some(active) = self.manager.active_session()
-            && let Some(bytes) = self.input.handle_special_key(MobileSpecialKey::Enter, &active)
+            && let Some(bytes) = self
+                .input
+                .handle_special_key(MobileSpecialKey::Enter, &active)
         {
             active.send_bytes(bytes);
         }
@@ -295,12 +298,16 @@ impl MobileTerminalAdapter {
             TerminalKeyAction::Copy => self.copy_selection(controller),
             TerminalKeyAction::Paste => self.paste_clipboard(controller),
             TerminalKeyAction::ScrollPageUp => {
-                active.scroll_up(usize::from(self.viewport_size.rows.saturating_sub(2).max(1)));
+                active.scroll_up(usize::from(
+                    self.viewport_size.rows.saturating_sub(2).max(1),
+                ));
                 self.sync_ui(window, false);
                 None
             }
             TerminalKeyAction::ScrollPageDown => {
-                active.scroll_down(usize::from(self.viewport_size.rows.saturating_sub(2).max(1)));
+                active.scroll_down(usize::from(
+                    self.viewport_size.rows.saturating_sub(2).max(1),
+                ));
                 self.sync_ui(window, false);
                 None
             }
@@ -433,6 +440,7 @@ pub fn dispatch_ui_terminal_refresh(window: &MobileWindow) {
             adapter.borrow_mut().sync_ui(window, false);
         }
     });
+    with_shell(|shell| shell.report_active_sessions());
 }
 
 /// Enqueues an incoming SSH host-key verification prompt on the Slint UI thread.

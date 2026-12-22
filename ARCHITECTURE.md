@@ -1,13 +1,13 @@
 # Terbax Architecture
 
-Terbax is structured as a multi-crate Cargo workspace that keeps **all business logic, domain models, cryptographic contracts, and platform abstractions strictly outside the UI layer**. This allows the desktop Slint shell (`apps/desktop`) to stay thin while future Android and iOS targets reuse the exact same core crates.
+Terbax is structured as a multi-crate Cargo workspace that keeps **all business logic, domain models, cryptographic contracts, and platform abstractions strictly outside the UI layer**. This allows the desktop Slint shell (`apps/desktop`) to stay thin and lets the Android app (`apps/mobile`) reuse the exact same core crates.
 
 ## Layered Overview
 
 ```text
 +----------------------------------------------------------------------+
 |                         UI / Platform Shells                         |
-|     apps/desktop (Slint)  |       apps/mobile (Android & iOS)        |
+|     apps/desktop (Slint)  |          apps/mobile (Android)           |
 +----------------------------------------------------------------------+
                                    |
                                    v
@@ -52,7 +52,7 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
 | `crates/updater` | Desktop self-update: finds the latest GitHub release, verifies the signed checksums and installs the matching file per platform | *(none)* |
 | `crates/app-core` | UI-independent controller, navigation model, service registry (`AppServices`), and immutable view-model snapshots (`AppSnapshot`) | `backup`, `platform`, `sftp-core`, `ssh-core`, `ssh-keys`, `storage`, `terminal-core` |
 | `apps/desktop` | Thin Slint desktop binary (`terbax`) binding desktop platform services and UI callbacks to `app-core` | `app-core`, `platform`, `storage`, `updater` |
-| `apps/mobile` | Shared Android (`cdylib` + `backend-android-activity-06` + JNI/Gradle) and iOS (`bin`/`staticlib` + `backend-winit`/Skia + Swift/Xcode) Slint mobile shell reusing the same Rust core | `app-core`, `backup`, `crypto`, `platform`, `ssh-core`, `ssh-keys`, `storage`, `terminal-core` |
+| `apps/mobile` | Android app (`cdylib` + `backend-android-activity-06` + JNI/Gradle) with a touch Slint UI on the same Rust core; the `bin` is a desktop preview | `app-core`, `backup`, `crypto`, `platform`, `sftp-core`, `ssh-core`, `ssh-keys`, `storage`, `terminal-core`, `updater` |
 
 ## Interface Boundaries
 
@@ -94,14 +94,14 @@ Release builds check for a new version at startup and from Settings → About. L
 
 Copies that cannot be replaced (read-only folder, other packaging, unsigned release) get a link to the release page instead. The UI side is `apps/desktop/src/update_adapter.rs`.
 
-## Android and iOS Mobile Architecture (Phase 11)
+## Android Architecture
 
 `apps/mobile` reuses all core workspace crates with zero duplicated SSH protocol, key-management, or terminal logic. See [docs/MOBILE.md](docs/MOBILE.md) for full build, signing, and deployment instructions:
 
 - **Shared tokens & fonts:** `apps/mobile/build.rs` includes `apps/desktop/ui` so mobile reuses `Theme` tokens and bundled `Inter` / `JetBrains Mono` fonts without duplicating binary assets.
-- **Target-specific platform adapters:**
-  - **Android (`apps/mobile/src/android_bridge.rs` + `apps/mobile/android/`):** Slint `backend-android-activity-06` (`android_main`), `AndroidPlatformPaths` (`Context.filesDir`/`cacheDir`), `AndroidKeystoreStore` (Android Keystore), JNI bridges for SAF Document Picker, Share Sheet, `ClipboardManager`, `ConnectivityManager`, `onTrimMemory`, screen lock, and IME insets.
-  - **iOS (`apps/mobile/src/ios_bridge.rs` + `apps/mobile/ios/`):** Slint `backend-winit` + Skia/Metal (`SlintWindowSceneDelegate`), `IosPlatformPaths` (`Application Support`/`Caches`), `IosKeychainStore` (Apple Data Protection Keychain), C/Swift bridges for `UIDocumentPickerViewController`, `UIActivityViewController`, `UIPasteboard`, `NWPathMonitor`, `UIApplication` lifecycle / protected-data screen lock, and keyboard frames.
+- **Page modules (`sftp.rs`, `snippets.rs`, `profiles.rs`, `keys.rs`, `updates.rs`):** each one binds the Slint global of its page (`ui/mobile_state.slint`) to `app-core`. They share the controller and terminals through `shell.rs`.
+- **Device features (`device.rs`):** the `DeviceBridge` trait covers file and folder pickers, the Downloads folder, package installation and the background notification. The desktop preview has a stub.
+- **Android bridge (`apps/mobile/src/android_bridge.rs` + `apps/mobile/android/`):** Slint `backend-android-activity-06` (`android_main`), `AndroidPlatformPaths` (`Context.filesDir`/`cacheDir`), `AndroidKeystoreStore` (Android Keystore), JNI bridges for SAF Document Picker, Share Sheet, `ClipboardManager`, `ConnectivityManager`, `onTrimMemory`, screen lock, Back, and IME insets. `SessionService` is a foreground service that keeps the process alive while sessions, tunnels or transfers are open.
 - **Mobile lifecycle & resource optimization (`crates/app-core/src/mobile_lifecycle.rs`):** Pauses terminal UI redraw wakeups when backgrounded/locked/off-screen, prunes idle sessions, caps mobile scrollback (trimming under OS memory warnings), and honestly marks OS-suspended or offline sessions as `Interrupted` with safe one-tap reconnect.
 
 ## Build Profile Rationale
@@ -113,4 +113,4 @@ Build settings in the root `Cargo.toml` avoid blind optimization:
   - `opt-level = 3`: Appropriate for interactive terminal parsing/rendering throughput.
   - `lto = "thin"` + `codegen-units = 4`: Captures most cross-crate inlining and dead-code elimination benefits without the severe build-time and RAM penalty of fat LTO with `codegen-units = 1`.
   - `strip = "symbols"`: Trims symbol tables on Unix targets while preserving unwind tables.
-  - `panic = "unwind"`: Explicitly preserved (rather than `panic = "abort"`) so `cargo test`, `catch_unwind` FFI boundaries (needed for future Android JNI and iOS Swift/C bridges), and Slint platform callbacks remain safe and compatible across all targets.
+  - `panic = "unwind"`: Explicitly preserved (rather than `panic = "abort"`) so `cargo test`, `catch_unwind` FFI boundaries (needed for the Android JNI bridge), and Slint platform callbacks remain safe and compatible across all targets.

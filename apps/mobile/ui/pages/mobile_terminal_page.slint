@@ -1,15 +1,29 @@
 import { Theme } from "theme.slint";
+import { Icon } from "components/icon.slint";
 import { MobileTabItem, MobileTerminalRowItem } from "../mobile_models.slint";
-import { MobileButton, MobilePalette } from "../components/mobile_kit.slint";
+import { MobileButton, MobileEmptyState, MobileIconButton, MobilePalette } from "../components/mobile_kit.slint";
 
 // Touch-friendly 44px-tall special key for the mobile terminal toolbar.
 component MobileKeyCap inherits Rectangle {
     in property <string> label;
+    // Shown in place of the label
+    in property <string> icon: "";
     // 0 = normal, 1 = one-shot armed, 2 = locked/active
     in property <int> toggle-state: 0;
     in property <bool> danger: false;
     callback pressed();
 
+    property <color> content-color: root.toggle-state == 2
+        ? Theme.text-on-accent
+        : root.toggle-state == 1
+        ? Theme.accent-text
+        : root.danger
+        ? Theme.status-error
+        : Theme.text-primary;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { touch.clicked(); }
     height: 44px;
     min-width: 44px;
     border-radius: Theme.radius-sm;
@@ -36,15 +50,14 @@ component MobileKeyCap inherits Rectangle {
         padding-right: 8px;
         alignment: center;
 
-        Text {
+        if root.icon != "" : VerticalLayout {
+            alignment: center;
+            Icon { name: root.icon; size: 18px; color: root.content-color; }
+        }
+
+        if root.icon == "" : Text {
             text: root.toggle-state == 2 ? root.label + "•" : root.label;
-            color: root.toggle-state == 2
-                ? Theme.text-on-accent
-                : root.toggle-state == 1
-                ? Theme.accent-text
-                : root.danger
-                ? Theme.status-error
-                : Theme.text-primary;
+            color: root.content-color;
             font-family: Theme.font-mono;
             font-size: 12px;
             font-weight: 700;
@@ -144,30 +157,19 @@ export component MobileTerminalPage inherits VerticalLayout {
     // Empty state when no terminal session is open
     if root.tabs.length == 0 : VerticalLayout {
         vertical-stretch: 1;
-        padding: 20px;
         alignment: center;
-        spacing: 14px;
 
-        Text {
-            text: "No active terminal sessions";
-            color: Theme.text-primary;
-            font-size: Theme.font-lg;
-            font-weight: 700;
-            horizontal-alignment: center;
-        }
+        MobileEmptyState {
+            icon: "terminal";
+            title: "No open sessions";
+            text: "Tap Connect on a saved host or start a one-time session.";
 
-        Text {
-            text: "Tap Connect on a saved host or start a Quick Connect SSH session.";
-            color: Theme.text-secondary;
-            font-size: Theme.font-sm;
-            horizontal-alignment: center;
-            wrap: word-wrap;
-        }
-
-        MobileButton {
-            label: "Quick Connect SSH";
-            variant: "primary";
-            clicked => { root.new-session-clicked(); }
+            MobileButton {
+                label: "Quick Connect";
+                icon: "bolt";
+                variant: "primary";
+                clicked => { root.new-session-clicked(); }
+            }
         }
     }
 
@@ -250,13 +252,12 @@ export component MobileTerminalPage inherits VerticalLayout {
                                         clicked => { root.tab-closed(idx); }
                                     }
 
-                                    Text {
-                                        text: "×";
+                                    Icon {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        name: "close";
+                                        size: 14px;
                                         color: Theme.text-muted;
-                                        font-size: 16px;
-                                        font-weight: 700;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
                                     }
                                 }
                             }
@@ -266,7 +267,8 @@ export component MobileTerminalPage inherits VerticalLayout {
 
                 // + Quick Connect button (44px target)
                 MobileKeyCap {
-                    label: "+";
+                    label: "New session";
+                    icon: "plus";
                     y: (parent.height - self.height) / 2;
                     pressed => { root.new-session-clicked(); }
                 }
@@ -331,6 +333,7 @@ export component MobileTerminalPage inherits VerticalLayout {
 
                 MobileButton {
                     label: "Reconnect";
+                    icon: "refresh";
                     variant: "primary";
                     compact: true;
                     height: 44px;
@@ -364,18 +367,30 @@ export component MobileTerminalPage inherits VerticalLayout {
                 root.terminal-resized(self.computed-cols, self.computed-rows);
             }
 
-            // Soft keyboard native TextInput bridge (hidden behind viewport, opens Android/iOS IME on focus!)
+            // Receives the text of the Android keyboard, which opens when this has the focus.
+            // It is transparent rather than outside of the clip: Slint does not focus items
+            // that are clipped away.
             soft-kb-input := TextInput {
-                x: -400px;
-                y: 0px;
-                width: 200px;
+                x: 0px;
+                y: parent.height - self.height;
+                width: 40px;
                 height: 24px;
+                input-method-hints: { capitalization: CapitalizationMode.none, auto-correct: false, auto-complete: false };
                 text <=> root.soft-input-buffer;
                 single-line: true;
                 opacity: 0;
 
                 edited => {
                     root.soft-input-edited(self.text);
+                    // The text is the placeholder again. Without this the cursor would stay
+                    // before it, and the next Backspace would have nothing to delete.
+                    self.set-selection-offsets(1000, 1000);
+                }
+
+                changed has-focus => {
+                    if self.has-focus {
+                        self.set-selection-offsets(1000, 1000);
+                    }
                 }
 
                 accepted => {
@@ -385,6 +400,8 @@ export component MobileTerminalPage inherits VerticalLayout {
                 key-pressed(ev) => {
                     // Hardware/Bluetooth keyboard fallback when attached to tablet/phone
                     if ev.modifiers.control || ev.modifiers.alt || ev.text == Key.Escape || ev.text == Key.Tab
+                        || ev.text == Key.Backspace || ev.text == Key.Delete
+                        || ev.text == Key.Home || ev.text == Key.End || ev.text == Key.PageUp || ev.text == Key.PageDown
                         || ev.text == Key.UpArrow || ev.text == Key.DownArrow
                         || ev.text == Key.LeftArrow || ev.text == Key.RightArrow {
                         root.hardware-key-pressed(
@@ -609,9 +626,15 @@ export component MobileTerminalPage inherits VerticalLayout {
                 HorizontalLayout {
                     padding-left: 12px;
                     padding-right: 12px;
+                    spacing: 6px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Icon { name: "arrow-down"; size: 14px; color: Theme.accent-text; }
+                    }
 
                     Text {
-                        text: "↓ Bottom (+" + root.scroll-offset + ")";
+                        text: root.scroll-offset + " lines";
                         color: Theme.accent-text;
                         font-size: Theme.font-xs;
                         font-weight: 700;
@@ -647,8 +670,8 @@ export component MobileTerminalPage inherits VerticalLayout {
                     spacing: 5px;
                     alignment: start;
 
-                    MobileKeyCap { label: "Copy"; toggle-state: root.has-selection ? 1 : 0; pressed => { root.copy-clicked(); } }
-                    MobileKeyCap { label: "Paste"; pressed => { root.paste-clicked(); } }
+                    MobileKeyCap { label: "Copy"; icon: "copy"; toggle-state: root.has-selection ? 1 : 0; pressed => { root.copy-clicked(); } }
+                    MobileKeyCap { label: "Paste"; icon: "clipboard"; pressed => { root.paste-clicked(); } }
                     MobileKeyCap { label: "Sel"; toggle-state: root.selection-mode ? 2 : 0; pressed => { root.toggle-selection-mode(); } }
                     MobileKeyCap { label: "|"; pressed => { root.special-key-pressed("|"); } }
                     MobileKeyCap { label: "/"; pressed => { root.special-key-pressed("/"); } }
@@ -658,13 +681,13 @@ export component MobileTerminalPage inherits VerticalLayout {
                     MobileKeyCap { label: "End"; pressed => { root.special-key-pressed("END"); } }
                     MobileKeyCap { label: "PgUp"; pressed => { root.special-key-pressed("PGUP"); } }
                     MobileKeyCap { label: "PgDn"; pressed => { root.special-key-pressed("PGDN"); } }
-                    MobileKeyCap { label: "Clear"; pressed => { root.clear-clicked(); } }
+                    MobileKeyCap { label: "Clear"; icon: "eraser"; pressed => { root.clear-clicked(); } }
                 }
             }
         }
 
         // Primary Special Key Toolbar (docked immediately above soft keyboard)
-        // Always includes: ESC, TAB, CTRL, ALT, ^C, ^D, ↑, ↓, ←, →, Kb, More
+        // Always includes: ESC, TAB, CTRL, ALT, ^C, ^D, arrows, keyboard, more keys
         Rectangle {
             height: 52px;
             background: Theme.bg-sidebar;
@@ -691,7 +714,8 @@ export component MobileTerminalPage inherits VerticalLayout {
                     alignment: start;
 
                     MobileKeyCap {
-                        label: "Kb";
+                        label: "Keyboard";
+                        icon: "keyboard";
                         toggle-state: root.keyboard-visible || soft-kb-input.has-focus ? 1 : 0;
                         pressed => {
                             if soft-kb-input.has-focus {
@@ -708,12 +732,13 @@ export component MobileTerminalPage inherits VerticalLayout {
                     MobileKeyCap { label: "ALT"; toggle-state: root.alt-state; pressed => { root.special-key-pressed("ALT"); } }
                     MobileKeyCap { label: "^C"; danger: true; pressed => { root.special-key-pressed("^C"); } }
                     MobileKeyCap { label: "^D"; pressed => { root.special-key-pressed("^D"); } }
-                    MobileKeyCap { label: "↑"; pressed => { root.special-key-pressed("UP"); } }
-                    MobileKeyCap { label: "↓"; pressed => { root.special-key-pressed("DOWN"); } }
-                    MobileKeyCap { label: "←"; pressed => { root.special-key-pressed("LEFT"); } }
-                    MobileKeyCap { label: "→"; pressed => { root.special-key-pressed("RIGHT"); } }
+                    MobileKeyCap { label: "Up"; icon: "arrow-up"; pressed => { root.special-key-pressed("UP"); } }
+                    MobileKeyCap { label: "Down"; icon: "arrow-down"; pressed => { root.special-key-pressed("DOWN"); } }
+                    MobileKeyCap { label: "Left"; icon: "arrow-left"; pressed => { root.special-key-pressed("LEFT"); } }
+                    MobileKeyCap { label: "Right"; icon: "arrow-right"; pressed => { root.special-key-pressed("RIGHT"); } }
                     MobileKeyCap {
-                        label: root.show-extra-keys ? "Less" : "More";
+                        label: root.show-extra-keys ? "Fewer keys" : "More keys";
+                        icon: root.show-extra-keys ? "chevron-down" : "chevron-up";
                         toggle-state: root.show-extra-keys ? 1 : 0;
                         pressed => { root.show-extra-keys = !root.show-extra-keys; }
                     }

@@ -1,6 +1,6 @@
 # Terbax Roadmap
 
-This roadmap outlines the phased evolution of Terbax from its Rust + Slint workspace foundation to a full cross-platform SSH client on Desktop, Android, and iOS.
+This roadmap outlines the phased evolution of Terbax from its Rust + Slint workspace foundation to a full cross-platform SSH client on desktop and Android.
 
 ## Phase 1 — Workspace & Project Foundation (Completed)
 
@@ -41,14 +41,16 @@ This roadmap outlines the phased evolution of Terbax from its Rust + Slint works
 - [x] Include profiles and snippets in `.sshx` backups.
 - [x] Import hosts and profiles from OpenSSH `~/.ssh/config` (`crates/app-core/src/ssh_config_import.rs`).
 
-## Phase 11 — Mobile Targets (Android & iOS) (Completed)
+## Phase 11 — Android (Completed)
 
-- [x] Audit core crates for mobile compatibility (gate desktop-only `ProxyCommand` subprocess spawning and conservative Tokio thread counts on Android/iOS).
-- [x] Extend `crates/platform` with `AndroidPlatformPaths`, `IosPlatformPaths`, `BridgeClipboard`, `DocumentPicker`, `ShareService`, and mobile lifecycle/network/memory/keyboard types alongside `AndroidKeystoreStore` and `IosKeychainStore`.
+- [x] Audit core crates for mobile compatibility (gate desktop-only `ProxyCommand` subprocess spawning and conservative Tokio thread counts on Android).
+- [x] Extend `crates/platform` with `AndroidPlatformPaths`, `BridgeClipboard`, `DocumentPicker`, `ShareService`, and mobile lifecycle/network/memory/keyboard types alongside `AndroidKeystoreStore`.
 - [x] Add mobile lifecycle, network interruption, low-memory scrollback trimming, redraw suppression, and sticky-modifier touch input state machines in `crates/app-core`.
-- [x] Build `apps/mobile` (`terbax-mobile`) with 5-section touch-first Slint UI (Hosts, Groups, Keys, Terminal, Settings), native soft keyboard input, special key toolbar, touch scroll & selection, and `.sshx` import/export.
-- [x] Add Android JNI bridge (`backend-android-activity-06`) and Gradle project (`apps/mobile/android/`), plus iOS C/Swift FFI bridge (`backend-winit` + Skia/Metal + `SlintWindowSceneDelegate`) and XcodeGen project (`apps/mobile/ios/`).
-- [x] Document Android & iOS build requirements, signing, installation, and platform limitations in [docs/MOBILE.md](docs/MOBILE.md).
+- [x] Build `apps/mobile` (`terbax-mobile`) with a touch-first Slint UI, native soft keyboard input, special key toolbar, touch scroll & selection, and `.sshx` import/export.
+- [x] Add Android JNI bridge (`backend-android-activity-06`) and Gradle project (`apps/mobile/android/`).
+- [x] Bring the desktop features to Android: SFTP, snippets, port forwarding, jump hosts, connection profiles, key details and export, `ssh_config` import and in-app updates.
+- [x] Keep sessions open in the background with a foreground service.
+- [x] Document Android build requirements, signing, installation, and platform limitations in [docs/MOBILE.md](docs/MOBILE.md).
 
 ## Phase 6 — Polish, Packaging & Security Hardening
 

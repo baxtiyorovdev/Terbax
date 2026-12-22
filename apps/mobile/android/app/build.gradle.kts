@@ -11,8 +11,9 @@ android {
         applicationId = "dev.terbax.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // The release workflow sets both from the release tag.
+        versionCode = System.getenv("TERBAX_ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("TERBAX_ANDROID_VERSION_NAME")?.ifBlank { null } ?: "0.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

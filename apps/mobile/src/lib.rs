@@ -1,16 +1,21 @@
-//! Terbax Mobile Shell for Android and iOS.
+//! Terbax Mobile Shell for Android.
 //!
 //! Reuses the exact same Rust core crates (`app-core`, `ssh-core`, `ssh-keys`,
 //! `terminal-core`, `storage`, `backup`, `crypto`, `platform`) with a dedicated
-//! touch-first Slint mobile UI and native Android/iOS platform bridges.
+//! touch-first Slint mobile UI and native Android platform bridges.
 
 #[cfg(target_os = "android")]
 pub mod android_bridge;
 mod backup_adapter;
-#[cfg(target_os = "ios")]
-pub mod ios_bridge;
+pub mod device;
+mod keys;
+mod profiles;
 pub mod runtime_events;
+mod sftp;
+mod shell;
+mod snippets;
 mod terminal_adapter;
+mod updates;
 
 use app_core::{
     AppController, AppServices, ConnectPreparation, CredentialPromptReason,
@@ -19,18 +24,21 @@ use app_core::{
 };
 use backup_adapter::MobileBackupState;
 use crypto::SecretBytes;
+use device::{DeviceBridge, PreviewDevice};
 use platform::{
-    ClipboardService, DocumentFilter, DocumentPicker, EncryptedFileSecretStore,
-    InMemoryClipboard, PlatformContext, ShareService, UnsupportedDocumentPicker,
-    UnsupportedShareService, ensure_app_directories, platform_secure_secret_store,
+    ClipboardService, DocumentFilter, DocumentPicker, EncryptedFileSecretStore, InMemoryClipboard,
+    PlatformContext, ShareService, UnsupportedDocumentPicker, UnsupportedShareService,
+    ensure_app_directories, platform_secure_secret_store,
 };
 use runtime_events::{
     MobileRuntimeEvent, register_runtime_event_sink, unregister_runtime_event_sink,
 };
+use shell::{Shell, run_in_background, with_shell};
 use slint::{ComponentHandle, ModelRc, VecModel};
-use ssh_core::{AuthCredentials, ChannelHostKeyPromptHandler};
+use ssh_core::{AuthCredentials, ChannelHostKeyPromptHandler, SshSession};
 use ssh_keys::{
-    GenerateKeyRequest, ImportKeyRequest, ImportPublicKeyRequest, KeyAlgorithm, KeyId as SshKeyId,
+    GenerateKeyRequest, ImportEncryptedBackupRequest, ImportKeyRequest, ImportPublicKeyRequest,
+    KeyAlgorithm, KeyId as SshKeyId,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -38,7 +46,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use storage::{
     AuthenticationMethod, GroupId, HostId, HostQuery, HostSort, KeyId as StorageKeyId,
-    SqliteStorage, ThemePreference,
+    SqliteStorage, SshHost, ThemePreference,
 };
 use terminal_adapter::{
     MobileTerminalAdapter, SOFT_INPUT_SENTINEL, dispatch_ui_host_key_prompt,
@@ -51,19 +59,29 @@ pub(crate) mod ui {
     slint::include_modules!();
 }
 
-use ui::{MobileGroupItem, MobileHostItem, MobileKeyItem, MobileWindow, Theme};
+use ui::{ConfirmUi, MobileGroupItem, MobileHostItem, MobileKeyItem, MobileWindow, Theme};
 
-/// Native platform services supplied by Android (`android_bridge`), iOS (`ios_bridge`),
+// Values of `MobileWindow.active-section` used from Rust.
+const SECTION_HOSTS: i32 = 0;
+const SECTION_TERMINAL: i32 = 3;
+const SECTION_SETTINGS: i32 = 4;
+const SECTION_SFTP: i32 = 5;
+const SECTION_SNIPPETS: i32 = 6;
+const SECTION_PROFILES: i32 = 7;
+
+/// Native platform services supplied by Android (`android_bridge`)
 /// or the desktop mobile preview runner.
 pub struct MobilePlatformBundle {
     /// Resolved sandboxed application directories & platform kind.
     pub platform_context: PlatformContext,
-    /// Native OS clipboard adapter (Android `ClipboardManager` / iOS `UIPasteboard`).
+    /// Native OS clipboard adapter (Android `ClipboardManager`).
     pub clipboard: Arc<dyn ClipboardService>,
-    /// Native OS document picker (Android SAF / iOS `UIDocumentPickerViewController`).
+    /// Native OS document picker (Android SAF).
     pub document_picker: Arc<dyn DocumentPicker>,
-    /// Native OS share sheet (Android `Intent.ACTION_SEND` / iOS `UIActivityViewController`).
+    /// Native OS share sheet (Android `Intent.ACTION_SEND`).
     pub share_service: Arc<dyn ShareService>,
+    /// Pickers, downloads, updates and notifications.
+    pub device: Arc<dyn DeviceBridge>,
 }
 
 impl std::fmt::Debug for MobilePlatformBundle {
@@ -85,8 +103,17 @@ impl MobilePlatformBundle {
             clipboard: Arc::new(InMemoryClipboard::new()),
             document_picker: Arc::new(UnsupportedDocumentPicker),
             share_service: Arc::new(UnsupportedShareService),
+            device: Arc::new(PreviewDevice),
         }
     }
+}
+
+/// What to open once the user has entered a password or passphrase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum AuthPurpose {
+    #[default]
+    Terminal,
+    Sftp,
 }
 
 #[derive(Debug, Default)]
@@ -95,6 +122,7 @@ struct MobileUiState {
     filter_mode: i32,
     group_filter_id: String,
     group_filter_name: String,
+    pending_auth_purpose: AuthPurpose,
     pending_auth_host_id: Option<HostId>,
     pending_auth_mode: i32,
     pending_auth_key_id: Option<StorageKeyId>,
@@ -104,6 +132,7 @@ struct MobileUiState {
 pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::error::Error>> {
     let _ = ensure_app_directories(bundle.platform_context.directories());
     let data_dir = bundle.platform_context.directories().data_dir.clone();
+    let cache_dir = bundle.platform_context.directories().cache_dir.clone();
     let db_path = data_dir.join("terbax.db");
     let vault_path = data_dir.join("secrets.tbxvault");
 
@@ -164,6 +193,17 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
 
     let terminal_notifier = MobileTerminalAdapter::build_notifier(window.as_weak());
 
+    shell::install(Shell {
+        controller: Rc::clone(&controller),
+        terminals: Rc::clone(&terminal_adapter),
+        ui_state: Rc::clone(&ui_state),
+        lifecycle: Rc::clone(&lifecycle),
+        backup: Rc::clone(&backup_state),
+        device: Arc::clone(&bundle.device),
+        cache_dir,
+        reported_sessions: std::cell::Cell::new(0),
+    });
+
     // Route async SSH host-key verification prompts onto the Slint UI event loop.
     if let Some(ssh_manager) = controller.borrow().services().ssh_manager.clone() {
         let win_weak = window.as_weak();
@@ -187,8 +227,22 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
         let life_thread = Rc::clone(&lifecycle);
         let ui_state_thread = Rc::clone(&ui_state);
 
-        // Store UI-thread handler inside a thread_local so any background/JNI/iOS thread can invoke it.
+        // Store UI-thread handler inside a thread_local so any background/JNI thread can invoke it.
         register_ui_lifecycle_handler(Box::new(move |win, event| {
+            // These call back into the window, so nothing may stay borrowed.
+            match event {
+                MobileRuntimeEvent::BackPressed => {
+                    if !win.invoke_go_back() {
+                        with_shell(|shell| shell.device.move_to_background());
+                    }
+                    return;
+                }
+                MobileRuntimeEvent::DocumentOpened => {
+                    open_document(win);
+                    return;
+                }
+                _ => {}
+            }
             handle_runtime_event(
                 win,
                 event,
@@ -210,9 +264,8 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
     }
 
     // Initialize UI properties from real core state
-    window
-        .global::<Theme>()
-        .set_dark_mode(!matches!(initial_settings.theme, ThemePreference::Light));
+    let light_theme = matches!(initial_settings.theme, ThemePreference::Light);
+    window.global::<Theme>().set_dark_mode(!light_theme);
     window.set_terminal_font_size(i32::from(initial_settings.terminal_font_size.clamp(10, 22)));
     window.set_terminal_scrollback_limit(
         i32::try_from(mobile_scrollback).unwrap_or(MOBILE_DEFAULT_SCROLLBACK_LIMIT as i32),
@@ -233,8 +286,24 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
         show_toast(&window, &warning, 2);
     }
 
+    sftp::install(&window);
+    snippets::install(&window);
+    profiles::install(&window);
+    keys::install(&window);
+    updates::install(&window);
+    open_document(&window);
+
+    {
+        let win_weak = window.as_weak();
+        window.global::<ConfirmUi>().on_accepted(move |kind, id| {
+            if let Some(win) = win_weak.upgrade() {
+                delete_confirmed(&win, &kind, &id);
+            }
+        });
+    }
+
     // ========================================================================
-    // 5-Section Mobile Navigation (Hosts, Groups, Keys, Terminal, Settings)
+    // Navigation
     // ========================================================================
     {
         let win_weak = window.as_weak();
@@ -246,19 +315,22 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
             if let Some(win) = win_weak.upgrade() {
                 win.set_active_section(idx);
                 // Pause terminal redraw notifications when Terminal tab is not visible.
-                lifecycle
-                    .borrow_mut()
-                    .set_terminal_visible(idx == 3, &terminal_adapter.borrow().manager);
-                if idx == 3 {
-                    terminal_adapter.borrow_mut().sync_ui(&win, true);
-                } else {
-                    sync_all_views(
+                lifecycle.borrow_mut().set_terminal_visible(
+                    idx == SECTION_TERMINAL,
+                    &terminal_adapter.borrow().manager,
+                );
+                match idx {
+                    SECTION_TERMINAL => terminal_adapter.borrow_mut().sync_ui(&win, true),
+                    SECTION_SFTP => sftp::on_shown(&win),
+                    SECTION_SNIPPETS => snippets::refresh(&win),
+                    SECTION_PROFILES => profiles::refresh(&win),
+                    _ => sync_all_views(
                         &win,
                         &controller.borrow(),
                         &mut terminal_adapter.borrow_mut(),
                         &ui_state.borrow(),
                         &lifecycle.borrow(),
-                    );
+                    ),
                 }
             }
         });
@@ -358,9 +430,7 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
                     win.set_host_form_password("".into());
                     win.set_host_form_has_saved_password(ctrl.has_host_password(&id));
                     win.set_host_form_clear_saved_password(false);
-                    win.set_host_form_key_id(
-                        host.key_id.map(|k| k.0).unwrap_or_default().into(),
-                    );
+                    win.set_host_form_key_id(host.key_id.map(|k| k.0).unwrap_or_default().into());
                     win.set_host_form_group_id(
                         host.group_id.map(|g| g.0).unwrap_or_default().into(),
                     );
@@ -395,6 +465,13 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
                 return;
             };
             let editing_id = win.get_host_form_editing_id().to_string();
+            // Only a computer can run or edit it, but saving here must not erase it.
+            let proxy_command = controller
+                .borrow()
+                .get_connection_profile(&HostId(editing_id.clone()))
+                .ok()
+                .and_then(|profile| profile.proxy_command)
+                .unwrap_or_default();
             let raw_pw = win.get_host_form_password().to_string();
             let raw_key = win.get_host_form_key_id().to_string();
             let raw_grp = win.get_host_form_group_id().to_string();
@@ -423,7 +500,7 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
                 tags: parse_tags_input(&win.get_host_form_tags()),
                 notes: win.get_host_form_notes().to_string(),
                 favorite: win.get_host_form_favorite(),
-                proxy_command: String::new(),
+                proxy_command,
             };
             let ctrl = controller.borrow();
             let res = if editing_id.is_empty() {
@@ -452,25 +529,67 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
     }
     {
         let win_weak = window.as_weak();
+        window.on_browse_files(move |host_id| {
+            if let Some(win) = win_weak.upgrade() {
+                with_shell(|shell| {
+                    let host_id = HostId(host_id.to_string());
+                    win.invoke_select_section(SECTION_SFTP);
+                    sftp::connect_host(&win, shell, &host_id, None);
+                });
+            }
+        });
+    }
+    {
+        let win_weak = window.as_weak();
+        window.on_open_connection_options(move |host_id| {
+            if let Some(win) = win_weak.upgrade() {
+                win.set_profile_return_section(SECTION_HOSTS);
+                win.set_active_section(SECTION_PROFILES);
+                profiles::open(&win, &host_id);
+            }
+        });
+    }
+    {
+        let win_weak = window.as_weak();
+        window.on_duplicate_host(move |host_id| {
+            let Some(win) = win_weak.upgrade() else {
+                return;
+            };
+            let result = with_shell(|shell| {
+                let result = shell
+                    .controller
+                    .borrow()
+                    .duplicate_server(&HostId(host_id.to_string()));
+                sync_shell(&win, shell);
+                result
+            });
+            match result {
+                Some(Ok(copy)) => {
+                    show_toast(&win, &format!("Created `{}`", copy.name), 1);
+                    win.invoke_edit_host(copy.id.0.into());
+                }
+                Some(Err(err)) => show_toast(&win, &err.to_string(), 3),
+                None => {}
+            }
+        });
+    }
+    {
+        let win_weak = window.as_weak();
         let controller = Rc::clone(&controller);
-        let terminal_adapter = Rc::clone(&terminal_adapter);
-        let ui_state = Rc::clone(&ui_state);
-        window.on_delete_host(move |host_id| {
+        window.on_forget_host_key(move |host_id| {
             let Some(win) = win_weak.upgrade() else {
                 return;
             };
             let ctrl = controller.borrow();
-            match ctrl.delete_server(&HostId(host_id.to_string())) {
-                Ok(()) => {
-                    win.set_hosts_subview(0);
-                    sync_hosts_and_groups(
-                        &win,
-                        &ctrl,
-                        &terminal_adapter.borrow(),
-                        &ui_state.borrow(),
-                    );
-                    show_toast(&win, "Host deleted", 1);
-                }
+            let Ok(Some(host)) = ctrl.get_host(&HostId(host_id.to_string())) else {
+                return;
+            };
+            match ctrl.remove_known_host_endpoint(&host.hostname, host.port) {
+                Ok(()) => show_toast(
+                    &win,
+                    "Trusted key removed. The next connection asks to verify the new one.",
+                    1,
+                ),
                 Err(err) => show_toast(&win, &err.to_string(), 3),
             }
         });
@@ -610,31 +729,6 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
             }
         });
     }
-    {
-        let win_weak = window.as_weak();
-        let controller = Rc::clone(&controller);
-        let terminal_adapter = Rc::clone(&terminal_adapter);
-        let ui_state = Rc::clone(&ui_state);
-        window.on_delete_group(move |gid| {
-            let Some(win) = win_weak.upgrade() else {
-                return;
-            };
-            let ctrl = controller.borrow();
-            match ctrl.delete_server_group(&GroupId(gid.to_string())) {
-                Ok(()) => {
-                    win.set_groups_subview(0);
-                    sync_hosts_and_groups(
-                        &win,
-                        &ctrl,
-                        &terminal_adapter.borrow(),
-                        &ui_state.borrow(),
-                    );
-                    show_toast(&win, "Group deleted", 1);
-                }
-                Err(err) => show_toast(&win, &err.to_string(), 3),
-            }
-        });
-    }
 
     // ========================================================================
     // Keys: Generate, Import (File Picker or Paste), Copy Public, Delete
@@ -667,30 +761,31 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
             let Some(win) = win_weak.upgrade() else {
                 return;
             };
-            let ctrl = controller.borrow();
-            let Some(picker) = ctrl.services().document_picker.as_ref() else {
-                win.set_import_key_error("System file picker unavailable on this host".into());
+            let Some(picker) = controller.borrow().services().document_picker.clone() else {
+                win.set_import_key_error("The system file picker is not available".into());
                 return;
             };
-            match picker.pick_open(&DocumentFilter::ssh_key()) {
-                Ok(Some(doc)) => match String::from_utf8(doc.bytes) {
-                    Ok(text) => {
-                        if win.get_import_key_name().trim().is_empty() {
-                            win.set_import_key_name(doc.display_name.into());
+            run_in_background(
+                &win,
+                move || picker.pick_open(&DocumentFilter::ssh_key()),
+                |win, picked| match picked {
+                    Ok(Some(doc)) => match String::from_utf8(doc.bytes) {
+                        Ok(text) => {
+                            if win.get_import_key_name().trim().is_empty() {
+                                win.set_import_key_name(doc.display_name.into());
+                            }
+                            win.set_import_key_mode(guess_key_kind(&text));
+                            win.set_import_key_pem(text.into());
+                            win.set_import_key_error("".into());
                         }
-                        let looks_public = text.trim_start().starts_with("ssh-")
-                            || text.trim_start().starts_with("ecdsa-");
-                        win.set_import_key_public_only(looks_public);
-                        win.set_import_key_pem(text.into());
-                        win.set_import_key_error("".into());
-                    }
-                    Err(_) => {
-                        win.set_import_key_error("Selected file is not valid UTF-8 key text".into());
-                    }
+                        Err(_) => {
+                            win.set_import_key_error("The file is not a text key file".into());
+                        }
+                    },
+                    Ok(None) => {}
+                    Err(err) => win.set_import_key_error(err.to_string().into()),
                 },
-                Ok(None) => {}
-                Err(err) => win.set_import_key_error(err.to_string().into()),
-            }
+            );
         });
     }
     {
@@ -740,13 +835,18 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
             let material = win.get_import_key_pem().to_string();
             let pass_text = win.get_import_key_passphrase().to_string();
             let ctrl = controller.borrow();
-            let res = if win.get_import_key_public_only() {
-                ctrl.import_public_key(ImportPublicKeyRequest {
+            let res = match win.get_import_key_mode() {
+                KEY_KIND_PUBLIC => ctrl.import_public_key(ImportPublicKeyRequest {
                     label: name,
                     public_key_openssh: material,
-                })
-            } else {
-                ctrl.import_private_key(ImportKeyRequest {
+                }),
+                KEY_KIND_BACKUP => ctrl.import_key_encrypted_backup(ImportEncryptedBackupRequest {
+                    armored_backup: material,
+                    backup_passphrase: SecretBytes::from_string(pass_text),
+                    key_passphrase: None,
+                    label_override: (!name.trim().is_empty()).then_some(name),
+                }),
+                _ => ctrl.import_private_key(ImportKeyRequest {
                     label: name,
                     private_key_material: SecretBytes::from_string(material),
                     passphrase: if pass_text.is_empty() {
@@ -754,10 +854,11 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
                     } else {
                         Some(SecretBytes::from_string(pass_text))
                     },
-                })
+                }),
             };
             match res {
                 Ok(meta) => {
+                    win.set_import_key_name("".into());
                     win.set_import_key_pem("".into());
                     win.set_import_key_passphrase("".into());
                     win.set_import_key_error("".into());
@@ -785,23 +886,6 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
                             Err(err) => show_toast(&win, &format!("Clipboard error: {err}"), 3),
                         }
                     }
-                }
-                Err(err) => show_toast(&win, &err.to_string(), 3),
-            }
-        });
-    }
-    {
-        let win_weak = window.as_weak();
-        let controller = Rc::clone(&controller);
-        window.on_delete_key(move |key_id| {
-            let Some(win) = win_weak.upgrade() else {
-                return;
-            };
-            let ctrl = controller.borrow();
-            match ctrl.delete_ssh_key(&SshKeyId(key_id.to_string())) {
-                Ok(()) => {
-                    sync_keys(&win, &ctrl);
-                    show_toast(&win, "SSH key deleted", 1);
                 }
                 Err(err) => show_toast(&win, &err.to_string(), 3),
             }
@@ -1102,7 +1186,8 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
                 .prepare_for_new_session(&mut adapter.manager)
             {
                 win.set_qc_error(
-                    "Maximum concurrent mobile sessions reached; close an existing tab first".into(),
+                    "Maximum concurrent mobile sessions reached; close an existing tab first"
+                        .into(),
                 );
                 return;
             }
@@ -1160,9 +1245,10 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
                 win.set_auth_prompt_error("Credential cannot be empty".into());
                 return;
             }
-            let (host_id, mode, key_id) = {
+            let (purpose, host_id, mode, key_id) = {
                 let st = ui_state.borrow();
                 (
+                    st.pending_auth_purpose,
                     st.pending_auth_host_id.clone(),
                     st.pending_auth_mode,
                     st.pending_auth_key_id.clone(),
@@ -1191,6 +1277,11 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
             };
             win.set_auth_prompt_secret("".into());
             win.set_auth_prompt_open(false);
+            if purpose == AuthPurpose::Sftp {
+                drop(ctrl);
+                with_shell(|shell| sftp::connect_host(&win, shell, &host_id, Some(creds)));
+                return;
+            }
             connect_saved_host(
                 &win,
                 &host_id,
@@ -1346,12 +1437,18 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
     {
         let win_weak = window.as_weak();
         let controller = Rc::clone(&controller);
-        let backup_state = Rc::clone(&backup_state);
         window.on_pick_import_backup(move || {
             if let Some(win) = win_weak.upgrade() {
-                backup_state
-                    .borrow_mut()
-                    .pick_import_archive(&controller.borrow(), &win);
+                MobileBackupState::pick_import_archive(&controller.borrow(), &win);
+            }
+        });
+    }
+    {
+        let win_weak = window.as_weak();
+        let controller = Rc::clone(&controller);
+        window.on_import_ssh_config(move || {
+            if let Some(win) = win_weak.upgrade() {
+                backup_adapter::import_ssh_config(&controller.borrow(), &win);
             }
         });
     }
@@ -1419,7 +1516,10 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
     unregister_runtime_event_sink();
     unregister_ui_lifecycle_handler();
     unregister_ui_terminal_adapter();
+    sftp::shut_down();
     terminal_adapter.borrow_mut().manager.close_all();
+    bundle.device.set_active_sessions(0);
+    shell::uninstall();
 
     run_result?;
     Ok(())
@@ -1459,11 +1559,13 @@ fn connect_saved_host(
             size,
             Some(notifier),
         ) {
-            Ok(_) => {
+            Ok(tab) => {
+                let session = Arc::clone(tab.ssh_session());
                 let _ = controller.record_host_connected(host_id);
                 window.set_active_section(3);
                 lifecycle.set_terminal_visible(true, &terminal_adapter.manager);
                 terminal_adapter.sync_ui(window, true);
+                auto_forward_later(window, session, host_id.clone());
                 return;
             }
             Err(err) => {
@@ -1502,6 +1604,7 @@ fn connect_saved_host(
             let host_id_done = prepared.host.id.clone();
             match prepared.create_session(ssh_mgr) {
                 Ok((_, ssh_session)) => {
+                    let session = Arc::clone(&ssh_session);
                     terminal_adapter.manager.attach_ssh_session(
                         ssh_session,
                         ssh_mgr.runtime(),
@@ -1513,51 +1616,140 @@ fn connect_saved_host(
                     window.set_active_section(3);
                     lifecycle.set_terminal_visible(true, &terminal_adapter.manager);
                     terminal_adapter.sync_ui(window, true);
+                    auto_forward_later(window, session, host_id_done);
                 }
                 Err(err) => show_toast(window, &format!("SSH session error: {err}"), 3),
             }
         }
-        ConnectPreparation::NeedsCredentials { host, reason } => match reason {
-            CredentialPromptReason::SecretStoreLocked => {
-                window.set_unlock_vault_error("".into());
-                window.set_unlock_vault_open(true);
+        ConnectPreparation::NeedsCredentials { host, reason } => {
+            prompt_for_credentials(window, ui_state, &host, reason, AuthPurpose::Terminal);
+        }
+    }
+}
+
+/// Starts automatic tunnels after the caller has released the shared state.
+fn auto_forward_later(window: &MobileWindow, session: Arc<SshSession>, host_id: HostId) {
+    let _ = window.as_weak().upgrade_in_event_loop(move |win| {
+        with_shell(|shell| profiles::start_auto_forwards(&win, shell, session, &host_id));
+    });
+}
+
+/// Asks for what is missing to connect to `host`, and then opens it for `purpose`.
+fn prompt_for_credentials(
+    window: &MobileWindow,
+    ui_state: &mut MobileUiState,
+    host: &SshHost,
+    reason: CredentialPromptReason,
+    purpose: AuthPurpose,
+) {
+    let (mode, key_id) = match reason {
+        CredentialPromptReason::SecretStoreLocked => {
+            window.set_unlock_vault_error("".into());
+            window.set_unlock_vault_open(true);
+            return;
+        }
+        CredentialPromptReason::KeyMissing => {
+            let message = "This host has no SSH key. Edit the host to choose one.";
+            show_toast(window, message, 2);
+            return;
+        }
+        CredentialPromptReason::PasswordRequired => (0, None),
+        CredentialPromptReason::KeyPassphraseRequired { key_id, .. } => (1, Some(key_id)),
+    };
+    ui_state.pending_auth_purpose = purpose;
+    ui_state.pending_auth_host_id = Some(host.id.clone());
+    ui_state.pending_auth_mode = mode;
+    ui_state.pending_auth_key_id = key_id;
+    window.set_auth_prompt_server(host.name.clone().into());
+    window.set_auth_prompt_endpoint(
+        format!("{}@{}:{}", host.username, host.hostname, host.port).into(),
+    );
+    window.set_auth_prompt_mode(mode);
+    window.set_auth_prompt_secret("".into());
+    window.set_auth_prompt_save(false);
+    window.set_auth_prompt_error("".into());
+    window.set_auth_prompt_open(true);
+}
+
+/// Deletes an item after the user confirmed it in the `ConfirmUi` sheet.
+fn delete_confirmed(window: &MobileWindow, kind: &str, id: &str) {
+    match kind {
+        "snippet" => return snippets::delete(window, id),
+        "rule" => return profiles::delete_rule(window, id),
+        _ => {}
+    }
+    with_shell(|shell| {
+        let result = {
+            let ctrl = shell.controller.borrow();
+            match kind {
+                "host" => ctrl.delete_server(&HostId(id.to_owned())),
+                "group" => ctrl.delete_server_group(&GroupId(id.to_owned())),
+                "key" => ctrl.delete_ssh_key(&SshKeyId(id.to_owned())),
+                _ => return,
             }
-            CredentialPromptReason::KeyMissing => {
-                show_toast(
-                    window,
-                    "No SSH key assigned to this host; edit host or generate a key first",
-                    2,
-                );
+        };
+        if let Err(err) = result {
+            show_toast(window, &err.to_string(), 3);
+            return;
+        }
+        let message = match kind {
+            "host" => {
+                window.set_hosts_subview(0);
+                "Host deleted"
             }
-            CredentialPromptReason::PasswordRequired => {
-                ui_state.pending_auth_host_id = Some(host.id.clone());
-                ui_state.pending_auth_mode = 0;
-                ui_state.pending_auth_key_id = None;
-                window.set_auth_prompt_server(host.name.into());
-                window.set_auth_prompt_endpoint(
-                    format!("{}@{}:{}", host.username, host.hostname, host.port).into(),
-                );
-                window.set_auth_prompt_mode(0);
-                window.set_auth_prompt_secret("".into());
-                window.set_auth_prompt_save(false);
-                window.set_auth_prompt_error("".into());
-                window.set_auth_prompt_open(true);
+            "group" => {
+                window.set_groups_subview(0);
+                let mut state = shell.ui_state.borrow_mut();
+                if state.group_filter_id == id {
+                    state.group_filter_id.clear();
+                    state.group_filter_name.clear();
+                }
+                "Group deleted"
             }
-            CredentialPromptReason::KeyPassphraseRequired { key_id, .. } => {
-                ui_state.pending_auth_host_id = Some(host.id.clone());
-                ui_state.pending_auth_mode = 1;
-                ui_state.pending_auth_key_id = Some(key_id);
-                window.set_auth_prompt_server(host.name.into());
-                window.set_auth_prompt_endpoint(
-                    format!("{}@{}:{}", host.username, host.hostname, host.port).into(),
-                );
-                window.set_auth_prompt_mode(1);
-                window.set_auth_prompt_secret("".into());
-                window.set_auth_prompt_save(false);
-                window.set_auth_prompt_error("".into());
-                window.set_auth_prompt_open(true);
+            _ => {
+                window.set_keys_subview(0);
+                "Key deleted"
             }
-        },
+        };
+        sync_shell(window, shell);
+        show_toast(window, message, 1);
+    });
+}
+
+/// Loads a backup that another app opened in Terbax, if there is one.
+fn open_document(window: &MobileWindow) {
+    with_shell(|shell| {
+        if let Some(doc) = shell.device.take_opened_document() {
+            window.invoke_select_section(SECTION_SETTINGS);
+            shell
+                .backup
+                .borrow_mut()
+                .load_archive(&shell.controller.borrow(), window, doc);
+            show_toast(
+                window,
+                "Backup opened. Enter its password under Restore.",
+                0,
+            );
+        }
+    });
+}
+
+const KEY_KIND_PRIVATE: i32 = 0;
+const KEY_KIND_PUBLIC: i32 = 1;
+const KEY_KIND_BACKUP: i32 = 2;
+
+/// Chooses the import mode for the text of a key file.
+fn guess_key_kind(text: &str) -> i32 {
+    let text = text.trim_start();
+    if text.starts_with(ssh_keys::BACKUP_ARMOR_BEGIN) {
+        KEY_KIND_BACKUP
+    } else if ["ssh-", "ecdsa-", "sk-"]
+        .iter()
+        .any(|p| text.starts_with(p))
+    {
+        KEY_KIND_PUBLIC
+    } else {
+        KEY_KIND_PRIVATE
     }
 }
 
@@ -1572,11 +1764,8 @@ fn handle_runtime_event(
     let vault = controller.services().encrypted_vault.as_deref();
     match event {
         MobileRuntimeEvent::Lifecycle(state) => {
-            let report = lifecycle.handle_lifecycle_change(
-                state,
-                &mut terminal_adapter.manager,
-                vault,
-            );
+            let report =
+                lifecycle.handle_lifecycle_change(state, &mut terminal_adapter.manager, vault);
             if let Some(notice) = report.user_notice {
                 show_toast(window, &notice, 2);
             }
@@ -1606,7 +1795,20 @@ fn handle_runtime_event(
             terminal_adapter.input.set_keyboard_metrics(kb);
             window.set_native_keyboard_height(if kb.visible { kb.height_dp } else { 0.0 });
         }
+        // Handled by the caller.
+        MobileRuntimeEvent::BackPressed | MobileRuntimeEvent::DocumentOpened => {}
     }
+}
+
+/// [`sync_all_views`] for page modules. Nothing in `shell` may be borrowed.
+fn sync_shell(window: &MobileWindow, shell: &Shell) {
+    sync_all_views(
+        window,
+        &shell.controller.borrow(),
+        &mut shell.terminals.borrow_mut(),
+        &shell.ui_state.borrow(),
+        &shell.lifecycle.borrow(),
+    );
 }
 
 fn sync_all_views(
@@ -1617,7 +1819,9 @@ fn sync_all_views(
     lifecycle: &MobileLifecycleCoordinator,
 ) {
     if let Ok(snap) = controller.snapshot() {
-        window.set_app_version(snap.app_version.into());
+        let version = updater::current_version()
+            .map_or_else(|| snap.app_version.to_string(), |v| v.to_string());
+        window.set_app_version(version.into());
         window.set_platform_label(snap.platform_label.into());
         window.set_secret_store_label(snap.secret_store_label.into());
         window.set_secret_store_available(snap.secret_store_available);
@@ -1687,7 +1891,11 @@ fn sync_hosts_and_groups(
 
     let mut filtered = controller.search_hosts(&query).unwrap_or_default();
     if ui_state.filter_mode == 2 {
-        filtered.retain(|h| host_status.get(&h.id).is_some_and(|(c, _)| *c == 1 || *c == 2));
+        filtered.retain(|h| {
+            host_status
+                .get(&h.id)
+                .is_some_and(|(c, _)| *c == 1 || *c == 2)
+        });
     }
 
     let host_items: Vec<MobileHostItem> = filtered
@@ -1749,7 +1957,10 @@ fn sync_hosts_and_groups(
     let group_items: Vec<MobileGroupItem> = groups
         .iter()
         .map(|g| {
-            let (total, online) = per_group_counts.get(g.id.0.as_str()).copied().unwrap_or((0, 0));
+            let (total, online) = per_group_counts
+                .get(g.id.0.as_str())
+                .copied()
+                .unwrap_or((0, 0));
             MobileGroupItem {
                 id: g.id.0.clone().into(),
                 name: g.name.clone().into(),
@@ -1821,6 +2032,7 @@ fn show_toast(window: &MobileWindow, message: &str, kind: i32) {
     window.set_toast_message(message.into());
     window.set_toast_kind(kind);
     window.set_toast_visible(true);
+    window.set_toast_serial(window.get_toast_serial().wrapping_add(1));
 }
 
 const fn auth_method_to_code(method: AuthenticationMethod) -> i32 {
@@ -1883,10 +2095,10 @@ fn dispatch_ui_lifecycle_event(window: &MobileWindow, event: MobileRuntimeEvent)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use platform::{AndroidPlatformPaths, IosPlatformPaths};
+    use platform::AndroidPlatformPaths;
 
     #[test]
-    fn mobile_platform_bundle_constructs_for_android_and_ios_paths() {
+    fn mobile_platform_bundle_constructs_for_android_paths() {
         let tmp = std::env::temp_dir().join("terbax-mobile-unit-test");
         let android_ctx = AndroidPlatformPaths::new(tmp.join("files"), tmp.join("cache"))
             .resolve_context("terbax")
@@ -1894,11 +2106,16 @@ mod tests {
         let android_bundle = MobilePlatformBundle::minimal(android_ctx);
         assert!(android_bundle.platform_context.kind().is_mobile());
         assert!(!android_bundle.share_service.is_supported());
+    }
 
-        let ios_ctx = IosPlatformPaths::from_container(tmp.join("ios"))
-            .resolve_context("terbax")
-            .expect("ios ctx");
-        let ios_bundle = MobilePlatformBundle::minimal(ios_ctx);
-        assert!(ios_bundle.platform_context.kind().is_mobile());
+    #[test]
+    fn key_files_are_recognized() {
+        let backup = format!("\n{}\nabc", ssh_keys::BACKUP_ARMOR_BEGIN);
+        assert_eq!(guess_key_kind(&backup), KEY_KIND_BACKUP);
+        assert_eq!(guess_key_kind("ssh-ed25519 AAAA me"), KEY_KIND_PUBLIC);
+        assert_eq!(
+            guess_key_kind("-----BEGIN OPENSSH PRIVATE KEY-----"),
+            KEY_KIND_PRIVATE
+        );
     }
 }

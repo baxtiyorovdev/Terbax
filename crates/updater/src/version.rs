@@ -5,7 +5,8 @@ use std::fmt;
 
 const MAX_TAG_LEN: usize = 64;
 
-/// A parsed release tag: `v0.1.0-build.14`, `v1.0.0` or `v1.0.0-rc.1`.
+/// A parsed release tag: `v0.1.1` or `v1.0.0-rc.1`. Releases before `v0.1.1` were
+/// numbered `v0.1.0-build.14`, and copies of them still have to be updated.
 ///
 /// The original tag is kept because it is part of every release file name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +64,7 @@ impl ReleaseVersion {
         })
     }
 
-    /// The tag exactly as published, e.g. `v0.1.0-build.14`.
+    /// The tag exactly as published, e.g. `v0.1.1`.
     #[must_use]
     pub fn tag(&self) -> &str {
         &self.tag
@@ -111,6 +112,9 @@ mod tests {
         assert!(newer("v0.10.0", "v0.9.0"));
         assert!(newer("v1.0.0", "v1.0.0-rc.2"));
         assert!(newer("v1.0.0-build.20", "v1.0.0"));
+        // Copies numbered the old way move on to plain versions.
+        assert!(newer("v0.1.1", "v0.1.0-build.14"));
+        assert!(newer("v0.1.10", "v0.1.9"));
         assert!(!newer("v0.1.0-build.14", "v0.1.0-build.14"));
         assert!(!newer("v0.1.0-build.13", "v0.1.0-build.14"));
     }

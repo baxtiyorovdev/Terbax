@@ -28,7 +28,6 @@
 | **Ubuntu, Debian** | glibc 2.35+ | `linux-amd64.deb` или `linux-arm64.deb` |
 | **Другой Linux** | glibc 2.35+ | `linux-x64.AppImage` или `linux-arm64.AppImage`. Есть и `.tar.gz` |
 | **Android** | Android 8.0+ | `android.apk` |
-| **iOS** | iOS 15+ | `ios-unsigned.ipa`, его нужно подписать самостоятельно |
 
 На Windows, macOS и Linux Terbax при запуске ищет новую версию и предлагает её установить.
 Проверить можно и вручную: **Settings → About**.
@@ -68,13 +67,6 @@ chmod +x terbax-*.AppImage && ./terbax-*.AppImage
 </details>
 
 <details>
-<summary><b>iOS</b>: установка неподписанного пакета</summary>
-
-Подпишите `.ipa` своим Apple ID через AltStore, Sideloadly или похожую программу.
-С бесплатным Apple ID подпись нужно обновлять каждые 7 дней.
-</details>
-
-<details>
 <summary><b>Проверка скачанного файла</b></summary>
 
 Скачайте из того же релиза `SHA256SUMS.txt`, `SHA256SUMS.txt.asc` и `terbax-release-key.asc`:
@@ -100,8 +92,9 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 | **Профили** | Тайм-аут, keepalive, способ входа, переменные окружения и сжатие для каждого сервера |
 | **Бэкап** | Один зашифрованный файл `.sshx`; при восстановлении есть предпросмотр и разбор конфликтов |
 
-Приложения для Android и iOS используют то же SSH-ядро. В них есть сенсорный интерфейс с хостами, группами,
-ключами и терминалом, а также импорт и экспорт `.sshx`. Подробнее в [руководстве по мобильным версиям](docs/MOBILE.md).
+Приложение для Android использует то же SSH-ядро. В нём есть все эти функции, кроме `ProxyCommand`, с
+сенсорным интерфейсом. Сеансы, туннели и передачи файлов продолжаются в фоне, а новые версии ставятся прямо
+из приложения. Подробнее в [руководстве по Android](docs/MOBILE.md).
 
 <table>
 <tr>
@@ -117,7 +110,7 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 ## Безопасность
 
 - **Приватные ключи не попадают в базу данных.** Они лежат в Диспетчере учётных данных Windows, Связке ключей
-  macOS или iOS, Secret Service в Linux или Android Keystore.
+  macOS, Secret Service в Linux или Android Keystore.
 - **Открытым текстом секреты не сохраняются.** Если системного хранилища нет, Terbax просит создать своё,
   зашифрованное XChaCha20-Poly1305 с Argon2id.
 - **Ключи серверов проверяются.** При первом подключении виден отпечаток, а изменившийся ключ блокирует соединение.
@@ -142,7 +135,7 @@ cd Terbax
 cargo run --release -p terbax-desktop
 ```
 
-Сборка для Android и iOS описана в [руководстве по мобильным версиям](docs/MOBILE.md).
+Сборка для Android описана в [руководстве по Android](docs/MOBILE.md).
 
 ### Проверка изменений
 
@@ -157,7 +150,7 @@ cargo test --workspace
 ```text
 apps/
   desktop/        Приложение для компьютера (Slint)
-  mobile/         Приложение для Android и iOS (Slint, Gradle, Xcode)
+  mobile/         Приложение для Android (Slint, Kotlin, Gradle)
 crates/
   app-core/       Логика приложения, не зависит от интерфейса
   ssh-core/       SSH-сессии, проверка ключей серверов, jump-хосты, проброс портов
@@ -178,7 +171,7 @@ packaging/        Установщики и подпись
 
 - [Архитектура](ARCHITECTURE.md): как связаны модули
 - [Безопасность](SECURITY.md): криптография, хранение ключей, ограничения
-- [Мобильные версии](docs/MOBILE.md): сборка и установка на Android и iOS
+- [Android](docs/MOBILE.md): возможности, сборка и подпись
 - [Формат бэкапа](docs/BACKUP_FORMAT.md): устройство файла `.sshx`
 - [Упаковка](packaging/README.md): установщики и подпись кода
 - [Сайт](website/README.md): запуск и публикация лендинга
