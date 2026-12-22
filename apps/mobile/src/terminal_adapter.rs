@@ -322,6 +322,7 @@ impl MobileTerminalAdapter {
     /// word still being composed.
     pub fn handle_soft_input(&mut self, window: &MobileWindow, text: &str, preedit: &str) {
         let delta = self.soft_input.update(text, preedit);
+        eprintln!("SOFT {text:?} {preedit:?} -> {delta:?}");
         if let Some(active) = self.manager.active_session() {
             for _ in 0..delta.backspaces {
                 active.send_bytes(self.input.encode_soft_backspace(&active));

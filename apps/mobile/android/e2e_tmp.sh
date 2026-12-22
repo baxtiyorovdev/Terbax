@@ -68,13 +68,19 @@ adb shell input keyevent KEYCODE_BACK; sleep 1
 bot 39 24 2; top 150 96 3; shot search-focus
 key 55 577; key 91 577; key 127 577; key 200 655; key 55 577; key 55 577; shot search-typed
 top 60 96 1; key 127 577; shot search-middle
+top 60 96 1; key 91 577; key 91 577; key 355 499; sleep 1; shot search-enter
+echo "== compose in a form"
+adb shell input keyevent KEYCODE_BACK; sleep 1; bot 273 39 2; top 305 30 2
+top 195 119 3; key 55 577; key 91 577; key 127 577; sleep 1; shot snip-name
+adb shell input keyevent KEYCODE_BACK; sleep 1; top 195 210 3; key 55 577; key 55 577; sleep 1; shot snip-cmd
+top 305 30 3; shot snip-saved
 adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell settings put secure show_ime_with_hard_keyboard 0
 echo "== files"
 rm -f $R/typed $R/after
 top 5 5 0; bot 117 39 2; shot files; top 195 128 4; shot listing
-top 368 198 2; shot sheet; bot 195 244 5; shot downloaded
-adb shell ls -laR /sdcard/Download; ok "download" 'adb shell cat /sdcard/Download/Terbax/hello.txt | grep hi-there'
-top 368 138 2; bot 195 244 5; shot folder; ok "folder download" 'adb shell cat /sdcard/Download/Terbax/a-dir/inner.txt | grep inner'
+top 368 258 2; shot sheet; bot 195 244 5; shot downloaded
+ok "download" 'adb shell cat /sdcard/Download/Terbax/hello.txt | grep hi-there'
+top 368 198 2; bot 195 244 5; shot folder; ok "folder download" 'adb shell cat /sdcard/Download/Terbax/a-dir/inner.txt | grep inner'
 adb shell ls -laR /sdcard/Download
 rm -f $R/hello.txt
 bot 92 92 2; bot 195 100 5; shot picker; focus
@@ -90,7 +96,7 @@ bot 195 39 2; shot terminal2
 for _ in 1 2 3; do adb shell input keyevent KEYCODE_BACK; sleep 1; done; shot after-back; focus
 ok "service survives back" 'adb shell dumpsys activity services dev.terbax.mobile | grep "isForeground=true"'
 adb shell am start -W -n $PKG/.MainActivity; sleep 2; shot home
-bot 195 39 2; top 148 24 3; shot closed
+bot 195 39 2; top 91 26 3; shot closed
 ok "service stops" '! adb shell dumpsys activity services dev.terbax.mobile | grep "isForeground=true"'
 bot 351 39; top 195 326 2; shot settings
 adb logcat -d > "$OUT/logcat.txt"; adb logcat -d -b crash | grep -A25 "Process: dev.terbax" | head -60

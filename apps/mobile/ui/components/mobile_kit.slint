@@ -328,6 +328,7 @@ export component MobileTextField inherits VerticalLayout {
                     }
                 }
                 edited => {
+                    debug("FIELD", self.text, self.preedit-text);
                     if (!root.multiline && TextTools.one-line(self.text) != self.text) {
                         self.text = TextTools.one-line(self.text);
                         root.edited(self.text);
