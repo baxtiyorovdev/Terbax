@@ -2,7 +2,6 @@
 //!
 //! Supported platform providers:
 //! - Windows: Windows Credential Manager (`windows-native-keyring-store`)
-//! - macOS: macOS Keychain (`apple-native-keyring-store` with `keychain` feature)
 //! - Linux: FreeDesktop Secret Service over D-Bus (`zbus-secret-service-keyring-store`)
 //! - Android: Android Keystore + Encrypted SharedPreferences (`android-native-keyring-store`,
 //!   requires Android `ndk-context` initialization by the host activity)
@@ -23,8 +22,6 @@ use zeroize::Zeroize;
 pub enum SecretStoreBackend {
     /// Windows Credential Manager (Win32 `CredWriteW`/`CredReadW`).
     WindowsCredentialManager,
-    /// macOS Keychain (Security Framework).
-    MacOsKeychain,
     /// Linux FreeDesktop Secret Service (D-Bus: GNOME Keyring, KWallet, etc.).
     LinuxSecretService,
     /// Android Keystore backed credential store.
@@ -41,7 +38,6 @@ impl SecretStoreBackend {
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::WindowsCredentialManager => "Windows Credential Manager",
-            Self::MacOsKeychain => "macOS Keychain",
             Self::LinuxSecretService => "Linux Secret Service",
             Self::AndroidKeystore => "Android Keystore",
             Self::EncryptedFileVault => "Encrypted File Vault (Passphrase)",
@@ -54,10 +50,7 @@ impl SecretStoreBackend {
     pub const fn is_os_native(self) -> bool {
         matches!(
             self,
-            Self::WindowsCredentialManager
-                | Self::MacOsKeychain
-                | Self::LinuxSecretService
-                | Self::AndroidKeystore
+            Self::WindowsCredentialManager | Self::LinuxSecretService | Self::AndroidKeystore
         )
     }
 }
@@ -373,99 +366,6 @@ mod windows_store {
 pub use windows_store::WindowsCredentialManagerStore;
 
 // ============================================================================
-// macOS Keychain Provider
-// ============================================================================
-
-#[cfg(target_os = "macos")]
-mod macos_store {
-    use super::{
-        PlatformError, SecretStoreBackend, SecureSecretStore, map_keyring_error,
-        validate_secret_locator,
-    };
-    use crypto::SecretBytes;
-    use keyring_core::api::CredentialStoreApi;
-    use std::fmt;
-    use std::sync::Arc;
-
-    /// [`SecureSecretStore`] backed by the macOS Keychain (Security Framework).
-    pub struct MacOsKeychainStore {
-        store: Arc<apple_native_keyring_store::keychain::Store>,
-    }
-
-    impl fmt::Debug for MacOsKeychainStore {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.debug_struct("MacOsKeychainStore")
-                .field("backend", &SecretStoreBackend::MacOsKeychain)
-                .finish()
-        }
-    }
-
-    impl MacOsKeychainStore {
-        /// Connects to the user's macOS Keychain.
-        pub fn new() -> Result<Self, PlatformError> {
-            let store = apple_native_keyring_store::keychain::Store::new().map_err(|err| {
-                PlatformError::SecretStoreUnavailable(format!("macOS Keychain unavailable: {err}"))
-            })?;
-            Ok(Self { store })
-        }
-    }
-
-    impl SecureSecretStore for MacOsKeychainStore {
-        fn backend(&self) -> SecretStoreBackend {
-            SecretStoreBackend::MacOsKeychain
-        }
-
-        fn set_secret(
-            &self,
-            service: &str,
-            account: &str,
-            secret: &SecretBytes,
-        ) -> Result<(), PlatformError> {
-            validate_secret_locator(service, account)?;
-            let entry = self
-                .store
-                .build(service, account, None)
-                .map_err(map_keyring_error)?;
-            entry
-                .set_secret(secret.as_slice())
-                .map_err(map_keyring_error)
-        }
-
-        fn get_secret(
-            &self,
-            service: &str,
-            account: &str,
-        ) -> Result<Option<SecretBytes>, PlatformError> {
-            validate_secret_locator(service, account)?;
-            let entry = self
-                .store
-                .build(service, account, None)
-                .map_err(map_keyring_error)?;
-            match entry.get_secret() {
-                Ok(bytes) => Ok(Some(SecretBytes::new(bytes))),
-                Err(keyring_core::Error::NoEntry) => Ok(None),
-                Err(err) => Err(map_keyring_error(err)),
-            }
-        }
-
-        fn delete_secret(&self, service: &str, account: &str) -> Result<(), PlatformError> {
-            validate_secret_locator(service, account)?;
-            let entry = self
-                .store
-                .build(service, account, None)
-                .map_err(map_keyring_error)?;
-            match entry.delete_credential() {
-                Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-                Err(err) => Err(map_keyring_error(err)),
-            }
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub use macos_store::MacOsKeychainStore;
-
-// ============================================================================
 // Linux Secret Service Provider
 // ============================================================================
 
@@ -681,10 +581,6 @@ pub fn platform_secure_secret_store() -> Result<Arc<dyn SecureSecretStore>, Plat
     {
         Ok(Arc::new(WindowsCredentialManagerStore::new()?))
     }
-    #[cfg(target_os = "macos")]
-    {
-        Ok(Arc::new(MacOsKeychainStore::new()?))
-    }
     #[cfg(target_os = "linux")]
     {
         Ok(Arc::new(LinuxSecretServiceStore::new()?))
@@ -693,12 +589,7 @@ pub fn platform_secure_secret_store() -> Result<Arc<dyn SecureSecretStore>, Plat
     {
         Ok(Arc::new(AndroidKeystoreStore::new()?))
     }
-    #[cfg(not(any(
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "android"
-    )))]
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
     {
         Err(PlatformError::SecretStoreUnavailable(
             "no native OS secure credential store is implemented for this target platform; \

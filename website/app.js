@@ -1,13 +1,11 @@
 {
   const REPO = 'baxtiyorovdev/Terbax';
-  const OS_NAMES = { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android' };
+  const OS_NAMES = { windows: 'Windows', linux: 'Linux', android: 'Android' };
 
   // Release files by the end of their name. The first entry for an OS and architecture is the default.
   const FILES = [
     ['windows', 'x64', 'msi', 'windows-x64.msi'], ['windows', 'arm64', 'msi', 'windows-arm64.msi'],
     ['windows', 'x64', 'zip', 'windows-x64.zip'], ['windows', 'arm64', 'zip', 'windows-arm64.zip'],
-    ['macos', 'arm64', 'dmg', 'macos-arm64.dmg'], ['macos', 'x64', 'dmg', 'macos-x64.dmg'],
-    ['macos', 'arm64', 'macgz', 'macos-arm64.tar.gz'], ['macos', 'x64', 'macgz', 'macos-x64.tar.gz'],
     ['linux', 'x64', 'appimage', 'linux-x64.AppImage'], ['linux', 'arm64', 'appimage', 'linux-arm64.AppImage'],
     ['linux', 'x64', 'deb', 'linux-amd64.deb'], ['linux', 'arm64', 'deb', 'linux-arm64.deb'],
     ['linux', 'x64', 'targz', 'linux-x64.tar.gz'], ['linux', 'arm64', 'targz', 'linux-arm64.tar.gz'],
@@ -19,7 +17,6 @@
     tag: 'v0.1.0-build.14', date: null,
     sizes: {
       'windows-x64.msi': 14966784, 'windows-arm64.msi': 13746176, 'windows-x64.zip': 19162170, 'windows-arm64.zip': 17736658,
-      'macos-arm64.dmg': 17675147, 'macos-x64.dmg': 19503062, 'macos-arm64.tar.gz': 16284167, 'macos-x64.tar.gz': 17920933,
       'linux-x64.AppImage': 20048376, 'linux-arm64.AppImage': 19163656, 'linux-amd64.deb': 15918158, 'linux-arm64.deb': 15193770,
       'linux-x64.tar.gz': 21289497, 'linux-arm64.tar.gz': 20238195, 'android.apk': 81776553,
     },
@@ -70,7 +67,7 @@
   const t = () => UI[lang];
   const mb = (bytes) => `${new Intl.NumberFormat(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(bytes / 1048576)} ${t().mb}`;
   const archName = (f) => t().arch[`${f.os}-${f.arch}`] || t().arch[f.arch];
-  const ext = (f) => ({ msi: '.msi', zip: '.zip', dmg: '.dmg', targz: '.tar.gz', macgz: '.tar.gz', deb: '.deb', appimage: '.AppImage', apk: '.apk' })[f.kind];
+  const ext = (f) => ({ msi: '.msi', zip: '.zip', targz: '.tar.gz', deb: '.deb', appimage: '.AppImage', apk: '.apk' })[f.kind];
 
   function best(os, arch) {
     const fits = release.files.filter((f) => f.os === os && f.arch === arch);
@@ -99,14 +96,14 @@
       main.href = '#download';
       $('#get-label').textContent = t().pick;
       $('#get-meta').textContent = '';
-      $('#detected').textContent = t().unknown;
+      $('#detected').textContent = me.sure ? t().none : t().unknown;
       return;
     }
     main.href = file.url;
     $('#get-label').textContent = t().get(OS_NAMES[me.os]);
     $('#get-meta').textContent = `${ext(file)}, ${mb(file.size)}`;
     const system = me.os === 'android' ? OS_NAMES[me.os] : `${OS_NAMES[me.os]}, ${archName(file)}`;
-    $('#detected').textContent = me.os === 'macos' && !me.sure ? t().macGuess : t().detected(system);
+    $('#detected').textContent = t().detected(system);
     const other = best(me.os, me.arch === 'x64' ? 'arm64' : 'x64');
     if (other && other !== file && !me.sure) {
       alt.hidden = false;
@@ -188,17 +185,9 @@
     });
   });
 
-  function gpuName() {
-    try {
-      const gl = document.createElement('canvas').getContext('webgl');
-      const info = gl && gl.getExtension('WEBGL_debug_renderer_info');
-      return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
-    } catch { return ''; }
-  }
-
   async function findPlatform() {
     const nav = navigator;
-    const input = { ua: nav.userAgent, platform: nav.platform, touchPoints: nav.maxTouchPoints };
+    const input = { ua: nav.userAgent, platform: nav.platform };
     const apply = (found) => {
       me = found;
       if (me.os && !picked) tab = me.os;
@@ -207,8 +196,7 @@
     apply(detectPlatform(input));
     let hints = null;
     try { hints = await nav.userAgentData.getHighEntropyValues(['architecture', 'bitness']); } catch { /* not Chromium */ }
-    const gpu = me.os === 'macos' && !(hints && hints.architecture) ? gpuName() : '';
-    if (hints || gpu) apply(detectPlatform({ ...input, hints, gpu }));
+    if (hints) apply(detectPlatform({ ...input, hints }));
   }
 
   async function findRelease() {

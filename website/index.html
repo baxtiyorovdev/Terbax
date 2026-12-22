@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Terbax: SSH client for desktop and phone</title>
-<meta name="description" content="Free, open-source SSH client with a terminal, SFTP, key manager and port forwarding. For Windows, macOS, Linux and Android.">
+<meta name="description" content="Free, open-source SSH client with a terminal, SFTP, key manager and port forwarding. For Windows, Linux and Android.">
 <meta name="theme-color" content="#F2C94C">
 <meta name="color-scheme" content="dark">
 <meta property="og:title" content="Terbax">
@@ -99,7 +99,6 @@
     </div>
     <div class="tabs" role="tablist" aria-label="Operating system">
       <button type="button" role="tab" id="tab-windows" aria-controls="panel" data-os="windows">Windows</button>
-      <button type="button" role="tab" id="tab-macos" aria-controls="panel" data-os="macos">macOS</button>
       <button type="button" role="tab" id="tab-linux" aria-controls="panel" data-os="linux">Linux</button>
       <button type="button" role="tab" id="tab-android" aria-controls="panel" data-os="android">Android</button>
     </div>
@@ -126,7 +125,7 @@
       <a href="https://github.com/baxtiyorovdev/Terbax/blob/main/SECURITY.md" data-i18n="secLink">Read the full security design</a>
     </div>
     <dl>
-      <div><dt data-i18n="secStore">Where keys are kept</dt><dd data-i18n="secStoreV">Windows Credential Manager, macOS Keychain, Secret Service on Linux, Android Keystore</dd></div>
+      <div><dt data-i18n="secStore">Where keys are kept</dt><dd data-i18n="secStoreV">Windows Credential Manager, Secret Service on Linux, Android Keystore</dd></div>
       <div><dt data-i18n="secCrypt">Vault and backup encryption</dt><dd data-i18n="secCryptV">XChaCha20-Poly1305, with the key derived from your passphrase by Argon2id</dd></div>
       <div><dt data-i18n="secHost">Server verification</dt><dd data-i18n="secHostV">The fingerprint is shown on first connection; if a server’s key changes, the connection is blocked</dd></div>
       <div><dt data-i18n="secKeys">Key formats</dt><dd data-i18n="secKeysV">Ed25519, ECDSA P-256 and P-384, RSA from 2048 bits. DSA is refused</dd></div>

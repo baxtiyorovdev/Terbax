@@ -67,7 +67,7 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
 
 3. **Core Crates <-> Operating System (`platform`):**
    - File paths, OS keychains, and clipboard access are isolated behind traits in `crates/platform`.
-   - Desktop uses `DesktopPlatformPaths` (Windows `APPDATA`/`LOCALAPPDATA`, macOS `Application Support`, Linux XDG directories).
+   - Desktop uses `DesktopPlatformPaths` (Windows `APPDATA`/`LOCALAPPDATA`, Linux XDG directories).
 
 ## Advanced SSH Features (Phase 10)
 
@@ -89,7 +89,6 @@ Release builds check for a new version at startup and from Settings → About. L
 | --- | --- |
 | Windows `.msi` | Terbax exits, `msiexec` runs (with the usual UAC prompt), Terbax starts again |
 | Windows `.zip`, Linux `.tar.gz`, `.AppImage` | The program file is replaced in place |
-| macOS `Terbax.app` | The bundle is replaced in place |
 | Linux `.deb` | `pkexec apt-get install` asks for the administrator password |
 
 Copies that cannot be replaced (read-only folder, other packaging, unsigned release) get a link to the release page instead. The UI side is `apps/desktop/src/update_adapter.rs`.

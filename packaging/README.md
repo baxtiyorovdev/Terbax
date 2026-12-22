@@ -25,7 +25,6 @@ Release builds offer the newest non-prerelease version at startup. On Android th
 | Platform | Architecture | Artifacts |
 | --- | --- | --- |
 | Windows | `x64`, `arm64` | `.zip` (portable), `.msi` (WiX v5 installer) |
-| macOS | `arm64` (Apple Silicon), `x64` (Intel) | `.dmg` (disk image), `.tar.gz` (`Terbax.app` bundle) |
 | Linux | `x64` (`amd64`), `arm64` | `.tar.gz` (portable + `install-desktop.sh`), `.deb` (Debian/Ubuntu package), `.AppImage`, optional `.asc` GPG signatures |
 | All | — | `SHA256SUMS.txt`, optional `SHA256SUMS.txt.asc` & `terbax-release-key.asc` |
 
@@ -95,7 +94,7 @@ When configured, `build-windows` signs `terbax.exe` (before bundling into `.zip`
   ```powershell
   ./packaging/windows/generate_cert.ps1
   ```
-- **On Linux / macOS (OpenSSL):**
+- **On Linux (OpenSSL):**
   ```sh
   ./packaging/windows/generate_cert.sh
   ```
