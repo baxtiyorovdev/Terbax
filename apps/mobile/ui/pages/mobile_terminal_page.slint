@@ -394,6 +394,7 @@ export component MobileTerminalPage inherits VerticalLayout {
                 y: parent.height - 24px;
                 width: 1px;
                 height: 24px;
+                opacity: 0;
 
                 soft-kb-input := TextInput {
                     public function show-keyboard() {
@@ -415,7 +416,6 @@ export component MobileTerminalPage inherits VerticalLayout {
                     text <=> root.soft-input-buffer;
                     // Keyboards send Enter as a line break, which a single-line input turns into a space.
                     single-line: false;
-                    opacity: 0;
 
                     // Rust compares the whole buffer with the last one, so repeated reports are
                     // harmless. `edited` alone misses when the last character is deleted.
