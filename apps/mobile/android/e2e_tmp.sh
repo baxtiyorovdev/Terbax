@@ -5,8 +5,8 @@ APK="$1"; OUT="$2"; PKG=dev.terbax.mobile; mkdir -p "$OUT"
 R=/srv/tbx
 adb wait-for-device
 adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
-adb shell wm density 443; adb shell wm size
-H=$(adb shell wm size | tail -1 | grep -oE '[0-9]+$')
+adb shell wm size 1080x1920; adb shell wm density 443; adb shell wm size
+H=1920
 adb shell settings put secure show_ime_with_hard_keyboard 0
 sleep 5; adb shell input keyevent 82; adb logcat -c
 n=0
@@ -45,7 +45,6 @@ sleep 60; ok "still connected" 'ss -tnH state established "( sport = :22 )" | gr
 adb shell am start -W -n $PKG/.MainActivity; sleep 3; shot returned
 top 195 300; adb shell input text "touch%s$R/after"; adb shell input keyevent 66; sleep 2; ok "typing after return" "test -e $R/after"
 echo "== theme change"
-adb shell cmd overlay list | grep -i "^\[" | head -40
 P1=$(adb shell pidof $PKG); C1=$(adb logcat -d | grep -c "android_main started")
 adb shell cmd overlay enable com.android.internal.systemui.navbar.threebutton; sleep 3
 adb shell cmd overlay enable com.android.theme.font.notoserifsource; sleep 3
@@ -81,5 +80,5 @@ adb shell am start -W -n $PKG/.MainActivity; sleep 2; shot home
 bot 195 39 2; top 148 24 3; shot closed
 ok "service stops" '! adb shell dumpsys activity services dev.terbax.mobile | grep "isForeground=true"'
 bot 351 39; top 195 326 2; shot settings
-adb logcat -d > "$OUT/logcat.txt"; adb logcat -d -b crash | head -60
+adb logcat -d > "$OUT/logcat.txt"; adb logcat -d -b crash | grep -A25 "Process: dev.terbax" | head -60
 grep -E "Terbax|AndroidRuntime" "$OUT/logcat.txt" | tail -60
