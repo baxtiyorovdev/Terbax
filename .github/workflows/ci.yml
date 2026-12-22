@@ -97,6 +97,24 @@ jobs:
       - name: Run platform-specific update tests
         run: cargo test --locked -p updater
 
+      - name: "Temporary: upgrade a real MSI installation"
+        if: ${{ always() && matrix.os == 'windows-latest' }}
+        shell: pwsh
+        run: |
+          $base = "https://github.com/baxtiyorovdev/Terbax/releases/download"
+          foreach ($n in 12, 14) {
+            Invoke-WebRequest "$base/v0.1.0-build.$n/terbax-v0.1.0-build.$n-windows-x64.msi" -OutFile "$env:RUNNER_TEMP\$n.msi"
+          }
+          $exe = "C:\Program Files\Terbax\terbax.exe"
+          Start-Process msiexec -ArgumentList "/i `"$env:RUNNER_TEMP\12.msi`" /qn" -Wait
+          "before: $((Get-FileHash $exe).Hash)"
+          $env:TERBAX_TEST_MSI = "$env:RUNNER_TEMP\14.msi"
+          cargo test --locked -p updater upgrades_a_real -- --ignored
+          for ($i = 0; $i -lt 60 -and -not (Get-Process terbax -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          "after $i s: $((Get-FileHash $exe).Hash)"
+          Get-Process terbax | Format-List Id, Path
+          Get-Package Terbax | Format-List Name, Version
+
   build-android:
     name: Android APK (test build)
     runs-on: ubuntu-24.04

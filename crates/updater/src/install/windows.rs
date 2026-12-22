@@ -111,6 +111,7 @@ fn replace_program(new: &Path, target: &Path) -> Result<(), UpdateError> {
 #[cfg(test)]
 mod tests {
     use super::{Installer, RUN_MSI, replace_program};
+    use std::env;
     use std::fs;
     use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
@@ -153,31 +154,51 @@ mod tests {
         assert_eq!(fs::read(&exe).unwrap(), b"new");
     }
 
-    /// Runs the real command line with a file that is not an installer: `msiexec`
-    /// fails at once, and the app must be started again regardless.
+    /// Runs the real command line with a missing installer: `msiexec` fails at once,
+    /// and the app must be started again regardless. The "app" is this test program,
+    /// which finds the marker variable and reports back through this same test.
     #[test]
     fn restarts_after_the_installer() {
+        const MARKER: &str = "TERBAX_TEST_MARKER";
+        if let Some(marker) = env::var_os(MARKER) {
+            fs::write(marker, "started").unwrap();
+            return;
+        }
+
         let dir = tempfile::Builder::new()
             .prefix("terbax & 100% test ")
             .tempdir()
             .unwrap();
-        let marker = dir.path().join("started");
-        let app = dir.path().join("app.cmd");
-        fs::write(&app, "@echo off\r\necho 1> \"%~dp0started\"\r\nexit\r\n").unwrap();
+        let marker = dir.path().join("marker");
+        let app = dir.path().join("app.exe");
+        fs::copy(env::current_exe().unwrap(), &app).unwrap();
 
         // `/quiet` keeps the expected error from opening a message box.
         Command::new("cmd.exe")
             .raw_arg(RUN_MSI.replace("/passive", "/quiet"))
             .env("TERBAX_UPDATE_MSI", dir.path().join("missing.msi"))
             .env("TERBAX_UPDATE_EXE", &app)
+            .env(MARKER, &marker)
             .status()
             .unwrap();
-        for _ in 0..100 {
+        for _ in 0..200 {
             if marker.exists() {
                 return;
             }
             sleep(Duration::from_millis(100));
         }
         panic!("the app was not started again");
+    }
+
+    #[test]
+    #[ignore = "temporary: upgrades a real installation"]
+    fn upgrades_a_real_installation() {
+        let msi = PathBuf::from(env::var_os("TERBAX_TEST_MSI").unwrap());
+        let exe = PathBuf::from(r"C:\Program Files\Terbax\terbax.exe");
+        Installer::Msi(exe)
+            .install(&msi, Path::new("."))
+            .unwrap()
+            .launch()
+            .unwrap();
     }
 }
