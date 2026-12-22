@@ -59,15 +59,15 @@ ok "not recreated" '[ $C1 = $C2 ]'
 top 195 300; adb shell input text "touch%s$R/themed"; adb shell input keyevent 66; sleep 2; ok "typing after theme change" "test -e $R/themed"; rm -f $R/themed
 echo "== soft keyboard"
 adb shell settings put secure show_ime_with_hard_keyboard 1; sleep 1; bot 28 87 1; bot 28 87 3; shot ime
-adb shell input keyevent KEYCODE_BACK; sleep 2; shot ime-closed; focus; adb shell settings put secure show_ime_with_hard_keyboard 0; sleep 1
-adb shell settings put secure show_ime_with_hard_keyboard 1; sleep 1; bot 28 87 3; shot ime2
+adb shell input keyevent KEYCODE_BACK; sleep 2; shot ime-closed; focus
+bot 28 87 3; shot ime2
 key() { adb shell input tap "$(px "$1")" "$(px "$2")"; sleep 0.4; }
 key 55 577; key 55 577; key 91 577; key 369 421; key 355 499; sleep 2; shot ime-typed; ls -la $R
 ok "soft keyboard with backspace" "test -e $R/ime"
 adb shell input keyevent KEYCODE_BACK; sleep 1
 bot 39 24 2; top 150 96 3; shot search-focus
 key 55 577; key 91 577; key 127 577; key 200 655; key 55 577; key 55 577; shot search-typed
-top 60 96 1; key 127 577; shot search-middle
+top 60 96 2; shot search-tapped; key 127 577; sleep 1; shot search-middle; top 75 96 2; key 55 577; key 369 421; key 91 577; sleep 1; shot search-middle2
 top 60 96 1; key 91 577; key 91 577; key 355 499; sleep 1; shot search-enter
 echo "== compose in a form"
 adb shell input keyevent KEYCODE_BACK; sleep 1; bot 273 39 2; top 305 30 2
@@ -82,7 +82,7 @@ top 368 258 2; shot sheet; bot 195 244 5; shot downloaded
 ok "download" 'adb shell cat /sdcard/Download/Terbax/hello.txt | grep hi-there'
 top 368 198 2; bot 195 244 5; shot folder; ok "folder download" 'adb shell cat /sdcard/Download/Terbax/a-dir/inner.txt | grep inner'
 adb shell ls -laR /sdcard/Download
-rm -f $R/hello.txt
+sudo rm -f $R/hello.txt
 bot 92 92 2; bot 195 100 5; shot picker; focus
 adb shell input keyevent KEYCODE_BACK; sleep 2; shot picker-cancelled
 bot 92 92 2; bot 195 100 5
@@ -90,7 +90,7 @@ adb shell uiautomator dump /sdcard/u.xml >/dev/null
 B=$(adb shell cat /sdcard/u.xml | grep -o 'text="hello.txt"[^>]*bounds="[^"]*"' | head -1 | grep -o '\[[0-9,]*\]' | tr -d '[]' | tr '\n' ',')
 echo "bounds $B"
 if [ -n "$B" ]; then IFS=, read -r a b c d _ <<< "$B"; adb shell input tap $(((a+c)/2)) $(((b+d)/2)); sleep 5; fi
-shot uploaded; ls -la $R; ok "upload" "grep hi-there $R/hello.txt"
+shot uploaded; ls -la $R; ok "upload" "sudo grep hi-there $R/hello.txt"
 echo "== back and close"
 bot 195 39 2; shot terminal2
 for _ in 1 2 3; do adb shell input keyevent KEYCODE_BACK; sleep 1; done; shot after-back; focus
