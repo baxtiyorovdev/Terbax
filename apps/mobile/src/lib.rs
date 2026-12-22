@@ -15,6 +15,7 @@ mod sftp;
 mod shell;
 mod snippets;
 mod terminal_adapter;
+mod text_tools;
 mod updates;
 
 use app_core::{
@@ -274,9 +275,7 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
     window.set_keepalive_enabled(initial_settings.keepalive_interval_secs > 0);
     window.set_share_sheet_supported(bundle.share_service.is_supported());
     window.set_terminal_soft_input_buffer(SOFT_INPUT_SENTINEL.into());
-    window
-        .global::<ui::TextTools>()
-        .on_one_line(|text| text.replace(['\r', '\n'], "").into());
+    text_tools::register(&window);
 
     sync_all_views(
         &window,

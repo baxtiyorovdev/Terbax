@@ -39,6 +39,10 @@ export struct TransferItem {
 export global TextTools {
     // `text` without line breaks
     pure callback one-line(string) -> string;
+    // `text` with `part` inserted at a byte offset: text, offset, part
+    pure callback insert(string, int, string) -> string;
+    // Byte offset of the word being composed: old text, old offset, old word, new text, new word
+    pure callback composed-at(string, int, string, string, string) -> int;
 }
 
 export global SftpUi {

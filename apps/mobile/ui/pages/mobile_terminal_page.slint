@@ -390,6 +390,12 @@ export component MobileTerminalPage inherits VerticalLayout {
             // It is transparent rather than outside of the clip: Slint does not focus items
             // that are clipped away.
             soft-kb-input := TextInput {
+                public function show-keyboard() {
+                    // Back hides the keyboard but leaves the focus, and focusing again would do nothing.
+                    self.clear-focus();
+                    self.focus();
+                }
+
                 x: 0px;
                 y: parent.height - self.height;
                 width: 40px;
@@ -533,7 +539,7 @@ export component MobileTerminalPage inherits VerticalLayout {
                         } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
                             if root.touch-active && !root.touch-moved-far && !root.selection-mode {
                                 // Simple tap opens native soft keyboard
-                                soft-kb-input.focus();
+                                soft-kb-input.show-keyboard();
                             }
                             root.touch-active = false;
                         }
@@ -735,12 +741,12 @@ export component MobileTerminalPage inherits VerticalLayout {
                     MobileKeyCap {
                         label: "Keyboard";
                         icon: "keyboard";
-                        toggle-state: root.keyboard-visible || soft-kb-input.has-focus ? 1 : 0;
+                        toggle-state: root.keyboard-visible ? 1 : 0;
                         pressed => {
-                            if soft-kb-input.has-focus {
+                            if root.keyboard-visible {
                                 soft-kb-input.clear-focus();
                             } else {
-                                soft-kb-input.focus();
+                                soft-kb-input.show-keyboard();
                             }
                         }
                     }

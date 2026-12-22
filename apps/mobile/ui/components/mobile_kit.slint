@@ -244,6 +244,10 @@ export component MobileTextField inherits VerticalLayout {
     callback accepted();
 
     property <bool> reveal: false;
+    // The input as last seen: committed text, the word being composed and where it belongs
+    property <string> seen-text;
+    property <string> seen-preedit;
+    property <int> seen-at;
     property <length> text-x: root.icon != "" ? 42px : 14px;
 
     spacing: 6px;
@@ -327,6 +331,16 @@ export component MobileTextField inherits VerticalLayout {
                         FocusedField.active = false;
                     }
                 }
+                changed text => {
+                    if (self.preedit-text == "") {
+                        root.seen-text = self.text;
+                        root.seen-preedit = "";
+                        root.seen-at = self.cursor-position-byte-offset;
+                    }
+                }
+                changed preedit-text => {
+                    root.edited(TextTools.insert(self.text, self.cursor-position-byte-offset, self.preedit-text));
+                }
                 edited => {
                     debug("FIELD", self.text, self.preedit-text);
                     if (!root.multiline && TextTools.one-line(self.text) != self.text) {
@@ -334,10 +348,23 @@ export component MobileTextField inherits VerticalLayout {
                         root.edited(self.text);
                         root.accepted();
                     } else {
-                        root.edited(self.text + self.preedit-text);
+                        root.edited(TextTools.insert(self.text, self.cursor-position-byte-offset, self.preedit-text));
                     }
                 }
                 cursor-position-changed(pos) => {
+                    // When the keyboard takes a word in the middle back into composition, Slint
+                    // first puts the cursor, and with it the word, at the end of the text. Android
+                    // would take over that order, so the cursor goes back before Slint reports it.
+                    if (self.preedit-text != "") {
+                        root.seen-at = TextTools.composed-at(root.seen-text, root.seen-at, root.seen-preedit, self.text, self.preedit-text);
+                    } else {
+                        root.seen-at = self.cursor-position-byte-offset;
+                    }
+                    root.seen-text = self.text;
+                    root.seen-preedit = self.preedit-text;
+                    if (self.cursor-position-byte-offset != root.seen-at) {
+                        self.set-selection-offsets(root.seen-at, root.seen-at);
+                    }
                     if (root.multiline) {
                         if (pos.y + scroll.content-y < 0) {
                             scroll.content-y = -pos.y;
