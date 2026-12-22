@@ -29,7 +29,7 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode|colorMode|fontScale|locale|layoutDirection|mcc|mnc"
+            android:configChanges="@integer/handled_config_changes"
             android:enableOnBackInvokedCallback="false">
 
             <!-- Android must not recreate the activity: open sessions belong to it.
