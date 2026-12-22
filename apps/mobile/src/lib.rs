@@ -274,6 +274,9 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
     window.set_keepalive_enabled(initial_settings.keepalive_interval_secs > 0);
     window.set_share_sheet_supported(bundle.share_service.is_supported());
     window.set_terminal_soft_input_buffer(SOFT_INPUT_SENTINEL.into());
+    window
+        .global::<ui::TextTools>()
+        .on_one_line(|text| text.replace(['\r', '\n'], "").into());
 
     sync_all_views(
         &window,
@@ -933,20 +936,11 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
     {
         let win_weak = window.as_weak();
         let terminal_adapter = Rc::clone(&terminal_adapter);
-        window.on_soft_input_edited(move |raw| {
+        window.on_soft_input_edited(move |text, preedit| {
             if let Some(win) = win_weak.upgrade() {
                 terminal_adapter
                     .borrow_mut()
-                    .handle_soft_input_edited(&win, &raw);
-            }
-        });
-    }
-    {
-        let win_weak = window.as_weak();
-        let terminal_adapter = Rc::clone(&terminal_adapter);
-        window.on_soft_input_enter(move || {
-            if let Some(win) = win_weak.upgrade() {
-                terminal_adapter.borrow_mut().handle_soft_input_enter(&win);
+                    .handle_soft_input(&win, &text, &preedit);
             }
         });
     }

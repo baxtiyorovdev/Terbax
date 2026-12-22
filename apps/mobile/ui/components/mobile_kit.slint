@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon } from "components/icon.slint";
+import { TextTools } from "../mobile_state.slint";
 
 // Touch-first mobile UI primitives (minimum 44px touch targets everywhere).
 
@@ -82,9 +83,23 @@ export component MobileButton inherits Rectangle {
     accessible-label: root.label;
     accessible-action-default => { touch.clicked(); }
 
+    // Taking the focus makes a text field commit the word that the keyboard is composing.
+    // Without it, Save would miss the last word.
+    focus-taker := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: 1px;
+        height: 1px;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+    }
+
     touch := TouchArea {
         enabled: root.enabled;
-        clicked => { root.clicked(); }
+        clicked => {
+            focus-taker.focus();
+            root.clicked();
+        }
     }
 
     HorizontalLayout {
@@ -261,7 +276,7 @@ export component MobileTextField inherits VerticalLayout {
             color: Theme.text-muted;
         }
 
-        if input.text == "" && root.placeholder != "" : Text {
+        if input.text == "" && input.preedit-text == "" && root.placeholder != "" : Text {
             x: root.text-x;
             y: root.multiline ? 12px : 0px;
             width: parent.width - root.text-x - 14px;
@@ -298,15 +313,29 @@ export component MobileTextField inherits VerticalLayout {
                 font-family: root.mono ? Theme.font-mono : Theme.font-ui;
                 font-size: Theme.font-subheading;
                 vertical-alignment: root.multiline ? top : center;
-                single-line: !root.multiline;
+                // Keyboards send Enter as a line break. A single-line input would turn it into
+                // a space, so `edited` removes it instead.
+                single-line: false;
                 wrap: root.multiline ? word-wrap : no-wrap;
 
                 changed has-focus => {
-                    FocusedField.active = self.has-focus;
-                    FocusedField.bottom = root.absolute-position.y + root.height;
+                    if (self.has-focus) {
+                        FocusedField.active = true;
+                        FocusedField.bottom = root.absolute-position.y + root.height;
+                    } else if (FocusedField.bottom == root.absolute-position.y + root.height) {
+                        // Otherwise another field got the focus and has already reported it.
+                        FocusedField.active = false;
+                    }
                 }
-                edited => { root.edited(self.text); }
-                accepted => { root.accepted(); }
+                edited => {
+                    if (!root.multiline && TextTools.one-line(self.text) != self.text) {
+                        self.text = TextTools.one-line(self.text);
+                        root.edited(self.text);
+                        root.accepted();
+                    } else {
+                        root.edited(self.text + self.preedit-text);
+                    }
+                }
                 cursor-position-changed(pos) => {
                     if (root.multiline) {
                         if (pos.y + scroll.content-y < 0) {
@@ -320,6 +349,23 @@ export component MobileTextField inherits VerticalLayout {
                         scroll.content-x = scroll.width - 2px - pos.x;
                     }
                 }
+            }
+        }
+
+        // Slint moves the word being composed along with the cursor. Therefore a tap first
+        // commits the word, and only the next one moves the cursor.
+        focus-taker := FocusScope {
+            x: 0px;
+            y: 0px;
+            width: 1px;
+            height: 1px;
+            focus-on-click: false;
+            focus-on-tab-navigation: false;
+        }
+        if input.preedit-text != "" : TouchArea {
+            clicked => {
+                focus-taker.focus();
+                input.focus();
             }
         }
 

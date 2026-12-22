@@ -35,6 +35,12 @@ export struct TransferItem {
     failed: bool,
 }
 
+// String functions that Slint does not have, implemented in Rust.
+export global TextTools {
+    // `text` without line breaks
+    pure callback one-line(string) -> string;
+}
+
 export global SftpUi {
     // 0 = not connected, 1 = connected, 2 = connecting, 3 = connection lost
     in property <int> status: 0;

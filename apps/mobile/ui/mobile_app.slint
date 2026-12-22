@@ -43,6 +43,7 @@ import {
     TransferItem,
     UpdateStage,
     UpdateUi,
+    TextTools,
 } from "mobile_state.slint";
 import { Icon } from "components/icon.slint";
 import { MobileMorePage } from "pages/mobile_more_page.slint";
@@ -56,6 +57,7 @@ import { MobileTerminalPage } from "pages/mobile_terminal_page.slint";
 import { MobileSettingsPage } from "pages/mobile_settings_page.slint";
 
 export {
+    TextTools,
     Theme,
     MobileHostItem,
     MobileGroupItem,
@@ -184,7 +186,8 @@ export component MobileWindow inherits Window {
     in-out property <bool> terminal-selection-mode: false;
     in property <int> terminal-ctrl-state: 0;
     in property <int> terminal-alt-state: 0;
-    in-out property <string> terminal-soft-input-buffer: "\u{200B}";
+    in-out property <string> terminal-soft-input-buffer;
+    in property <int> terminal-soft-input-resets: 0;
     in-out property <int> terminal-font-size: 13;
     in-out property <int> terminal-scrollback-limit: 1000;
     in-out property <bool> keepalive-enabled: true;
@@ -275,8 +278,7 @@ export component MobileWindow inherits Window {
     callback tab-selected(int);
     callback tab-closed(int);
     callback special-key-pressed(string);
-    callback soft-input-edited(string);
-    callback soft-input-enter();
+    callback soft-input-edited(string, string);
     callback hardware-key-pressed(string, bool, bool, bool, bool);
     callback terminal-resized(int, int);
     callback terminal-scrolled(int);
@@ -513,14 +515,14 @@ export component MobileWindow inherits Window {
                     keyboard-visible: root.keyboard-is-visible;
                     network-offline: root.network-offline;
                     soft-input-buffer <=> root.terminal-soft-input-buffer;
+                    soft-input-resets: root.terminal-soft-input-resets;
                     terminal-font-size: root.terminal-font-size;
 
                     tab-selected(i) => { root.tab-selected(i); }
                     tab-closed(i) => { root.tab-closed(i); }
                     new-session-clicked => { root.quick-connect-open = true; }
                     special-key-pressed(k) => { root.special-key-pressed(k); }
-                    soft-input-edited(s) => { root.soft-input-edited(s); }
-                    soft-input-enter => { root.soft-input-enter(); }
+                    soft-input-edited(text, preedit) => { root.soft-input-edited(text, preedit); }
                     hardware-key-pressed(t, c, a, s, m) => { root.hardware-key-pressed(t, c, a, s, m); }
                     terminal-resized(c, r) => { root.terminal-resized(c, r); }
                     terminal-scrolled(d) => { root.terminal-scrolled(d); }

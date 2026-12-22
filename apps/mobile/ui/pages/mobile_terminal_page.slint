@@ -100,7 +100,9 @@ export component MobileTerminalPage inherits VerticalLayout {
     in property <int> alt-state: 0;
     in property <bool> keyboard-visible: false;
     in property <bool> network-offline: false;
-    in-out property <string> soft-input-buffer: "\u{200B}";
+    in-out property <string> soft-input-buffer;
+    // Counts how often Rust put the placeholder back into the buffer.
+    in property <int> soft-input-resets: 0;
     in-out property <bool> show-extra-keys: false;
 
     // Typography
@@ -112,8 +114,8 @@ export component MobileTerminalPage inherits VerticalLayout {
     callback tab-closed(int);
     callback new-session-clicked();
     callback special-key-pressed(string);
-    callback soft-input-edited(string);
-    callback soft-input-enter();
+    // Committed text and the word that the keyboard is still composing
+    callback soft-input-edited(string, string);
     callback hardware-key-pressed(string, bool, bool, bool, bool);
     callback terminal-resized(int, int);
     callback terminal-scrolled(int);
@@ -394,24 +396,23 @@ export component MobileTerminalPage inherits VerticalLayout {
                 height: 24px;
                 input-method-hints: { capitalization: CapitalizationMode.none, auto-correct: false, auto-complete: false };
                 text <=> root.soft-input-buffer;
-                single-line: true;
+                // Keyboards send Enter as a line break, which a single-line input turns into a space.
+                single-line: false;
                 opacity: 0;
 
-                edited => {
-                    root.soft-input-edited(self.text);
-                    // The text is the placeholder again. Without this the cursor would stay
-                    // before it, and the next Backspace would have nothing to delete.
-                    self.set-selection-offsets(1000, 1000);
-                }
+                // Rust compares the whole buffer with the last one, so repeated reports are
+                // harmless. `edited` alone misses when the last character is deleted.
+                edited => { root.soft-input-edited(self.text, self.preedit-text); }
+                changed text => { root.soft-input-edited(self.text, self.preedit-text); }
+                changed preedit-text => { root.soft-input-edited(self.text, self.preedit-text); }
 
+                // Behind the placeholder, so that Backspace has something to delete.
+                property <int> resets: root.soft-input-resets;
+                changed resets => { self.set-selection-offsets(1000, 1000); }
                 changed has-focus => {
                     if self.has-focus {
                         self.set-selection-offsets(1000, 1000);
                     }
-                }
-
-                accepted => {
-                    root.soft-input-enter();
                 }
 
                 key-pressed(ev) => {
