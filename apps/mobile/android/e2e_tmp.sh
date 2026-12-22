@@ -69,12 +69,22 @@ bot 39 24 2; top 150 96 3; shot search-focus
 key 55 577; key 91 577; key 127 577; key 200 655; key 55 577; key 55 577; shot search-typed
 top 60 96 2; shot search-tapped; key 127 577; sleep 1; shot search-middle; top 75 96 2; key 55 577; key 369 421; key 91 577; sleep 1; shot search-middle2
 top 60 96 1; key 91 577; key 91 577; key 355 499; sleep 1; shot search-enter
+kbd() { adb shell dumpsys input_method | grep -o "mInputShown=[a-z]*" | head -1; }
 echo "== compose in a form"
-adb shell input keyevent KEYCODE_BACK; sleep 1; bot 273 39 2; top 305 30 2
-top 195 119 3; key 55 577; key 91 577; key 127 577; sleep 1; shot snip-name
-adb shell input keyevent KEYCODE_BACK; sleep 1; top 195 210 3; key 55 577; key 55 577; sleep 1; shot snip-cmd
+kbd | grep -q true && { adb shell input keyevent KEYCODE_BACK; sleep 1; }
+bot 273 39 2; top 305 30 2
+for scale in 0 1; do
+adb shell settings put global window_animation_scale $scale; adb shell settings put global transition_animation_scale $scale; adb shell settings put global animator_duration_scale $scale; sleep 1
+top 195 119 3; key 55 577; key 91 577; ok "opens $scale" "kbd | grep true"
+top 195 210 3; key 55 577; shot moved-$scale; ok "next field $scale" "kbd | grep true"
+top 195 119 3; key 91 577; shot moved-back-$scale; ok "previous field $scale" "kbd | grep true"
+top 60 119 3; shot tap-composing-$scale; ok "tap while composing $scale" "kbd | grep true"
+kbd | grep -q true && { adb shell input keyevent KEYCODE_BACK; sleep 1; }
+done
+top 195 119 3; key 91 577
 top 305 30 3; shot snip-saved
-adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell settings put secure show_ime_with_hard_keyboard 0
+kbd | grep -q true && { adb shell input keyevent KEYCODE_BACK; sleep 1; }
+adb shell settings put secure show_ime_with_hard_keyboard 0
 echo "== files"
 rm -f $R/typed $R/after
 top 5 5 0; bot 117 39 2; shot files; top 195 128 4; shot listing
