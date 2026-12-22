@@ -9,7 +9,6 @@ To start a new series, raise `version` in the root Cargo.toml (for example to
 import argparse
 import re
 import subprocess
-import tomllib
 from pathlib import Path
 
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-([a-z]+)(?:\.(\d+))?)?")
@@ -38,6 +37,16 @@ def next_tag(tags, base_version):
             # v1.0.0-rc.1 is followed by v1.0.0 itself.
             candidates.append((major, minor, patch if prerelease else patch + 1))
     return "v{}.{}.{}".format(*max(candidates))
+
+
+def workspace_version(manifest):
+    """Reads `version` from [workspace.package]; the runner's Python has no tomllib."""
+    match = re.search(
+        r'^\[workspace\.package\]\n(?:(?!\[).*\n)*?version\s*=\s*"(\d+\.\d+\.\d+)"', manifest, re.M
+    )
+    if not match:
+        raise SystemExit("error: no x.y.z version in [workspace.package] of Cargo.toml")
+    return match[1]
 
 
 def metadata(tag):
@@ -75,8 +84,8 @@ def main():
 
     tag = args.tag.strip()
     if not tag:
-        manifest = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
-        tag = next_tag(published_tags(), manifest["workspace"]["package"]["version"])
+        manifest = Path("Cargo.toml").read_text(encoding="utf-8")
+        tag = next_tag(published_tags(), workspace_version(manifest))
     for name, value in metadata(tag).items():
         print(f"{name}={value}")
 

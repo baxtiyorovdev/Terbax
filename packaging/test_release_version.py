@@ -2,7 +2,7 @@
 
 import unittest
 
-from release_version import metadata, next_tag
+from release_version import metadata, next_tag, workspace_version
 
 
 class NextTag(unittest.TestCase):
@@ -21,6 +21,19 @@ class NextTag(unittest.TestCase):
 
     def test_ignores_other_tags(self):
         self.assertEqual(next_tag(["nightly", "v9", "v9.9.9-test"], "0.1.0"), "v0.1.0")
+
+
+class WorkspaceVersion(unittest.TestCase):
+    def test_reads_only_the_workspace_package(self):
+        manifest = (
+            '[package]\nversion = "9.9.9"\n\n[workspace.package]\nedition = "2024"\n'
+            'version = "0.2.0"\n\n[workspace.dependencies]\nslint = { version = "1.0.0" }\n'
+        )
+        self.assertEqual(workspace_version(manifest), "0.2.0")
+
+    def test_does_not_look_in_other_sections(self):
+        with self.assertRaises(SystemExit):
+            workspace_version('[workspace.package]\nedition = "2024"\n[a]\nversion = "1.0.0"\n')
 
 
 class Metadata(unittest.TestCase):
