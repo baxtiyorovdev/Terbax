@@ -30,7 +30,7 @@ Full license text: <https://github.com/slint-ui/slint/blob/master/LICENSES/Licen
 
 Terbax is built from Rust crates published on crates.io, including `russh`,
 `russh-sftp`, `ssh-key`, `rusqlite` (with bundled SQLite, public domain),
-`tokio`, `ring`, `argon2`, `chacha20poly1305`, `serde`, `zip`, `vte` and
+`tokio`, `ring`, `rustls`, `ureq`, `argon2`, `chacha20poly1305`, `serde`, `zip`, `vte` and
 `keyring-core`. They are distributed under permissive licenses (MIT,
 Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 or public domain). The exact list of
 crates and versions is recorded in [`Cargo.lock`](Cargo.lock); each crate's

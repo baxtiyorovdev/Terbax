@@ -13,6 +13,7 @@ mod backup_adapter;
 mod server_adapter;
 mod sftp_adapter;
 mod terminal_adapter;
+mod update_adapter;
 
 use app_core::{AppController, AppServices, AppSnapshot};
 use crypto::SecretBytes;
@@ -63,6 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = platform_context.directories().data_dir.clone();
     let db_path = data_dir.join("terbax.db");
     let vault_path = data_dir.join("secrets.tbxvault");
+    let updates_dir = data_dir.join("updates");
     let clipboard: Option<Arc<dyn ClipboardService>> = Some(Arc::new(DesktopClipboard));
 
     let mut startup_warning: Option<String> = None;
@@ -2244,11 +2246,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // New version check and installation
+    let update_handle = update_adapter::install(&window, updates_dir);
+
     window.run()?;
     terminal_adapter.borrow_mut().manager.close_all();
     sftp_adapter::unregister();
     unregister_ui_server_context();
     unregister_ui_terminal_adapter();
+    update_handle.restart_if_updated();
     Ok(())
 }
 
@@ -2257,7 +2263,11 @@ pub(crate) fn apply_snapshot(window: &MainWindow, snapshot: &AppSnapshot) {
     let active_index = i32::try_from(section.index()).unwrap_or(0);
 
     window.set_app_title(snapshot.app_name.into());
-    window.set_app_version(snapshot.app_version.into());
+    // Release builds show their exact release, since builds share the crate version.
+    window.set_app_version(match updater::current_version() {
+        Some(version) => version.to_string().into(),
+        None => snapshot.app_version.into(),
+    });
     window.set_platform_label(snapshot.platform_label.into());
     window.set_config_dir(snapshot.config_dir.clone().into());
     window.set_active_section_index(active_index);

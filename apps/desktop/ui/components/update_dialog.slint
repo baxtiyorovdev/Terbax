@@ -1,0 +1,118 @@
+import { Theme } from "../theme.slint";
+import { Modal } from "modal.slint";
+import { AppButton } from "button.slint";
+
+export enum UpdateStage {
+    // A new version was found and can be installed from here.
+    available,
+    // This copy cannot update itself; the user gets the download page instead.
+    manual,
+    downloading,
+    installing,
+    failed,
+}
+
+// Bridge between the Rust update adapter and the update dialog.
+export global UpdateUi {
+    in-out property <bool> open: false;
+    in property <UpdateStage> stage: UpdateStage.available;
+    in property <string> version: "";
+    in property <string> page-url: "";
+    // 0..1
+    in property <float> progress: 0;
+    in property <string> error: "";
+    // A check started from Settings is running.
+    in property <bool> checking: false;
+
+    callback check-clicked();
+    callback install-clicked();
+    callback cancel-clicked();
+}
+
+// Offers a new version, then shows download progress and errors.
+export component UpdateDialog inherits Modal {
+    in property <string> current-version: "";
+
+    property <bool> busy: UpdateUi.stage == UpdateStage.downloading || UpdateUi.stage == UpdateStage.installing;
+
+    function dismiss() {
+        if UpdateUi.stage == UpdateStage.downloading {
+            UpdateUi.cancel-clicked();
+        }
+        if UpdateUi.stage != UpdateStage.installing {
+            UpdateUi.open = false;
+        }
+    }
+
+    open: UpdateUi.open;
+    max-dialog-width: 440px;
+    icon: "download";
+    title: UpdateUi.stage == UpdateStage.failed ? "Update failed"
+        : root.busy ? "Updating Terbax"
+        : "Update available";
+    subtitle: "v" + root.current-version + " → v" + UpdateUi.version;
+    closed => { root.dismiss(); }
+
+    Text {
+        text: UpdateUi.stage == UpdateStage.available
+            ? "A new version of Terbax is ready. Installing it restarts the app and closes open SSH sessions."
+            : UpdateUi.stage == UpdateStage.manual
+            ? "A new version of Terbax is ready. This copy cannot update itself, so please download the new version from GitHub."
+            : UpdateUi.stage == UpdateStage.downloading
+            ? "Downloading… " + Math.floor(UpdateUi.progress * 100) + "%"
+            : UpdateUi.stage == UpdateStage.installing
+            ? "Installing… Terbax will restart by itself."
+            : UpdateUi.error;
+        color: Theme.text-secondary;
+        font-size: Theme.font-md;
+        wrap: word-wrap;
+    }
+
+    if root.busy : Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.bg-surface-elevated;
+        clip: true;
+
+        Rectangle {
+            x: 0px;
+            width: parent.width * clamp(UpdateUi.progress, 0, 1);
+            background: Theme.accent;
+        }
+    }
+
+    if UpdateUi.stage != UpdateStage.installing : HorizontalLayout {
+        padding-top: Theme.space-sm;
+        spacing: Theme.space-sm;
+        alignment: end;
+
+        AppButton {
+            label: root.busy ? "Cancel" : "Later";
+            touch-friendly: root.compact;
+            clicked => { root.dismiss(); }
+        }
+
+        if UpdateUi.stage == UpdateStage.failed : AppButton {
+            label: "Download page";
+            touch-friendly: root.compact;
+            clicked => { Platform.open-url(UpdateUi.page-url); }
+        }
+
+        if UpdateUi.stage == UpdateStage.manual : AppButton {
+            label: "Download page";
+            variant: "primary";
+            touch-friendly: root.compact;
+            clicked => {
+                Platform.open-url(UpdateUi.page-url);
+                UpdateUi.open = false;
+            }
+        }
+
+        if UpdateUi.stage == UpdateStage.available || UpdateUi.stage == UpdateStage.failed : AppButton {
+            label: UpdateUi.stage == UpdateStage.failed ? "Try again" : "Update and restart";
+            variant: "primary";
+            touch-friendly: root.compact;
+            clicked => { UpdateUi.install-clicked(); }
+        }
+    }
+}

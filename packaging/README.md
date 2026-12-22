@@ -8,6 +8,16 @@ GitHub Actions (`.github/workflows/release.yml`) automatically builds and publis
   `v<version>-build.<github.run_number>` (for example, `v0.1.0-build.12`).
 - Pushing an explicit tag like `v1.0.0` publishes a release directly under that tag.
 
+## In-App Updates
+
+Desktop release builds offer the newest non-prerelease version at startup. This relies on:
+
+- `TERBAX_RELEASE_TAG`, set by `release.yml` when compiling, so the app knows its own version.
+- The file names produced by `release.yml` (`terbax-<tag>-<os>-<arch>.<ext>`).
+- `SHA256SUMS.txt.asc`, signed with the release key in `packaging/linux/terbax-release-public.asc`. Without `LINUX_GPG_PRIVATE_KEY` the app only links to the release page.
+
+**Changing the release key:** installed copies trust only the key they were built with. Ship a release that contains the new key in `crates/updater/src/signature.rs` but is still signed with the old one, then switch the secret. Copies that skip that release must be updated by hand.
+
 ## Release Matrix
 
 ### Desktop (active now)

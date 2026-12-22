@@ -1,0 +1,2 @@
+# Signed bytes: line endings must never be rewritten.
+crates/updater/tests/data/* -text

@@ -30,6 +30,9 @@ Get the file for your system from the [**latest release**](https://github.com/ba
 | **Android** | Android 8.0+ | `android.apk` |
 | **iOS** | iOS 15+ | `ios-unsigned.ipa`, which you have to sign yourself |
 
+On Windows, macOS and Linux, Terbax looks for a new version when it starts and offers to install
+it. You can also check in **Settings → About**.
+
 ### First launch
 
 <details>
