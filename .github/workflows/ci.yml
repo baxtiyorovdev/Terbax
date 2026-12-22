@@ -65,10 +65,13 @@ jobs:
             packaging/windows/generate_cert.sh \
             apps/mobile/android/build_android.sh \
             apps/mobile/android/smoke_test.sh \
-            apps/mobile/android/check_native_libs.sh \
-            apps/mobile/ios/build_for_ios_with_cargo.bash; do
+            apps/mobile/android/check_native_libs.sh; do
             bash -n "${script}"
           done
+
+      - name: Test release version numbering
+        shell: bash
+        run: python3 -m unittest discover -s packaging
 
   updater:
     name: Updater (${{ matrix.os }})

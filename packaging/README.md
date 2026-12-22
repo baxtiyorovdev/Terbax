@@ -4,16 +4,16 @@ GitHub Actions (`.github/workflows/release.yml`) automatically builds and publis
 
 ## Versioning & Tag Convention
 
-- On every merge into `main`, the workflow reads `version` from `[workspace.package]` in the root `Cargo.toml` and creates a tag:
-  `v<version>-build.<github.run_number>` (for example, `v0.1.0-build.12`).
-- Pushing an explicit tag like `v1.0.0` publishes a release directly under that tag.
+- Every merge into `main` adds `0.0.1` to the newest published version: `v0.1.1`, `v0.1.2`, `v0.1.3`… `packaging/release_version.py` works out the tag.
+- To start a new series, raise `version` in `[workspace.package]` in the root `Cargo.toml` (for example to `0.2.0`). The next release gets that version, and later ones count on from it.
+- Pushing an explicit tag like `v1.0.0` publishes a release directly under that tag. Tags with `-alpha`, `-beta` or `-rc.N` become pre-releases.
 
 ## In-App Updates
 
-Desktop release builds offer the newest non-prerelease version at startup. This relies on:
+Release builds offer the newest non-prerelease version at startup. On Android the app downloads and verifies the APK, and the system asks before installing it. This relies on:
 
 - `TERBAX_RELEASE_TAG`, set by `release.yml` when compiling, so the app knows its own version.
-- The file names produced by `release.yml` (`terbax-<tag>-<os>-<arch>.<ext>`).
+- The file names produced by `release.yml` (`terbax-<tag>-<os>-<arch>.<ext>` and `terbax-<tag>-android.apk`).
 - `SHA256SUMS.txt.asc`, signed with the release key in `packaging/linux/terbax-release-public.asc`. Without `LINUX_GPG_PRIVATE_KEY` the app only links to the release page.
 
 **Changing the release key:** installed copies trust only the key they were built with. Ship a release that contains the new key in `crates/updater/src/signature.rs` but is still signed with the old one, then switch the secret. Copies that skip that release must be updated by hand.
@@ -29,17 +29,16 @@ Desktop release builds offer the newest non-prerelease version at startup. This 
 | Linux | `x64` (`amd64`), `arm64` | `.tar.gz` (portable + `install-desktop.sh`), `.deb` (Debian/Ubuntu package), `.AppImage`, optional `.asc` GPG signatures |
 | All | — | `SHA256SUMS.txt`, optional `SHA256SUMS.txt.asc` & `terbax-release-key.asc` |
 
-### Mobile (auto-activates when app shells are added)
+### Android
 
-- **Android (`build-android`)**: activates automatically once `apps/android/Cargo.toml` exists.
-  - Supports Gradle (`apps/android/gradlew`) or `cargo-apk` (`cargo apk build --release`).
-  - Optional release signing secrets:
-    - `ANDROID_KEYSTORE_BASE64`
-    - `ANDROID_KEYSTORE_PASSWORD`
-    - `ANDROID_KEY_ALIAS`
-    - `ANDROID_KEY_PASSWORD`
-- **iOS (`build-ios`)**: activates automatically once `apps/ios` (`Cargo.toml`, `project.yml`, or `*.xcodeproj`) exists.
-  - Builds an unsigned `.ipa` (or `.xcarchive.tar.gz` fallback) ready for signing/distribution.
+`build-android` publishes one `terbax-<tag>-android.apk` for `arm64-v8a`, `armeabi-v7a` and `x86_64`. It is signed with the key from these secrets:
+
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+Without them the APK gets a new debug key each time, and Android refuses to install it over an existing copy. Always use the same key: updates depend on it.
 
 ---
 
@@ -56,6 +55,11 @@ All platform icons are derived from `apps/desktop/assets/icons/` (`app-icon.svg`
   ```powershell
   ./packaging/windows/make_ico.ps1 -IconsDir apps/desktop/assets/icons -OutputPath apps/desktop/assets/icons/terbax.ico
   ```
+
+### Android
+
+- `apps/mobile/android/app/src/main/res/drawable/ic_launcher_foreground.xml` and `ic_launcher_monochrome.xml` are vector copies of the logo for the adaptive and themed icons, `ic_notification.xml` is the status bar icon.
+- `mipmap-*/ic_launcher.png` are the raster versions for launchers that do not draw adaptive icons.
 
 ### Linux
 
