@@ -1,0 +1,257 @@
+import { Theme } from "theme.slint";
+import { Icon } from "components/icon.slint";
+import { ConfirmUi, SnippetsUi } from "../mobile_state.slint";
+import {
+    MobileButton,
+    MobileCard,
+    MobileChip,
+    MobileEmptyState,
+    MobileIconButton,
+    MobileNotice,
+    MobileSectionHeader,
+    MobileTextField,
+    MobileScroll,
+} from "../components/mobile_kit.slint";
+
+export component MobileSnippetsPage inherits VerticalLayout {
+    if SnippetsUi.subview == 0 : VerticalLayout {
+        vertical-stretch: 1;
+
+        MobileSectionHeader {
+            title: "Snippets";
+            subtitle: SnippetsUi.run-target == ""
+                ? "Connect a terminal to run commands"
+                : "Runs in " + SnippetsUi.run-target;
+            icon: "snippets";
+            action-label: "New";
+            action-icon: "plus";
+            action-clicked => { SnippetsUi.new-clicked(); }
+        }
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+
+            MobileTextField {
+                icon: "search";
+                placeholder: "Search snippets";
+                text <=> SnippetsUi.search-text;
+                edited => { SnippetsUi.filter-changed(); }
+            }
+
+            if SnippetsUi.categories.length > 0 : Flickable {
+                height: 40px;
+                content-width: Math.max(self.width, category-row.preferred-width);
+
+                category-row := HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    MobileChip {
+                        label: "All";
+                        active: SnippetsUi.category-filter == "";
+                        clicked => {
+                            SnippetsUi.category-filter = "";
+                            SnippetsUi.filter-changed();
+                        }
+                    }
+
+                    for category in SnippetsUi.categories : MobileChip {
+                        label: category;
+                        active: SnippetsUi.category-filter == category;
+                        clicked => {
+                            SnippetsUi.category-filter = category;
+                            SnippetsUi.filter-changed();
+                        }
+                    }
+                }
+            }
+        }
+
+        MobileScroll {
+            vertical-stretch: 1;
+            content-height: list-col.preferred-height;
+
+            list-col := VerticalLayout {
+                width: parent.width;
+                padding: 12px;
+                padding-top: 0px;
+                spacing: 10px;
+                alignment: start;
+
+                if SnippetsUi.items.length == 0 : MobileEmptyState {
+                    icon: "snippets";
+                    title: SnippetsUi.total-count == 0 ? "No snippets yet" : "Nothing found";
+                    text: SnippetsUi.total-count == 0
+                        ? "Save the commands you use often and run them with one tap."
+                        : "Try another search or category.";
+
+                    if SnippetsUi.total-count == 0 : MobileButton {
+                        label: "New Snippet";
+                        icon: "plus";
+                        variant: "primary";
+                        clicked => { SnippetsUi.new-clicked(); }
+                    }
+                }
+
+                for item in SnippetsUi.items : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            if item.risky : VerticalLayout {
+                                alignment: center;
+                                Icon { name: "warning"; size: 16px; color: Theme.status-error; }
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: item.name;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-lg;
+                                font-weight: 600;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+
+                            if item.category != "" : Text {
+                                text: item.category;
+                                color: Theme.accent-text;
+                                font-size: Theme.font-xs;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if item.description != "" : Text {
+                            text: item.description;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle {
+                            border-radius: Theme.radius-sm;
+                            background: Theme.bg-input;
+                            clip: true;
+
+                            HorizontalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: item.command;
+                                    color: Theme.text-code;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.font-sm;
+                                    wrap: char-wrap;
+                                }
+                            }
+                        }
+
+                        if item.tags != "" : Text {
+                            text: item.tags;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            overflow: elide;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Run";
+                                icon: "play";
+                                variant: "primary";
+                                compact: true;
+                                enabled: SnippetsUi.run-target != "";
+                                clicked => { SnippetsUi.run-clicked(item.id); }
+                            }
+
+                            MobileIconButton {
+                                icon: "copy";
+                                label: "Copy command";
+                                clicked => { SnippetsUi.copy-clicked(item.id); }
+                            }
+
+                            MobileIconButton {
+                                icon: "edit";
+                                label: "Edit";
+                                clicked => { SnippetsUi.edit-clicked(item.id); }
+                            }
+
+                            MobileIconButton {
+                                icon: "trash";
+                                label: "Delete";
+                                clicked => {
+                                    ConfirmUi.ask("snippet", item.id, "Delete snippet?", item.name);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if SnippetsUi.subview == 1 : VerticalLayout {
+        vertical-stretch: 1;
+
+        MobileSectionHeader {
+            title: SnippetsUi.form-editing-id == "" ? "New Snippet" : "Edit Snippet";
+            show-back: true;
+            action-label: "Save";
+            action-icon: "check";
+            back-clicked => { SnippetsUi.subview = 0; }
+            action-clicked => { SnippetsUi.save-form(); }
+        }
+
+        MobileScroll {
+            vertical-stretch: 1;
+            content-height: form-col.preferred-height;
+
+            form-col := VerticalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 14px;
+                alignment: start;
+
+                if SnippetsUi.form-error != "" : MobileNotice { text: SnippetsUi.form-error; kind: 2; }
+
+                MobileTextField {
+                    label: "Name";
+                    placeholder: "Restart nginx";
+                    text <=> SnippetsUi.form-name;
+                }
+
+                MobileTextField {
+                    label: "Command";
+                    placeholder: "sudo systemctl restart nginx";
+                    mono: true;
+                    multiline: true;
+                    text <=> SnippetsUi.form-command;
+                }
+
+                MobileTextField {
+                    label: "Description";
+                    placeholder: "Optional";
+                    text <=> SnippetsUi.form-description;
+                }
+
+                MobileTextField {
+                    label: "Category";
+                    placeholder: "Web";
+                    text <=> SnippetsUi.form-category;
+                }
+
+                MobileTextField {
+                    label: "Tags (comma-separated)";
+                    placeholder: "nginx, prod";
+                    text <=> SnippetsUi.form-tags;
+                }
+            }
+        }
+    }
+}

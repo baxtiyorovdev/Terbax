@@ -1,0 +1,330 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon } from "components/icon.slint";
+import { SftpUi, SftpEntryItem } from "../mobile_state.slint";
+import {
+    MobileButton,
+    MobileCard,
+    MobileEmptyState,
+    MobileIconButton,
+    MobileIconTile,
+    MobileListRow,
+    MobileNotice,
+    MobileSectionHeader,
+    MobileScroll,
+} from "../components/mobile_kit.slint";
+
+component EntryRow inherits Rectangle {
+    in property <SftpEntryItem> entry;
+    callback open();
+    callback more();
+
+    property <color> tint: root.entry.tone == 0
+        ? Theme.accent-text
+        : root.entry.tone == 2
+        ? Theme.group-testing
+        : root.entry.tone == 3
+        ? Theme.group-personal
+        : root.entry.tone == 4
+        ? Theme.group-infrastructure
+        : root.entry.tone == 5
+        ? Theme.group-production
+        : root.entry.tone == 6
+        ? Theme.group-development
+        : Theme.group-neutral;
+
+    height: 60px;
+    background: touch.pressed ? Theme.bg-active : transparent;
+    accessible-role: button;
+    accessible-label: root.entry.name;
+    accessible-action-default => { touch.clicked(); }
+
+    touch := TouchArea { clicked => { root.open(); } }
+
+    Rectangle {
+        x: 66px;
+        y: parent.height - 1px;
+        width: parent.width - 66px;
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 6px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+            MobileIconTile { icon: root.entry.icon; tint: root.tint; }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+
+            Text {
+                text: root.entry.name;
+                color: Theme.text-primary;
+                font-size: Theme.font-lg;
+                font-weight: root.entry.is-dir ? 600 : 400;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.entry.detail;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            MobileIconButton {
+                icon: "more";
+                label: "Actions for " + root.entry.name;
+                clicked => { root.more(); }
+            }
+        }
+    }
+}
+
+export component MobileSftpPage inherits VerticalLayout {
+    callback add-host();
+
+    function open-actions(entry: SftpEntryItem) {
+        SftpUi.selected-is-dir = entry.is-dir;
+        SftpUi.selected-detail = entry.detail;
+        SftpUi.selected-permissions = entry.permissions;
+        SftpUi.selected = entry.name;
+    }
+
+    MobileSectionHeader {
+        title: SftpUi.status == 0 ? "Files" : SftpUi.host-label;
+        subtitle: SftpUi.status == 0 ? "SFTP file manager" : SftpUi.status-detail;
+        icon: "sftp";
+
+        MobileIconButton {
+            icon: "download";
+            label: "Transfers";
+            badge-count: SftpUi.active-transfers;
+            clicked => { SftpUi.transfers-open = true; }
+        }
+
+        if SftpUi.status != 0 : MobileIconButton {
+            icon: "logout";
+            label: "Disconnect";
+            clicked => { SftpUi.disconnect(); }
+        }
+    }
+
+    // Choose a server
+    if SftpUi.status == 0 : MobileScroll {
+        vertical-stretch: 1;
+        content-height: targets-col.preferred-height;
+
+        targets-col := VerticalLayout {
+            width: parent.width;
+            padding: 12px;
+            spacing: 10px;
+            alignment: start;
+
+            if SftpUi.targets.length == 0 : MobileEmptyState {
+                icon: "sftp";
+                title: "No servers yet";
+                text: "Add a host first, then browse its files, upload from the phone and download to it.";
+
+                MobileButton {
+                    label: "Add Host";
+                    icon: "plus";
+                    variant: "primary";
+                    clicked => { root.add-host(); }
+                }
+            }
+
+            if SftpUi.targets.length > 0 : Text {
+                text: "Choose a server to browse";
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+            }
+
+            for target in SftpUi.targets : MobileListRow {
+                icon: target.kind == 0 ? "terminal" : "hosts";
+                tint: target.kind == 0 ? Theme.status-online-text : Theme.accent-text;
+                title: target.label;
+                detail: target.detail;
+                clicked => { SftpUi.connect-target(target.kind, target.id); }
+            }
+        }
+    }
+
+    if SftpUi.status == 2 : VerticalLayout {
+        vertical-stretch: 1;
+        alignment: center;
+
+        MobileEmptyState {
+            icon: "refresh";
+            title: "Connecting…";
+            text: SftpUi.host-label;
+
+            MobileButton {
+                label: "Cancel";
+                clicked => { SftpUi.disconnect(); }
+            }
+        }
+    }
+
+    // Remote folder
+    if SftpUi.status == 1 || SftpUi.status == 3 : VerticalLayout {
+        vertical-stretch: 1;
+
+        Rectangle {
+            height: 48px;
+            background: Theme.bg-surface;
+
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 2px;
+
+                VerticalLayout {
+                    alignment: center;
+                    MobileIconButton {
+                        icon: "arrow-up";
+                        label: "Parent folder";
+                        enabled: SftpUi.path != "/" && SftpUi.path != "";
+                        clicked => { SftpUi.go-up(); }
+                    }
+                }
+
+                crumbs := Flickable {
+                    horizontal-stretch: 1;
+                    content-width: Math.max(self.width, crumb-row.preferred-width);
+                    content-x: Math.min(0px, self.width - crumb-row.preferred-width);
+
+                    crumb-row := HorizontalLayout {
+                        height: parent.height;
+                        alignment: start;
+
+                        for crumb[index] in SftpUi.crumbs : Rectangle {
+                            TouchArea { clicked => { SftpUi.open-path(crumb.path); } }
+
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                spacing: 6px;
+
+                                Text {
+                                    text: crumb.label;
+                                    color: index == SftpUi.crumbs.length - 1 ? Theme.text-primary : Theme.text-secondary;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.font-md;
+                                    font-weight: index == SftpUi.crumbs.length - 1 ? 700 : 400;
+                                    vertical-alignment: center;
+                                }
+
+                                if index < SftpUi.crumbs.length - 1 : VerticalLayout {
+                                    alignment: center;
+                                    Icon { name: "chevron-right"; size: 12px; color: Theme.text-faint; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    MobileIconButton {
+                        icon: "edit";
+                        label: "Go to path";
+                        clicked => { SftpUi.begin-name-dialog(4); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    MobileIconButton {
+                        icon: "refresh";
+                        label: "Refresh";
+                        icon-color: SftpUi.loading ? Theme.accent-text : Theme.text-secondary;
+                        clicked => { SftpUi.refresh(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            if SftpUi.loading : Rectangle {
+                y: parent.height - 2px;
+                height: 2px;
+                background: Theme.accent;
+            }
+        }
+
+        if SftpUi.error != "" : VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            MobileNotice { text: SftpUi.error; kind: 2; }
+        }
+
+        if SftpUi.entries.length == 0 && !SftpUi.loading && SftpUi.error == "" : MobileEmptyState {
+            vertical-stretch: 1;
+            icon: "folder";
+            title: "This folder is empty";
+            text: "Use the button below to upload files or create a folder.";
+        }
+
+        if SftpUi.entries.length > 0 : ListView {
+            vertical-stretch: 1;
+
+            for entry in SftpUi.entries : EntryRow {
+                entry: entry;
+                open => {
+                    if (entry.is-dir) {
+                        SftpUi.open-entry(entry.name);
+                    } else {
+                        root.open-actions(entry);
+                    }
+                }
+                more => { root.open-actions(entry); }
+            }
+        }
+
+        if SftpUi.entries.length == 0 && (SftpUi.loading || SftpUi.error != "") : Rectangle {
+            vertical-stretch: 1;
+        }
+
+        Rectangle {
+            background: Theme.bg-sidebar;
+
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 8px;
+
+                MobileButton {
+                    horizontal-stretch: 1;
+                    label: "Upload";
+                    icon: "upload";
+                    variant: "primary";
+                    compact: true;
+                    enabled: SftpUi.status == 1;
+                    clicked => { SftpUi.add-open = true; }
+                }
+
+                MobileButton {
+                    horizontal-stretch: 1;
+                    label: "New Folder";
+                    icon: "folder-plus";
+                    compact: true;
+                    enabled: SftpUi.status == 1;
+                    clicked => { SftpUi.begin-name-dialog(1); }
+                }
+            }
+        }
+    }
+}

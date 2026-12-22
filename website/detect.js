@@ -16,7 +16,7 @@ function detectPlatform({ ua = '', platform = '', touchPoints = 0, hints = null,
   // iPadOS introduces itself as a Mac, but no Mac has a touchscreen.
   const macLike = /Mac/i.test(platform) || /Macintosh/i.test(ua);
   if (/iPhone|iPad|iPod/i.test(ua) || (macLike && touchPoints > 1)) {
-    return { os: 'ios', arch: 'arm64', sure: true };
+    return { os: null, arch: null, sure: true }; // there is no Terbax for iPhone and iPad
   }
 
   if (/Windows/i.test(ua) || hintOs === 'Windows') {

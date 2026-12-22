@@ -1,10 +1,15 @@
 import { Theme } from "theme.slint";
+import { ConfirmUi } from "../mobile_state.slint";
 import { MobileGroupItem } from "../mobile_models.slint";
 import {
     MobileButton,
     MobileCard,
+    MobileEmptyState,
+    MobileIconTile,
+    MobileNotice,
     MobileSectionHeader,
     MobileTextField,
+    MobileScroll,
 } from "../components/mobile_kit.slint";
 
 export component MobileGroupsPage inherits VerticalLayout {
@@ -22,7 +27,7 @@ export component MobileGroupsPage inherits VerticalLayout {
     callback create-group-clicked();
     callback edit-group-clicked(string);
     callback save-group();
-    callback delete-group(string);
+    callback back-clicked();
     callback cancel-editor();
 
     spacing: 0px;
@@ -34,11 +39,14 @@ export component MobileGroupsPage inherits VerticalLayout {
         MobileSectionHeader {
             title: "Groups";
             subtitle: root.groups.length + " group(s) · " + root.unassigned-host-count + " unassigned";
-            action-label: "+ New";
+            show-back: true;
+            action-label: "New";
+            action-icon: "plus";
+            back-clicked => { root.back-clicked(); }
             action-clicked => { root.create-group-clicked(); }
         }
 
-        Flickable {
+        MobileScroll {
             vertical-stretch: 1;
             content-height: groups-col.preferred-height;
 
@@ -48,32 +56,16 @@ export component MobileGroupsPage inherits VerticalLayout {
                 spacing: 10px;
                 alignment: start;
 
-                if root.groups.length == 0 : MobileCard {
-                    VerticalLayout {
-                        padding: 20px;
-                        spacing: 12px;
+                if root.groups.length == 0 : MobileEmptyState {
+                    icon: "groups";
+                    title: "No groups yet";
+                    text: "Sort servers by project or environment and filter them with one tap.";
 
-                        Text {
-                            text: "No host groups yet";
-                            color: Theme.text-primary;
-                            font-size: Theme.font-lg;
-                            font-weight: 600;
-                            horizontal-alignment: center;
-                        }
-
-                        Text {
-                            text: "Organize servers by environment (Production, Staging, Homelab) for quick mobile filtering.";
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-sm;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                        }
-
-                        MobileButton {
-                            label: "Create Group";
-                            variant: "primary";
-                            clicked => { root.create-group-clicked(); }
-                        }
+                    MobileButton {
+                        label: "Create Group";
+                        icon: "folder-plus";
+                        variant: "primary";
+                        clicked => { root.create-group-clicked(); }
                     }
                 }
 
@@ -91,10 +83,13 @@ export component MobileGroupsPage inherits VerticalLayout {
                                 spacing: 4px;
 
                                 HorizontalLayout {
-                                    spacing: 8px;
+                                    spacing: 10px;
+
+                                    MobileIconTile { icon: "folder"; size: 32px; }
 
                                     Text {
                                         horizontal-stretch: 1;
+                                        vertical-alignment: center;
                                         text: grp.name;
                                         color: Theme.text-primary;
                                         font-size: Theme.font-lg;
@@ -133,6 +128,7 @@ export component MobileGroupsPage inherits VerticalLayout {
                             MobileButton {
                                 horizontal-stretch: 2;
                                 label: "View Hosts";
+                                icon: "hosts";
                                 variant: "secondary";
                                 compact: true;
                                 clicked => { root.open-group-hosts(grp.id, grp.name); }
@@ -141,6 +137,7 @@ export component MobileGroupsPage inherits VerticalLayout {
                             MobileButton {
                                 horizontal-stretch: 1;
                                 label: "Edit";
+                                icon: "edit";
                                 variant: "ghost";
                                 compact: true;
                                 clicked => { root.edit-group-clicked(grp.id); }
@@ -158,13 +155,14 @@ export component MobileGroupsPage inherits VerticalLayout {
 
         MobileSectionHeader {
             title: root.form-editing-id == "" ? "New Group" : "Edit Group";
-            back-label: "← Back";
+            show-back: true;
             action-label: "Save";
+            action-icon: "check";
             back-clicked => { root.cancel-editor(); }
             action-clicked => { root.save-group(); }
         }
 
-        Flickable {
+        MobileScroll {
             vertical-stretch: 1;
             content-height: group-form.preferred-height;
 
@@ -174,22 +172,7 @@ export component MobileGroupsPage inherits VerticalLayout {
                 spacing: 14px;
                 alignment: start;
 
-                if root.form-error != "" : Rectangle {
-                    border-radius: Theme.radius-md;
-                    background: Theme.status-error-soft;
-                    border-width: 1px;
-                    border-color: Theme.status-error-border;
-
-                    HorizontalLayout {
-                        padding: 12px;
-                        Text {
-                            text: root.form-error;
-                            color: Theme.status-error;
-                            font-size: Theme.font-sm;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
+                if root.form-error != "" : MobileNotice { text: root.form-error; kind: 2; }
 
                 MobileTextField {
                     label: "Group Name";
@@ -216,6 +199,7 @@ export component MobileGroupsPage inherits VerticalLayout {
                     MobileButton {
                         horizontal-stretch: 2;
                         label: "Save Group";
+                        icon: "check";
                         variant: "primary";
                         clicked => { root.save-group(); }
                     }
@@ -223,8 +207,12 @@ export component MobileGroupsPage inherits VerticalLayout {
 
                 if root.form-editing-id != "" : MobileButton {
                     label: "Delete Group";
+                    icon: "trash";
                     variant: "danger";
-                    clicked => { root.delete-group(root.form-editing-id); }
+                    clicked => {
+                        ConfirmUi.ask("group", root.form-editing-id, "Delete group?",
+                            "The hosts of " + root.form-name + " are kept without a group.");
+                    }
                 }
             }
         }

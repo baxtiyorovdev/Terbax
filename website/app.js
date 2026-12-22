@@ -1,6 +1,6 @@
 {
   const REPO = 'baxtiyorovdev/Terbax';
-  const OS_NAMES = { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' };
+  const OS_NAMES = { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android' };
 
   // Release files by the end of their name. The first entry for an OS and architecture is the default.
   const FILES = [
@@ -11,7 +11,7 @@
     ['linux', 'x64', 'appimage', 'linux-x64.AppImage'], ['linux', 'arm64', 'appimage', 'linux-arm64.AppImage'],
     ['linux', 'x64', 'deb', 'linux-amd64.deb'], ['linux', 'arm64', 'deb', 'linux-arm64.deb'],
     ['linux', 'x64', 'targz', 'linux-x64.tar.gz'], ['linux', 'arm64', 'targz', 'linux-arm64.tar.gz'],
-    ['android', 'universal', 'apk', 'android.apk'], ['ios', 'arm64', 'ipa', 'ios-unsigned.ipa'],
+    ['android', 'universal', 'apk', 'android.apk'],
   ].map(([os, arch, kind, suffix]) => ({ os, arch, kind, suffix }));
 
   // Used until GitHub answers, and when it does not (offline, or its hourly limit is reached).
@@ -21,7 +21,7 @@
       'windows-x64.msi': 14966784, 'windows-arm64.msi': 13746176, 'windows-x64.zip': 19162170, 'windows-arm64.zip': 17736658,
       'macos-arm64.dmg': 17675147, 'macos-x64.dmg': 19503062, 'macos-arm64.tar.gz': 16284167, 'macos-x64.tar.gz': 17920933,
       'linux-x64.AppImage': 20048376, 'linux-arm64.AppImage': 19163656, 'linux-amd64.deb': 15918158, 'linux-arm64.deb': 15193770,
-      'linux-x64.tar.gz': 21289497, 'linux-arm64.tar.gz': 20238195, 'android.apk': 81776553, 'ios-unsigned.ipa': 14095747,
+      'linux-x64.tar.gz': 21289497, 'linux-arm64.tar.gz': 20238195, 'android.apk': 81776553,
     },
   };
 
@@ -70,7 +70,7 @@
   const t = () => UI[lang];
   const mb = (bytes) => `${new Intl.NumberFormat(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(bytes / 1048576)} ${t().mb}`;
   const archName = (f) => t().arch[`${f.os}-${f.arch}`] || t().arch[f.arch];
-  const ext = (f) => ({ msi: '.msi', zip: '.zip', dmg: '.dmg', targz: '.tar.gz', macgz: '.tar.gz', deb: '.deb', appimage: '.AppImage', apk: '.apk', ipa: '.ipa' })[f.kind];
+  const ext = (f) => ({ msi: '.msi', zip: '.zip', dmg: '.dmg', targz: '.tar.gz', macgz: '.tar.gz', deb: '.deb', appimage: '.AppImage', apk: '.apk' })[f.kind];
 
   function best(os, arch) {
     const fits = release.files.filter((f) => f.os === os && f.arch === arch);
@@ -102,11 +102,10 @@
       $('#detected').textContent = t().unknown;
       return;
     }
-    // An unsigned .ipa cannot be opened on the phone, so send iOS visitors to the instructions first.
-    main.href = me.os === 'ios' ? '#download' : file.url;
-    $('#get-label').textContent = me.os === 'ios' ? t().iosGet : t().get(OS_NAMES[me.os]);
+    main.href = file.url;
+    $('#get-label').textContent = t().get(OS_NAMES[me.os]);
     $('#get-meta').textContent = `${ext(file)}, ${mb(file.size)}`;
-    const system = me.os === 'android' || me.os === 'ios' ? OS_NAMES[me.os] : `${OS_NAMES[me.os]}, ${archName(file)}`;
+    const system = me.os === 'android' ? OS_NAMES[me.os] : `${OS_NAMES[me.os]}, ${archName(file)}`;
     $('#detected').textContent = me.os === 'macos' && !me.sure ? t().macGuess : t().detected(system);
     const other = best(me.os, me.arch === 'x64' ? 'arm64' : 'x64');
     if (other && other !== file && !me.sure) {

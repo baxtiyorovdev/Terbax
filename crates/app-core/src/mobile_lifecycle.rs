@@ -1,7 +1,7 @@
 //! Mobile lifecycle, network change, and resource-optimization coordinator.
 //!
-//! Mobile operating systems (Android & iOS) aggressively suspend backgrounded
-//! apps and reclaim TCP sockets. This coordinator tracks lifecycle state
+//! Android aggressively suspends backgrounded
+//! apps and reclaims TCP sockets. This coordinator tracks lifecycle state
 //! honestly, pauses screen redraws while backgrounded or off-screen, prunes
 //! unused sessions, trims terminal scrollback under memory pressure, and
 //! surfaces clear interruption states with safe one-tap reconnection.
@@ -264,11 +264,6 @@ impl MobileLifecycleCoordinator {
                         user_notice = Some(format!(
                             "{interrupted_sessions} SSH session(s) interrupted while suspended. Tap Reconnect to resume safely."
                         ));
-                    } else if exceeded_grace && !previously_connected.is_empty() {
-                        user_notice = Some(
-                            "Returned from background. If a session stops responding, tap Reconnect."
-                                .to_owned(),
-                        );
                     }
                 }
             }
@@ -358,13 +353,15 @@ impl MobileLifecycleCoordinator {
         }
     }
 
-    /// Responds to Android `onTrimMemory` or iOS `didReceiveMemoryWarning`.
+    /// Responds to Android `onTrimMemory`.
     pub fn handle_memory_pressure(
         &mut self,
         level: MemoryPressureLevel,
         terminals: &mut TerminalSessionManager,
     ) -> MobileLifecycleReport {
         self.memory_pressure = level;
+        // Without open tabs there is nothing to trim, so there is nothing to report.
+        let had_sessions = !terminals.is_empty();
         let mut pruned_sessions = 0usize;
         let mut user_notice = None;
 
@@ -405,7 +402,7 @@ impl MobileLifecycleCoordinator {
             interrupted_sessions: 0,
             pruned_sessions,
             vault_locked: false,
-            user_notice,
+            user_notice: user_notice.filter(|_| had_sessions),
         }
     }
 
@@ -469,7 +466,8 @@ mod tests {
         assert!(!coord.should_pause_rendering());
 
         let t0 = Instant::now();
-        let bg = coord.handle_lifecycle_change_at(AppLifecycleState::Background, t0, &mut mgr, None);
+        let bg =
+            coord.handle_lifecycle_change_at(AppLifecycleState::Background, t0, &mut mgr, None);
         assert!(bg.rendering_paused);
         assert_eq!(bg.lifecycle, AppLifecycleState::Background);
 
@@ -500,10 +498,19 @@ mod tests {
             .expect("open tab");
 
         let mut coord = MobileLifecycleCoordinator::default();
+        let mut no_tabs = TerminalSessionManager::new(MOBILE_DEFAULT_SCROLLBACK_LIMIT);
+        let idle = coord.handle_memory_pressure(MemoryPressureLevel::Moderate, &mut no_tabs);
+        assert_eq!(idle.user_notice, None);
+
         let mem = coord.handle_memory_pressure(MemoryPressureLevel::Critical, &mut terminals);
         assert_eq!(mem.memory_pressure, MemoryPressureLevel::Critical);
+        assert!(mem.user_notice.is_some());
         assert_eq!(
-            terminals.active_session().expect("active").summary().scrollback_limit,
+            terminals
+                .active_session()
+                .expect("active")
+                .summary()
+                .scrollback_limit,
             coord.policy().critical_scrollback
         );
 
@@ -511,11 +518,8 @@ mod tests {
         assert!(!offline.network.is_online());
         assert!(offline.user_notice.is_some());
 
-        let term_report = coord.handle_lifecycle_change(
-            AppLifecycleState::Terminating,
-            &mut terminals,
-            None,
-        );
+        let term_report =
+            coord.handle_lifecycle_change(AppLifecycleState::Terminating, &mut terminals, None);
         assert_eq!(term_report.lifecycle, AppLifecycleState::Terminating);
         assert!(terminals.is_empty());
 

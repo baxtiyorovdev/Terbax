@@ -949,8 +949,8 @@ fn host_to_ui(
         status_label: status.status_label.into(),
         active_sessions: i32::try_from(status.active_sessions).unwrap_or(0),
         last_connected: format_relative_timestamp(host.last_connected_at).into(),
-        created_at: crate::format_unix_date(host.created_at).into(),
-        updated_at: crate::format_unix_date(host.updated_at).into(),
+        created_at: app_core::format_unix_date(host.created_at).into(),
+        updated_at: app_core::format_unix_date(host.updated_at).into(),
         notes: host.notes.clone().into(),
         favorite: host.favorite,
         proxy_command: proxy_command.into(),
@@ -999,6 +999,6 @@ fn format_relative_timestamp(ts: Option<i64>) -> String {
     } else if diff < 7 * 86_400 {
         format!("{}d ago", diff / 86_400)
     } else {
-        crate::format_unix_date(timestamp)
+        app_core::format_unix_date(timestamp)
     }
 }

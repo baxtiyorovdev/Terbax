@@ -65,10 +65,13 @@ jobs:
             packaging/windows/generate_cert.sh \
             apps/mobile/android/build_android.sh \
             apps/mobile/android/smoke_test.sh \
-            apps/mobile/android/check_native_libs.sh \
-            apps/mobile/ios/build_for_ios_with_cargo.bash; do
+            apps/mobile/android/check_native_libs.sh; do
             bash -n "${script}"
           done
+
+      - name: Test release version numbering
+        shell: bash
+        run: python3 -m unittest discover -s packaging
 
   updater:
     name: Updater (${{ matrix.os }})
@@ -136,6 +139,8 @@ jobs:
             echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
             echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/${NDK_VERSION}"
             echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/${NDK_VERSION}"
+            # skia-bindings reads the NDK headers with libclang; the system one is too old for them.
+            echo "LIBCLANG_PATH=${SDK_ROOT}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/lib"
             echo "ANDROID_JAR=${SDK_ROOT}/platforms/android-35/android.jar"
             echo "ANDROID_D8_JAR=${SDK_ROOT}/build-tools/35.0.0/lib/d8.jar"
             echo "ANDROID_BUILD_TOOLS_VERSION=35.0.0"

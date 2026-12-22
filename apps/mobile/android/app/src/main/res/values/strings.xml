@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Terbax</string>
+    <string name="sessions_channel">Active sessions</string>
+    <plurals name="active_sessions">
+        <item quantity="one">%d active connection</item>
+        <item quantity="other">%d active connections</item>
+    </plurals>
+    <string name="active_sessions_hint">Kept open in the background. Tap to return.</string>
+</resources>

@@ -1,5 +1,5 @@
-//! UI-independent terminal rendering abstraction compatible with Slint (and future
-//! Android/iOS frontends).
+//! UI-independent terminal rendering abstraction shared by the desktop and
+//! Android frontends.
 //!
 //! Produces coalesced styled text runs per dirty row so UI frameworks update only
 //! changed viewport regions rather than rebuilding the entire terminal per character.

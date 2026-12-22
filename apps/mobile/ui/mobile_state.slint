@@ -1,0 +1,294 @@
+// State shared between Rust and the pages that have their own adapters in `src/`.
+
+export struct SftpTargetItem {
+    // 0 = live SSH session, 1 = saved host
+    kind: int,
+    id: string,
+    label: string,
+    detail: string,
+}
+
+export struct SftpEntryItem {
+    name: string,
+    is-dir: bool,
+    is-link: bool,
+    icon: string,
+    // 0 = folder, 1 = plain, 2 = code, 3 = media, 4 = archive, 5 = key, 6 = executable
+    tone: int,
+    detail: string,
+    permissions: string,
+}
+
+export struct SftpCrumb {
+    label: string,
+    path: string,
+}
+
+export struct TransferItem {
+    id: int,
+    name: string,
+    is-upload: bool,
+    progress: string,
+    fraction: float,
+    status: string,
+    active: bool,
+    failed: bool,
+}
+
+// String functions that Slint does not have, implemented in Rust.
+export global TextTools {
+    // `text` without line breaks
+    pure callback one-line(string) -> string;
+    // `text` with `part` inserted at a byte offset: text, offset, part
+    pure callback insert(string, int, string) -> string;
+    // Byte offset of the word being composed: old text, old offset, old word, new text, new word
+    pure callback composed-at(string, int, string, string, string) -> int;
+}
+
+export global SftpUi {
+    // 0 = not connected, 1 = connected, 2 = connecting, 3 = connection lost
+    in property <int> status: 0;
+    in property <string> host-label: "";
+    in property <string> status-detail: "";
+    in property <[SftpTargetItem]> targets: [];
+
+    in property <[SftpEntryItem]> entries: [];
+    in property <string> path: "";
+    in property <[SftpCrumb]> crumbs: [];
+    in property <bool> loading: false;
+    in property <string> error: "";
+
+    in-out property <bool> transfers-open: false;
+    in property <[TransferItem]> transfers: [];
+    in property <int> active-transfers: 0;
+
+    // Entry whose action sheet is open; empty when closed.
+    in-out property <string> selected: "";
+    in-out property <bool> selected-is-dir: false;
+    in-out property <string> selected-detail: "";
+    in-out property <string> selected-permissions: "";
+
+    // One-field dialog: 1 = new folder, 2 = rename, 3 = permissions, 4 = go to path
+    in-out property <int> name-dialog: 0;
+    in-out property <string> name-value: "";
+    in property <string> name-error: "";
+
+    in-out property <bool> add-open: false;
+    in-out property <bool> confirm-open: false;
+    in property <string> confirm-title: "";
+    in property <string> confirm-message: "";
+    in property <string> confirm-label: "";
+
+    callback connect-target(int, string);
+    callback disconnect();
+    callback open-entry(string);
+    callback open-path(string);
+    callback go-up();
+    callback refresh();
+    callback upload-files();
+    callback upload-folder();
+    callback download-selected();
+    callback copy-path();
+    callback begin-name-dialog(int);
+    callback submit-name();
+    callback delete-selected();
+    callback respond-confirm(bool);
+    callback cancel-transfer(int);
+    callback clear-transfers();
+}
+
+export struct SnippetItem {
+    id: string,
+    name: string,
+    description: string,
+    command: string,
+    category: string,
+    tags: string,
+    risky: bool,
+}
+
+export global SnippetsUi {
+    // 0 = list, 1 = editor
+    in-out property <int> subview: 0;
+    in property <[SnippetItem]> items: [];
+    in property <[string]> categories: [];
+    in property <int> total-count: 0;
+    in-out property <string> search-text: "";
+    in-out property <string> category-filter: "";
+    in property <string> run-target: "";
+
+    in-out property <string> form-editing-id: "";
+    in-out property <string> form-name: "";
+    in-out property <string> form-description: "";
+    in-out property <string> form-command: "";
+    in-out property <string> form-category: "";
+    in-out property <string> form-tags: "";
+    in-out property <string> form-error: "";
+
+    in-out property <bool> confirm-open: false;
+    in property <string> confirm-title: "";
+    in property <string> confirm-reasons: "";
+    in property <string> confirm-command: "";
+    in property <string> confirm-target: "";
+
+    callback filter-changed();
+    callback new-clicked();
+    callback edit-clicked(string);
+    callback save-form();
+    callback delete-snippet(string);
+    callback copy-clicked(string);
+    callback run-clicked(string);
+    callback respond-run(bool);
+}
+
+export struct ProfileHostItem {
+    id: string,
+    name: string,
+    endpoint: string,
+}
+
+export struct ForwardRuleItem {
+    id: string,
+    label: string,
+    // 0 = local, 1 = remote, 2 = dynamic (SOCKS5)
+    kind: int,
+    listen: string,
+    destination: string,
+    auto-start: bool,
+    public-bind: bool,
+}
+
+export struct ActiveForwardItem {
+    id: string,
+    summary: string,
+    // 0 = active, 1 = stopped, 2 = failed
+    state: int,
+    state-label: string,
+    stats: string,
+}
+
+export global ProfileUi {
+    // 0 = host list, 1 = connection options of one host
+    in-out property <int> subview: 0;
+    // Tab of the options page: 0 = tunnels, 1 = jump hosts, 2 = options
+    in-out property <int> tab: 0;
+    in property <[ProfileHostItem]> hosts: [];
+    in property <string> host-id: "";
+    in property <string> host-name: "";
+    in property <string> notice: "";
+    // 0 = info, 1 = success, 2 = error
+    in property <int> notice-kind: 0;
+
+    in-out property <string> connect-timeout: "";
+    in-out property <string> keepalive: "";
+    // 0 = host default, 1 = key, 2 = password
+    in-out property <int> preferred-auth: 0;
+    in-out property <string> terminal-type: "";
+    in-out property <bool> compression: false;
+    in-out property <string> environment: "";
+    in property <bool> has-proxy-command: false;
+    in property <[ProfileHostItem]> jump-chain: [];
+
+    in property <[ForwardRuleItem]> rules: [];
+    in-out property <bool> rule-form-open: false;
+    in-out property <string> rule-label: "";
+    in-out property <int> rule-kind: 0;
+    in-out property <string> rule-bind-address: "127.0.0.1";
+    in-out property <string> rule-bind-port: "";
+    in-out property <string> rule-target-host: "";
+    in-out property <string> rule-target-port: "";
+    in-out property <bool> rule-allow-public: false;
+    in-out property <bool> rule-auto-start: false;
+    in-out property <string> rule-error: "";
+
+    in property <bool> has-session: false;
+    in property <[ActiveForwardItem]> forwards: [];
+
+    callback select-host(string);
+    callback add-jump(string);
+    callback remove-jump(int);
+    callback move-jump-up(int);
+    callback save-options();
+    callback reset-options();
+    callback add-rule();
+    callback delete-rule(string);
+    callback start-rule(string);
+    callback stop-forward(string);
+    callback refresh-forwards();
+}
+
+export struct KeyHostItem {
+    id: string,
+    name: string,
+    endpoint: string,
+    linked: bool,
+}
+
+// Details of one SSH key.
+export global KeyUi {
+    in property <string> id: "";
+    in-out property <string> name: "";
+    in property <string> algorithm: "";
+    in property <string> fingerprint: "";
+    in property <string> public-key: "";
+    in property <bool> has-private-key: false;
+    in property <bool> passphrase-protected: false;
+    in property <[KeyHostItem]> hosts: [];
+    in property <string> notice: "";
+    in property <int> notice-kind: 0;
+
+    in-out property <string> current-passphrase: "";
+    in-out property <string> new-passphrase: "";
+    in-out property <string> new-passphrase-confirm: "";
+
+    // 0 = encrypted Terbax backup, 1 = private key file as stored, 2 = private key without passphrase
+    in-out property <int> export-mode: 0;
+    in-out property <string> export-key-passphrase: "";
+    in-out property <string> export-backup-passphrase: "";
+    in-out property <string> export-backup-confirm: "";
+    in-out property <bool> export-acknowledged: false;
+
+    callback open(string);
+    callback rename();
+    callback save-public-key();
+    callback change-passphrase();
+    callback export-key();
+    callback toggle-host(string, bool);
+}
+
+export enum UpdateStage { Available, Downloading, Installing, Manual, Failed }
+
+export global UpdateUi {
+    in-out property <bool> open: false;
+    in property <bool> checking: false;
+    in property <string> version: "";
+    in property <string> current-version: "";
+    in-out property <UpdateStage> stage: UpdateStage.Available;
+    in property <float> progress: 0;
+    in property <string> error: "";
+
+    callback check();
+    callback install();
+    callback cancel();
+    callback open-page();
+}
+
+// Asks before something is deleted.
+export global ConfirmUi {
+    in-out property <bool> open: false;
+    in-out property <string> title: "";
+    in-out property <string> message: "";
+    in-out property <string> label: "Delete";
+    in-out property <string> kind: "";
+    in-out property <string> id: "";
+
+    callback accepted(string, string);
+
+    public function ask(kind: string, id: string, title: string, message: string) {
+        root.kind = kind;
+        root.id = id;
+        root.title = title;
+        root.message = message;
+        root.open = true;
+    }
+}

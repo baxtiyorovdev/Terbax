@@ -6,16 +6,16 @@
 //! only ever sent to a terminal after an explicit *Run* click (plus confirmation for
 //! commands that look destructive).
 
+use crate::show_toast;
 use crate::terminal_adapter::DesktopTerminalAdapter;
 use crate::ui::{
     ActiveForwardRow, ForwardRuleRow, MainWindow, ProfileHostItem, ProfileUi, SnippetRow,
     SnippetsUi,
 };
-use crate::{format_unix_date, show_toast};
 use app_core::{
     AppController, AppError, ForwardingRuleInput, InteractiveTerminalSession, SnippetExecutionPlan,
-    SnippetInput, TerminalSessionStatus, format_environment, forward_spec_from_rule,
-    parse_environment_input,
+    SnippetInput, TerminalSessionStatus, format_environment, format_unix_date,
+    forward_spec_from_rule, parse_environment_input,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use ssh_core::{
@@ -594,9 +594,8 @@ fn save_profile(window: &MainWindow, ctx: &Ctx, reset: bool) {
             }
         };
         profile.jump_host_ids = ctx.state.borrow().jump_chain.clone();
-        profile.proxy_command = ssh_core::normalize_proxy_command(Some(
-            ui.get_proxy_command().to_string(),
-        ));
+        profile.proxy_command =
+            ssh_core::normalize_proxy_command(Some(ui.get_proxy_command().to_string()));
     }
     match ctrl.save_connection_profile(profile) {
         Ok(_) => {

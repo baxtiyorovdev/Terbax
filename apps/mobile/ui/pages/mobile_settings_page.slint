@@ -1,11 +1,17 @@
 import { AboutSlint } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+import { UpdateUi } from "../mobile_state.slint";
 import {
     MobileButton,
     MobileCard,
+    MobileCardTitle,
     MobileChip,
+    MobileIconButton,
+    MobileNotice,
     MobileSectionHeader,
     MobileTextField,
+    MobileToggleRow,
+    MobileScroll,
 } from "../components/mobile_kit.slint";
 
 export component MobileSettingsPage inherits VerticalLayout {
@@ -32,7 +38,7 @@ export component MobileSettingsPage inherits VerticalLayout {
     in property <string> backup-status-message: "";
     in property <bool> backup-status-error: false;
 
-    // Backup import state (.sshx picked via Android SAF / iOS Document Picker)
+    // Backup import state (.sshx picked through the Android file picker)
     in property <string> picked-backup-name: "";
     in property <bool> picked-backup-encrypted: false;
     in-out property <string> import-password: "";
@@ -50,15 +56,19 @@ export component MobileSettingsPage inherits VerticalLayout {
     callback inspect-picked-backup();
     callback restore-picked-backup();
     callback prune-idle-sessions();
+    callback import-ssh-config();
+    callback back-clicked();
 
     spacing: 0px;
 
     MobileSectionHeader {
         title: "Settings";
-        subtitle: root.platform-label + " · v" + root.app-version + " · baxtiyorov.dev";
+        subtitle: "Terbax v" + root.app-version;
+        show-back: true;
+        back-clicked => { root.back-clicked(); }
     }
 
-    Flickable {
+    MobileScroll {
         vertical-stretch: 1;
         content-height: settings-col.preferred-height;
 
@@ -74,11 +84,12 @@ export component MobileSettingsPage inherits VerticalLayout {
                     padding: 14px;
                     spacing: 12px;
 
-                    Text {
-                        text: "Terminal & Display";
-                        color: Theme.text-primary;
-                        font-size: Theme.font-lg;
-                        font-weight: 700;
+                    MobileCardTitle { icon: "type"; text: "Appearance & terminal"; }
+
+                    MobileToggleRow {
+                        label: "Dark theme";
+                        checked: root.dark-mode;
+                        toggled => { root.toggle-dark-mode(); }
                     }
 
                     HorizontalLayout {
@@ -86,33 +97,15 @@ export component MobileSettingsPage inherits VerticalLayout {
 
                         Text {
                             horizontal-stretch: 1;
-                            text: "Appearance";
-                            color: Theme.text-secondary;
+                            text: "Terminal font size";
+                            color: Theme.text-primary;
                             font-size: Theme.font-subheading;
                             vertical-alignment: center;
                         }
 
-                        MobileChip {
-                            label: root.dark-mode ? "Dark Mode" : "Light Mode";
-                            active: true;
-                            clicked => { root.toggle-dark-mode(); }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-
-                        Text {
-                            horizontal-stretch: 1;
-                            text: "Terminal Font Size";
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-subheading;
-                            vertical-alignment: center;
-                        }
-
-                        MobileButton {
-                            label: "−";
-                            compact: true;
+                        MobileIconButton {
+                            icon: "minus";
+                            label: "Smaller";
                             clicked => { root.font-size-delta(-1); }
                         }
 
@@ -125,9 +118,9 @@ export component MobileSettingsPage inherits VerticalLayout {
                             vertical-alignment: center;
                         }
 
-                        MobileButton {
-                            label: "+";
-                            compact: true;
+                        MobileIconButton {
+                            icon: "plus";
+                            label: "Larger";
                             clicked => { root.font-size-delta(1); }
                         }
                     }
@@ -136,7 +129,7 @@ export component MobileSettingsPage inherits VerticalLayout {
                         spacing: 6px;
 
                         Text {
-                            text: "Mobile Scrollback Limit (memory-bounded)";
+                            text: "Scrollback, lines";
                             color: Theme.text-secondary;
                             font-size: Theme.font-sm;
                         }
@@ -167,22 +160,11 @@ export component MobileSettingsPage inherits VerticalLayout {
                         }
                     }
 
-                    HorizontalLayout {
-                        spacing: 8px;
-
-                        Text {
-                            horizontal-stretch: 1;
-                            text: "SSH Keepalive Probes";
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-subheading;
-                            vertical-alignment: center;
-                        }
-
-                        MobileChip {
-                            label: root.keepalive-enabled ? "Enabled (30s)" : "Disabled";
-                            active: root.keepalive-enabled;
-                            clicked => { root.toggle-keepalive(); }
-                        }
+                    MobileToggleRow {
+                        label: "SSH keepalive";
+                        detail: "Checks the connection every 30 seconds";
+                        checked: root.keepalive-enabled;
+                        toggled => { root.toggle-keepalive(); }
                     }
                 }
             }
@@ -193,12 +175,7 @@ export component MobileSettingsPage inherits VerticalLayout {
                     padding: 14px;
                     spacing: 8px;
 
-                    Text {
-                        text: "Secure Storage";
-                        color: Theme.text-primary;
-                        font-size: Theme.font-lg;
-                        font-weight: 700;
-                    }
+                    MobileCardTitle { icon: "shield"; text: "Secure storage"; }
 
                     Text {
                         text: "Backend: " + root.secret-store-label;
@@ -208,7 +185,7 @@ export component MobileSettingsPage inherits VerticalLayout {
                     }
 
                     Text {
-                        text: "Private SSH keys and saved passwords are stored exclusively in Android Keystore / iOS Keychain (or an explicitly unlocked Argon2id + XChaCha20-Poly1305 vault) — never in ordinary preferences.";
+                        text: "Private keys and saved passwords are encrypted with Android Keystore, or with a passphrase vault (Argon2id, XChaCha20-Poly1305) when Keystore is not available.";
                         color: Theme.text-secondary;
                         font-size: Theme.font-xs;
                         wrap: word-wrap;
@@ -216,6 +193,7 @@ export component MobileSettingsPage inherits VerticalLayout {
 
                     if !root.secret-store-available && root.uses-encrypted-vault : MobileButton {
                         label: "Unlock Encrypted Vault";
+                        icon: "unlock";
                         variant: "primary";
                         clicked => { root.open-unlock-vault(); }
                     }
@@ -228,66 +206,44 @@ export component MobileSettingsPage inherits VerticalLayout {
                     padding: 14px;
                     spacing: 12px;
 
-                    Text {
-                        text: "Import / Export (.sshx)";
-                        color: Theme.text-primary;
-                        font-size: Theme.font-lg;
-                        font-weight: 700;
-                    }
+                    MobileCardTitle { icon: "archive"; text: "Backup"; }
 
-                    if root.backup-status-message != "" : Rectangle {
-                        border-radius: Theme.radius-md;
-                        background: root.backup-status-error ? Theme.status-error-soft : Theme.status-online-soft;
-                        border-width: 1px;
-                        border-color: root.backup-status-error ? Theme.status-error-border : Theme.status-online;
-
-                        HorizontalLayout {
-                            padding: 10px;
-                            Text {
-                                text: root.backup-status-message;
-                                color: root.backup-status-error ? Theme.status-error : Theme.status-online-text;
-                                font-size: Theme.font-sm;
-                                wrap: word-wrap;
-                            }
-                        }
+                    if root.backup-status-message != "" : MobileNotice {
+                        text: root.backup-status-message;
+                        kind: root.backup-status-error ? 2 : 1;
                     }
 
                     Text {
-                        text: "Export Encrypted Backup";
+                        text: "Export";
                         color: Theme.text-primary;
                         font-size: Theme.font-subheading;
                         font-weight: 600;
                     }
 
                     MobileTextField {
-                        label: "Backup Encryption Password (min 8 chars)";
-                        placeholder: "Strong backup passphrase";
+                        label: "Backup password (at least 8 characters)";
+                        placeholder: "";
                         password: true;
                         text <=> root.export-password;
                     }
 
                     MobileTextField {
-                        label: "Confirm Password";
-                        placeholder: "Repeat passphrase";
+                        label: "Repeat password";
+                        placeholder: "";
                         password: true;
                         text <=> root.export-password-confirm;
                     }
 
-                    MobileChip {
-                        label: root.export-include-private-keys
-                            ? "✓ Include Encrypted Private Keys"
-                            : "Include Private Keys (Off)";
-                        active: root.export-include-private-keys;
-                        clicked => { root.export-include-private-keys = !root.export-include-private-keys; }
+                    MobileToggleRow {
+                        label: "Include private keys";
+                        checked: root.export-include-private-keys;
+                        toggled => { root.export-include-private-keys = !root.export-include-private-keys; }
                     }
 
-                    if root.export-include-private-keys : MobileChip {
-                        label: root.export-risk-acknowledged
-                            ? "✓ I understand private key export risks"
-                            : "Tap to confirm private key export";
-                        danger: !root.export-risk-acknowledged;
-                        active: root.export-risk-acknowledged;
-                        clicked => { root.export-risk-acknowledged = !root.export-risk-acknowledged; }
+                    if root.export-include-private-keys : MobileToggleRow {
+                        label: "I understand that the backup gives access to my servers";
+                        checked: root.export-risk-acknowledged;
+                        toggled => { root.export-risk-acknowledged = !root.export-risk-acknowledged; }
                     }
 
                     HorizontalLayout {
@@ -295,14 +251,16 @@ export component MobileSettingsPage inherits VerticalLayout {
 
                         MobileButton {
                             horizontal-stretch: 1;
-                            label: "Save .sshx";
+                            label: "Save";
+                            icon: "download";
                             variant: "primary";
                             clicked => { root.export-backup-to-picker(); }
                         }
 
                         if root.share-sheet-supported : MobileButton {
                             horizontal-stretch: 1;
-                            label: "Share Backup";
+                            label: "Share";
+                            icon: "upload";
                             variant: "secondary";
                             clicked => { root.share-backup-sheet(); }
                         }
@@ -311,7 +269,7 @@ export component MobileSettingsPage inherits VerticalLayout {
                     Rectangle { height: 1px; background: Theme.border-subtle; }
 
                     Text {
-                        text: "Import .sshx Archive";
+                        text: "Restore";
                         color: Theme.text-primary;
                         font-size: Theme.font-subheading;
                         font-weight: 600;
@@ -319,15 +277,16 @@ export component MobileSettingsPage inherits VerticalLayout {
 
                     MobileButton {
                         label: root.picked-backup-name == ""
-                            ? "Pick .sshx File (System Picker)"
-                            : "Picked: " + root.picked-backup-name;
+                            ? "Choose .sshx File"
+                            : root.picked-backup-name;
+                        icon: "file";
                         variant: "secondary";
                         clicked => { root.pick-import-backup(); }
                     }
 
                     if root.picked-backup-name != "" && root.picked-backup-encrypted : MobileTextField {
-                        label: "Archive Password";
-                        placeholder: "Enter .sshx backup password";
+                        label: "Backup password";
+                        placeholder: "";
                         password: true;
                         text <=> root.import-password;
                     }
@@ -345,6 +304,7 @@ export component MobileSettingsPage inherits VerticalLayout {
                         if root.import-ready : MobileButton {
                             horizontal-stretch: 1;
                             label: "Restore";
+                            icon: "check";
                             variant: "primary";
                             clicked => { root.restore-picked-backup(); }
                         }
@@ -359,18 +319,59 @@ export component MobileSettingsPage inherits VerticalLayout {
                 }
             }
 
-            // Mobile Lifecycle & Resource Diagnostics
+            MobileCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+
+                    MobileCardTitle { icon: "hosts"; text: "Import from OpenSSH"; }
+
+                    Text {
+                        text: "Choose a copy of ~/.ssh/config to add its hosts, jump hosts and tunnels.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
+
+                    MobileButton {
+                        label: "Choose Config File";
+                        icon: "file";
+                        compact: true;
+                        clicked => { root.import-ssh-config(); }
+                    }
+                }
+            }
+
+            MobileCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+
+                    MobileCardTitle { icon: "refresh"; text: "Updates"; }
+
+                    Text {
+                        text: "Installed version: " + root.app-version;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                    }
+
+                    MobileButton {
+                        label: UpdateUi.checking ? "Checking…" : "Check for Updates";
+                        icon: "refresh";
+                        compact: true;
+                        enabled: !UpdateUi.checking;
+                        clicked => { UpdateUi.check(); }
+                    }
+                }
+            }
+
+            // Lifecycle and resource state
             MobileCard {
                 VerticalLayout {
                     padding: 14px;
                     spacing: 8px;
 
-                    Text {
-                        text: "Mobile Lifecycle & Resources";
-                        color: Theme.text-primary;
-                        font-size: Theme.font-lg;
-                        font-weight: 700;
-                    }
+                    MobileCardTitle { icon: "activity"; text: "Status"; }
 
                     Text {
                         text: "Network: " + root.network-label + " · Memory: " + root.memory-pressure-label + " · Sessions: " + root.active-session-count;
@@ -381,14 +382,15 @@ export component MobileSettingsPage inherits VerticalLayout {
                     }
 
                     Text {
-                        text: "Android and iOS suspend background apps to save battery. SSH sessions cannot be guaranteed persistent while suspended; interrupted sessions clearly display their state with one-tap Reconnect.";
+                        text: "While sessions are open, a notification keeps Terbax running in the background. Android may still cut the network in deep sleep; such sessions are marked as interrupted and can be reconnected with one tap.";
                         color: Theme.text-muted;
                         font-size: Theme.font-xs;
                         wrap: word-wrap;
                     }
 
                     MobileButton {
-                        label: "Close Idle / Disconnected Sessions";
+                        label: "Close Disconnected Sessions";
+                        icon: "close";
                         variant: "secondary";
                         compact: true;
                         clicked => { root.prune-idle-sessions(); }
@@ -402,12 +404,7 @@ export component MobileSettingsPage inherits VerticalLayout {
                     padding: 14px;
                     spacing: 8px;
 
-                    Text {
-                        text: "About Terbax";
-                        color: Theme.text-primary;
-                        font-size: Theme.font-lg;
-                        font-weight: 700;
-                    }
+                    MobileCardTitle { icon: "info"; text: "About"; }
 
                     Text {
                         text: "Terbax v" + root.app-version + " · © baxtiyorov.dev\nLicensed under MIT OR Apache-2.0.";

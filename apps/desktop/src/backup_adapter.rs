@@ -4,8 +4,8 @@
 //! view models back to Slint. All validation, cryptography, and storage logic lives in
 //! the `backup` crate; this module only manages UI selection state and file paths.
 
-use crate::format_unix_date;
 use crate::ui::{BackupPickItem, BackupUi, MainWindow};
+use app_core::format_unix_date;
 use app_core::{
     AppController, AppError, default_ssh_config_path, default_system_username,
     parse_ssh_config_file,
@@ -1114,16 +1114,16 @@ fn import_ssh_config(win: &MainWindow, ctx: &Ctx) {
 
     if parsed.hosts.is_empty() {
         ui.set_ssh_config_result(
-            format!(
-                "No concrete Host entries were found in {}.",
-                path.display()
-            )
-            .into(),
+            format!("No concrete Host entries were found in {}.", path.display()).into(),
         );
         return;
     }
 
-    let report = match ctx.controller.borrow().import_ssh_config_hosts(&parsed.hosts) {
+    let report = match ctx
+        .controller
+        .borrow()
+        .import_ssh_config_hosts(&parsed.hosts)
+    {
         Ok(report) => report,
         Err(err) => {
             ui.set_ssh_config_error(format!("Import failed: {err}").into());

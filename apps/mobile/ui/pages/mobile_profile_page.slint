@@ -1,0 +1,542 @@
+import { Theme } from "theme.slint";
+import { Icon } from "components/icon.slint";
+import { ConfirmUi, ProfileUi } from "../mobile_state.slint";
+import {
+    MobileButton,
+    MobileCard,
+    MobileCardTitle,
+    MobileChip,
+    MobileEmptyState,
+    MobileIconButton,
+    MobileListRow,
+    MobileNotice,
+    MobileSectionHeader,
+    MobileTextField,
+    MobileToggleRow,
+    MobileScroll,
+} from "../components/mobile_kit.slint";
+
+export component MobileProfilePage inherits VerticalLayout {
+    callback back-clicked();
+
+    pure function kind-name(kind: int) -> string {
+        return kind == 0 ? "Local" : kind == 1 ? "Remote" : "SOCKS5";
+    }
+
+    if ProfileUi.subview == 0 : VerticalLayout {
+        vertical-stretch: 1;
+
+        MobileSectionHeader {
+            title: "Tunnels & Connection";
+            subtitle: "Choose a host";
+            show-back: true;
+            back-clicked => { root.back-clicked(); }
+        }
+
+        MobileScroll {
+            vertical-stretch: 1;
+            content-height: hosts-col.preferred-height;
+
+            hosts-col := VerticalLayout {
+                width: parent.width;
+                padding: 12px;
+                spacing: 10px;
+                alignment: start;
+
+                if ProfileUi.hosts.length == 0 : MobileEmptyState {
+                    icon: "ports";
+                    title: "No hosts yet";
+                    text: "Add a host first, then set up its port forwarding and jump hosts here.";
+                }
+
+                for host in ProfileUi.hosts : MobileListRow {
+                    icon: "hosts";
+                    title: host.name;
+                    detail: host.endpoint;
+                    clicked => { ProfileUi.select-host(host.id); }
+                }
+            }
+        }
+    }
+
+    if ProfileUi.subview == 1 : VerticalLayout {
+        vertical-stretch: 1;
+
+        MobileSectionHeader {
+            title: ProfileUi.host-name;
+            subtitle: "Tunnels & connection";
+            show-back: true;
+            back-clicked => { root.back-clicked(); }
+        }
+
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 8px;
+
+            MobileChip {
+                horizontal-stretch: 1;
+                label: "Tunnels";
+                icon: "ports";
+                active: ProfileUi.tab == 0;
+                clicked => { ProfileUi.tab = 0; ProfileUi.notice = ""; }
+            }
+
+            MobileChip {
+                horizontal-stretch: 1;
+                label: "Jump";
+                icon: "link";
+                active: ProfileUi.tab == 1;
+                clicked => { ProfileUi.tab = 1; ProfileUi.notice = ""; }
+            }
+
+            MobileChip {
+                horizontal-stretch: 1;
+                label: "Options";
+                icon: "sliders";
+                active: ProfileUi.tab == 2;
+                clicked => { ProfileUi.tab = 2; ProfileUi.notice = ""; }
+            }
+        }
+
+        MobileScroll {
+            vertical-stretch: 1;
+            content-height: profile-col.preferred-height;
+
+            profile-col := VerticalLayout {
+                width: parent.width;
+                padding: 12px;
+                padding-top: 0px;
+                spacing: 12px;
+                alignment: start;
+
+                if ProfileUi.notice != "" : MobileNotice {
+                    text: ProfileUi.notice;
+                    kind: ProfileUi.notice-kind;
+                }
+
+                // ---- Tunnels ----
+                if ProfileUi.tab == 0 && ProfileUi.has-session && ProfileUi.forwards.length > 0 : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            MobileCardTitle { horizontal-stretch: 1; icon: "activity"; text: "Active"; }
+
+                            MobileIconButton {
+                                icon: "refresh";
+                                label: "Refresh";
+                                clicked => { ProfileUi.refresh-forwards(); }
+                            }
+                        }
+
+                        for forward in ProfileUi.forwards : HorizontalLayout {
+                            spacing: 8px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 3px;
+
+                                Text {
+                                    text: forward.summary;
+                                    color: Theme.text-primary;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.font-sm;
+                                    wrap: char-wrap;
+                                }
+
+                                Text {
+                                    text: forward.state-label + " · " + forward.stats;
+                                    color: forward.state == 0
+                                        ? Theme.status-online-text
+                                        : forward.state == 2
+                                        ? Theme.status-error
+                                        : Theme.text-secondary;
+                                    font-size: Theme.font-xs;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            if forward.state == 0 : MobileButton {
+                                label: "Stop";
+                                compact: true;
+                                clicked => { ProfileUi.stop-forward(forward.id); }
+                            }
+                        }
+                    }
+                }
+
+                if ProfileUi.tab == 0 && !ProfileUi.has-session && ProfileUi.rules.length > 0 : MobileNotice {
+                    text: "Connect a terminal to this host to start its tunnels.";
+                }
+
+                if ProfileUi.tab == 0 && ProfileUi.rules.length == 0 && !ProfileUi.rule-form-open : MobileEmptyState {
+                    icon: "ports";
+                    title: "No tunnels";
+                    text: "Open a remote database or web panel on this phone, publish a local port on the server, or use the server as a SOCKS5 proxy.";
+                }
+
+                for rule in ProfileUi.tab == 0 ? ProfileUi.rules : [] : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: rule.label != "" ? rule.label : root.kind-name(rule.kind) + " tunnel";
+                                color: Theme.text-primary;
+                                font-size: Theme.font-lg;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: root.kind-name(rule.kind) + (rule.auto-start ? " · auto" : "");
+                                color: Theme.accent-text;
+                                font-size: Theme.font-xs;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: rule.listen + "  →  " + rule.destination;
+                            color: Theme.text-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.font-sm;
+                            wrap: char-wrap;
+                        }
+
+                        if rule.public-bind : HorizontalLayout {
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon { name: "warning"; size: 14px; color: Theme.status-error; }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: "Reachable from other devices";
+                                color: Theme.status-error;
+                                font-size: Theme.font-xs;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Start";
+                                icon: "play";
+                                compact: true;
+                                enabled: ProfileUi.has-session;
+                                clicked => { ProfileUi.start-rule(rule.id); }
+                            }
+
+                            MobileIconButton {
+                                icon: "trash";
+                                label: "Delete";
+                                clicked => {
+                                    ConfirmUi.ask("rule", rule.id, "Delete tunnel?", rule.listen + " → " + rule.destination);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if ProfileUi.tab == 0 && !ProfileUi.rule-form-open : MobileButton {
+                    label: "Add Tunnel";
+                    icon: "plus";
+                    variant: ProfileUi.rules.length == 0 ? "primary" : "secondary";
+                    clicked => { ProfileUi.rule-form-open = true; }
+                }
+
+                if ProfileUi.tab == 0 && ProfileUi.rule-form-open : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+
+                        MobileCardTitle { icon: "ports"; text: "New tunnel"; }
+
+                        if ProfileUi.rule-error != "" : MobileNotice { text: ProfileUi.rule-error; kind: 2; }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            for name[index] in ["Local", "Remote", "SOCKS5"] : MobileChip {
+                                horizontal-stretch: 1;
+                                label: name;
+                                active: ProfileUi.rule-kind == index;
+                                clicked => { ProfileUi.rule-kind = index; }
+                            }
+                        }
+
+                        Text {
+                            text: ProfileUi.rule-kind == 0
+                                ? "A port on this phone leads to an address the server can reach."
+                                : ProfileUi.rule-kind == 1
+                                ? "A port on the server leads to an address this phone can reach."
+                                : "A SOCKS5 proxy on this phone sends traffic through the server.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                        }
+
+                        MobileTextField {
+                            label: "Name";
+                            placeholder: "Database";
+                            text <=> ProfileUi.rule-label;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MobileTextField {
+                                horizontal-stretch: 2;
+                                label: "Listen address";
+                                placeholder: "127.0.0.1";
+                                mono: true;
+                                text <=> ProfileUi.rule-bind-address;
+                            }
+
+                            MobileTextField {
+                                horizontal-stretch: 1;
+                                label: "Port";
+                                placeholder: "5432";
+                                mono: true;
+                                numeric: true;
+                                text <=> ProfileUi.rule-bind-port;
+                            }
+                        }
+
+                        if ProfileUi.rule-kind != 2 : HorizontalLayout {
+                            spacing: 8px;
+
+                            MobileTextField {
+                                horizontal-stretch: 2;
+                                label: "Destination host";
+                                placeholder: "localhost";
+                                mono: true;
+                                text <=> ProfileUi.rule-target-host;
+                            }
+
+                            MobileTextField {
+                                horizontal-stretch: 1;
+                                label: "Port";
+                                placeholder: "5432";
+                                mono: true;
+                                numeric: true;
+                                text <=> ProfileUi.rule-target-port;
+                            }
+                        }
+
+                        MobileToggleRow {
+                            label: "Start after connecting";
+                            checked: ProfileUi.rule-auto-start;
+                            toggled => { ProfileUi.rule-auto-start = !ProfileUi.rule-auto-start; }
+                        }
+
+                        MobileToggleRow {
+                            label: "Allow other devices";
+                            detail: "Needed to listen on an address other than 127.0.0.1";
+                            checked: ProfileUi.rule-allow-public;
+                            toggled => { ProfileUi.rule-allow-public = !ProfileUi.rule-allow-public; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Cancel";
+                                clicked => {
+                                    ProfileUi.rule-form-open = false;
+                                    ProfileUi.rule-error = "";
+                                }
+                            }
+
+                            MobileButton {
+                                horizontal-stretch: 1;
+                                label: "Add";
+                                icon: "check";
+                                variant: "primary";
+                                clicked => { ProfileUi.add-rule(); }
+                            }
+                        }
+                    }
+                }
+
+                // ---- Jump hosts ----
+                if ProfileUi.tab == 1 : MobileNotice {
+                    text: "Terbax connects through these hosts in order, from top to bottom, and then to " + ProfileUi.host-name + ".";
+                }
+
+                for hop[index] in ProfileUi.tab == 1 ? ProfileUi.jump-chain : [] : MobileCard {
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+
+                        Text {
+                            text: (index + 1) + ".";
+                            color: Theme.accent-text;
+                            font-size: Theme.font-lg;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: hop.name;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-lg;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: hop.endpoint;
+                                color: Theme.text-secondary;
+                                font-family: Theme.font-mono;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                        }
+
+                        MobileIconButton {
+                            icon: "arrow-up";
+                            label: "Move up";
+                            enabled: index > 0;
+                            clicked => { ProfileUi.move-jump-up(index); }
+                        }
+
+                        MobileIconButton {
+                            icon: "close";
+                            label: "Remove";
+                            clicked => { ProfileUi.remove-jump(index); }
+                        }
+                    }
+                }
+
+                if ProfileUi.tab == 1 : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+
+                        MobileCardTitle { icon: "plus"; text: "Add a jump host"; }
+
+                        if ProfileUi.hosts.length < 2 : Text {
+                            text: "There are no other hosts to connect through.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                        }
+
+                        for host in ProfileUi.hosts : VerticalLayout {
+                            if host.id != ProfileUi.host-id : MobileChip {
+                                label: host.name + "  ·  " + host.endpoint;
+                                clicked => { ProfileUi.add-jump(host.id); }
+                            }
+                        }
+                    }
+                }
+
+                // ---- Options ----
+                if ProfileUi.tab == 2 : MobileCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MobileTextField {
+                                horizontal-stretch: 1;
+                                label: "Timeout, s";
+                                placeholder: "Default";
+                                numeric: true;
+                                text <=> ProfileUi.connect-timeout;
+                            }
+
+                            MobileTextField {
+                                horizontal-stretch: 1;
+                                label: "Keepalive, s";
+                                placeholder: "Default";
+                                numeric: true;
+                                text <=> ProfileUi.keepalive;
+                            }
+                        }
+
+                        Text {
+                            text: "Try this authentication first";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            for name[index] in ["Default", "Key", "Password"] : MobileChip {
+                                horizontal-stretch: 1;
+                                label: name;
+                                active: ProfileUi.preferred-auth == index;
+                                clicked => { ProfileUi.preferred-auth = index; }
+                            }
+                        }
+
+                        MobileTextField {
+                            label: "Terminal type";
+                            placeholder: "xterm-256color";
+                            mono: true;
+                            text <=> ProfileUi.terminal-type;
+                        }
+
+                        MobileTextField {
+                            label: "Environment variables, one NAME=value per line";
+                            placeholder: "LANG=en_US.UTF-8";
+                            mono: true;
+                            multiline: true;
+                            text <=> ProfileUi.environment;
+                        }
+
+                        MobileToggleRow {
+                            label: "Compression";
+                            detail: "Can help on slow mobile networks";
+                            checked: ProfileUi.compression;
+                            toggled => { ProfileUi.compression = !ProfileUi.compression; }
+                        }
+                    }
+                }
+
+                if ProfileUi.tab == 2 && ProfileUi.has-proxy-command : MobileNotice {
+                    text: "This host has a ProxyCommand. Android cannot run it, so the host only connects from a computer.";
+                }
+
+                if ProfileUi.tab != 0 : HorizontalLayout {
+                    spacing: 8px;
+
+                    MobileButton {
+                        horizontal-stretch: 1;
+                        label: "Reset";
+                        clicked => { ProfileUi.reset-options(); }
+                    }
+
+                    MobileButton {
+                        horizontal-stretch: 2;
+                        label: "Save";
+                        icon: "check";
+                        variant: "primary";
+                        clicked => { ProfileUi.save-options(); }
+                    }
+                }
+            }
+        }
+    }
+}

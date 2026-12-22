@@ -24,9 +24,6 @@ windows-native-keyring-store.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { workspace = true, features = ["keychain"] }
 
-[target.'cfg(target_os = "ios")'.dependencies]
-apple-native-keyring-store = { workspace = true, features = ["protected"] }
-
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store.workspace = true
 

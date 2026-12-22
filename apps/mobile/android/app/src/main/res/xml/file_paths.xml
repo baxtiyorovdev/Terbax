@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Restrict FileProvider strictly to ephemeral exported .sshx share cache files -->
+    <!-- Only exported .sshx archives and downloaded updates can be shared -->
     <cache-path name="shared_backups" path="share/" />
+    <!-- Rust keeps its cache in <cacheDir>/terbax (crates/platform/src/mobile.rs) -->
+    <cache-path name="updates" path="terbax/updates/" />
 </paths>

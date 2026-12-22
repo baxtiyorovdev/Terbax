@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- android:configChanges of MainActivity: every change, because Android closes the open
+         sessions when it recreates the activity. It is a number because the SDK has no name
+         for assetsPaths (0x80000000) before API 36. That one changes when the user picks
+         another wallpaper or theme.
+         0x0000ffff: mcc to grammaticalGender, 0x10000000: fontWeightAdjustment,
+         0x40000000: fontScale. -->
+    <integer name="handled_config_changes">0xd000ffff</integer>
+</resources>

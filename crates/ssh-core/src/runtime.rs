@@ -30,7 +30,7 @@ impl SharedRuntime {
     /// Call this once during application startup and pass clones to any subsystems
     /// that require async execution.
     pub fn new() -> Result<Self, SshError> {
-        let (min_workers, max_workers) = if cfg!(any(target_os = "android", target_os = "ios")) {
+        let (min_workers, max_workers) = if cfg!(target_os = "android") {
             // Keep background thread footprint minimal on mobile devices.
             (1, 2)
         } else {

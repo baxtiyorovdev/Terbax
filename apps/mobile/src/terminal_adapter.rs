@@ -3,12 +3,13 @@
 //! soft keyboard sentinel input, sticky `Ctrl`/`Alt` modifiers, touch scrolling,
 //! touch selection, and host-key verification prompts.
 
+use crate::shell::with_shell;
 use crate::ui::{MobileTabItem, MobileTerminalRowItem, MobileTerminalSpanItem, MobileWindow};
 use app_core::{
     AppController, MobileSpecialKey, MobileTerminalInputController, TerminalNotifyFn,
     TerminalSessionId, TerminalSessionManager,
 };
-use slint::{Color, Model, ModelRc, SharedString, VecModel, Weak};
+use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use ssh_core::{HostKeyDecision, HostKeyStatus, PendingHostKeyPrompt};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -19,10 +20,101 @@ use terminal_core::{
     TerminalKeyAction, TerminalSize,
 };
 
-/// Sentinel zero-width space kept inside the mobile soft-keyboard `TextInput`
-/// so soft-keyboard Backspace reliably produces an empty-string edit diff on
-/// both Android IMEs and iOS UIKit keyboards.
-pub const SOFT_INPUT_SENTINEL: &str = "\u{200B}";
+/// Zero-width spaces kept in front of the text in the soft-keyboard `TextInput`, so that
+/// Backspace always has something to delete. Several of them, because a held Backspace can
+/// delete the next one before the buffer is refilled.
+pub const SOFT_INPUT_SENTINEL: &str =
+    "\u{200B}\u{200B}\u{200B}\u{200B}\u{200B}\u{200B}\u{200B}\u{200B}";
+const SENTINEL_CHAR: char = '\u{200B}';
+/// The buffer is refilled when fewer placeholder characters are left.
+const SOFT_INPUT_MIN_SENTINELS: usize = 4;
+/// The buffer is emptied when it gets longer than this many bytes.
+const SOFT_INPUT_MAX_LEN: usize = 256;
+
+/// What the soft keyboard changed: characters deleted at the end, then text added.
+#[derive(Debug, PartialEq, Eq)]
+struct SoftInputDelta {
+    backspaces: usize,
+    added: String,
+}
+
+impl SoftInputDelta {
+    fn between(old: &str, new: &str) -> Self {
+        let common: usize = old
+            .chars()
+            .zip(new.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum();
+        let added: String = new[common..]
+            .chars()
+            .filter(|&ch| ch != SENTINEL_CHAR)
+            .collect();
+        // Enter may replace the word being composed. It must not delete what was typed.
+        let backspaces = if added.starts_with('\n') {
+            0
+        } else {
+            old[common..].chars().count()
+        };
+        Self { backspaces, added }
+    }
+}
+
+/// Copy of the soft-keyboard buffer as last sent to the terminal.
+///
+/// Keyboards compose whole words and may rewrite them (autocorrection, swiping), so the
+/// terminal gets the difference between two states of the buffer instead of single keys.
+#[derive(Debug)]
+struct SoftInputMirror {
+    text: String,
+    composing: bool,
+    /// The text before the last reset. The keyboard may still report changes to it.
+    before_reset: Option<String>,
+}
+
+impl SoftInputMirror {
+    fn new() -> Self {
+        Self {
+            text: SOFT_INPUT_SENTINEL.to_owned(),
+            composing: false,
+            before_reset: None,
+        }
+    }
+
+    fn update(&mut self, text: &str, preedit: &str) -> SoftInputDelta {
+        let current = format!("{text}{preedit}");
+        self.composing = !preedit.is_empty();
+        if current == self.text {
+            return SoftInputDelta::between("", "");
+        }
+        let base = match self.before_reset.take() {
+            Some(old) if current.starts_with(&old) => old,
+            _ => std::mem::take(&mut self.text),
+        };
+        let delta = SoftInputDelta::between(&base, &current);
+        self.text = current;
+        delta
+    }
+
+    /// Changing the buffer while a word is being composed would confuse the keyboard.
+    fn needs_reset(&self) -> bool {
+        let sentinels = self
+            .text
+            .chars()
+            .take_while(|&ch| ch == SENTINEL_CHAR)
+            .count();
+        !self.composing
+            && (sentinels < SOFT_INPUT_MIN_SENTINELS
+                || self.text.contains('\n')
+                || self.text.len() > SOFT_INPUT_MAX_LEN)
+    }
+
+    fn reset(&mut self) {
+        let old = std::mem::replace(&mut self.text, SOFT_INPUT_SENTINEL.to_owned());
+        // Only text that cannot be typed again after the reset tells the two apart.
+        self.before_reset = (old.contains('\n') || old.len() > SOFT_INPUT_MAX_LEN).then_some(old);
+    }
+}
 
 /// Mobile terminal adapter state bound to `MobileWindow`.
 pub struct MobileTerminalAdapter {
@@ -33,6 +125,7 @@ pub struct MobileTerminalAdapter {
     viewport_size: TerminalSize,
     pending_host_keys: VecDeque<PendingHostKeyPrompt>,
     active_host_key: Option<PendingHostKeyPrompt>,
+    soft_input: SoftInputMirror,
 }
 
 impl std::fmt::Debug for MobileTerminalAdapter {
@@ -57,6 +150,7 @@ impl MobileTerminalAdapter {
             viewport_size: TerminalSize::new(48, 24).unwrap_or_default(),
             pending_host_keys: VecDeque::new(),
             active_host_key: None,
+            soft_input: SoftInputMirror::new(),
         }
     }
 
@@ -224,47 +318,40 @@ impl MobileTerminalAdapter {
         window.set_terminal_alt_state(self.input.alt_state().ui_code());
     }
 
-    /// Handles text committed by the Android/iOS soft keyboard via the sentinel `TextInput`.
-    pub fn handle_soft_input_edited(&mut self, window: &MobileWindow, raw_text: &str) {
-        if raw_text == SOFT_INPUT_SENTINEL {
-            return;
-        }
-        // Reset sentinel immediately so future keypresses and backspaces keep diffing cleanly.
-        window.set_terminal_soft_input_buffer(SOFT_INPUT_SENTINEL.into());
-
-        let Some(active) = self.manager.active_session() else {
-            return;
-        };
-
-        if raw_text.is_empty() {
-            // Sentinel was deleted -> user pressed Backspace on the soft keyboard!
-            let bytes = self.input.encode_soft_backspace(&active);
-            active.send_bytes(bytes);
-        } else {
-            let committed = raw_text
-                .strip_prefix(SOFT_INPUT_SENTINEL)
-                .or_else(|| raw_text.strip_suffix(SOFT_INPUT_SENTINEL))
-                .unwrap_or(raw_text);
-            if !committed.is_empty() {
-                let bytes = self.input.encode_soft_keyboard_text(committed, &active);
+    /// Sends what changed in the soft-keyboard buffer: `text` is committed, `preedit` is the
+    /// word still being composed.
+    pub fn handle_soft_input(&mut self, window: &MobileWindow, text: &str, preedit: &str) {
+        let delta = self.soft_input.update(text, preedit);
+        if let Some(active) = self.manager.active_session() {
+            for _ in 0..delta.backspaces {
+                active.send_bytes(self.input.encode_soft_backspace(&active));
+            }
+            if !delta.added.is_empty() {
+                let bytes = self.input.encode_soft_keyboard_text(&delta.added, &active);
                 active.send_bytes(bytes);
             }
         }
-
         window.set_terminal_ctrl_state(self.input.ctrl_state().ui_code());
         window.set_terminal_alt_state(self.input.alt_state().ui_code());
+
+        if self.soft_input.needs_reset() {
+            // Later, because Slint is still applying this change to the input.
+            let window = window.as_weak();
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                if let Some(window) = window.upgrade() {
+                    with_ui_terminal_adapter(|adapter| adapter.reset_soft_input(&window));
+                }
+            });
+        }
     }
 
-    /// Handles Return/Enter pressed on the mobile soft keyboard.
-    pub fn handle_soft_input_enter(&mut self, window: &MobileWindow) {
-        window.set_terminal_soft_input_buffer(SOFT_INPUT_SENTINEL.into());
-        if let Some(active) = self.manager.active_session()
-            && let Some(bytes) = self.input.handle_special_key(MobileSpecialKey::Enter, &active)
-        {
-            active.send_bytes(bytes);
+    fn reset_soft_input(&mut self, window: &MobileWindow) {
+        if self.soft_input.needs_reset() {
+            self.soft_input.reset();
+            window.set_terminal_soft_input_buffer(SOFT_INPUT_SENTINEL.into());
+            let resets = window.get_terminal_soft_input_resets();
+            window.set_terminal_soft_input_resets(resets.wrapping_add(1));
         }
-        window.set_terminal_ctrl_state(self.input.ctrl_state().ui_code());
-        window.set_terminal_alt_state(self.input.alt_state().ui_code());
     }
 
     /// Handles optional hardware/Bluetooth keyboard shortcuts attached to a mobile device.
@@ -295,12 +382,16 @@ impl MobileTerminalAdapter {
             TerminalKeyAction::Copy => self.copy_selection(controller),
             TerminalKeyAction::Paste => self.paste_clipboard(controller),
             TerminalKeyAction::ScrollPageUp => {
-                active.scroll_up(usize::from(self.viewport_size.rows.saturating_sub(2).max(1)));
+                active.scroll_up(usize::from(
+                    self.viewport_size.rows.saturating_sub(2).max(1),
+                ));
                 self.sync_ui(window, false);
                 None
             }
             TerminalKeyAction::ScrollPageDown => {
-                active.scroll_down(usize::from(self.viewport_size.rows.saturating_sub(2).max(1)));
+                active.scroll_down(usize::from(
+                    self.viewport_size.rows.saturating_sub(2).max(1),
+                ));
                 self.sync_ui(window, false);
                 None
             }
@@ -426,6 +517,14 @@ pub fn unregister_ui_terminal_adapter() {
     });
 }
 
+fn with_ui_terminal_adapter(f: impl FnOnce(&mut MobileTerminalAdapter)) {
+    UI_MOBILE_TERMINAL.with(|slot| {
+        if let Some(adapter) = slot.borrow().as_ref() {
+            f(&mut adapter.borrow_mut());
+        }
+    });
+}
+
 /// Refreshes dirty terminal rows on the Slint UI thread.
 pub fn dispatch_ui_terminal_refresh(window: &MobileWindow) {
     UI_MOBILE_TERMINAL.with(|slot| {
@@ -433,6 +532,7 @@ pub fn dispatch_ui_terminal_refresh(window: &MobileWindow) {
             adapter.borrow_mut().sync_ui(window, false);
         }
     });
+    with_shell(|shell| shell.report_active_sessions());
 }
 
 /// Enqueues an incoming SSH host-key verification prompt on the Slint UI thread.
@@ -442,4 +542,76 @@ pub fn dispatch_ui_host_key_prompt(window: &MobileWindow, prompt: PendingHostKey
             adapter.borrow_mut().enqueue_host_key_prompt(window, prompt);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SOFT_INPUT_SENTINEL, SoftInputMirror};
+
+    /// Feeds buffer states behind the placeholder and returns what the terminal receives,
+    /// with `<` for Backspace.
+    fn typed(states: &[(&str, &str)]) -> String {
+        let mut mirror = SoftInputMirror::new();
+        let mut out = String::new();
+        for (text, preedit) in states {
+            let delta = mirror.update(&format!("{SOFT_INPUT_SENTINEL}{text}"), preedit);
+            out.push_str(&"<".repeat(delta.backspaces));
+            out.push_str(&delta.added);
+        }
+        out
+    }
+
+    #[test]
+    fn composed_words_are_sent_letter_by_letter() {
+        assert_eq!(
+            typed(&[("", "l"), ("", "ls"), ("ls", ""), ("ls ", "")]),
+            "ls "
+        );
+        assert_eq!(typed(&[("", "д"), ("", "до"), ("", "д"), ("", "")]), "до<<");
+    }
+
+    #[test]
+    fn a_corrected_word_replaces_only_its_end() {
+        assert_eq!(typed(&[("", "gti"), ("git ", "")]), "gti<<it ");
+    }
+
+    #[test]
+    fn repeated_reports_send_nothing() {
+        assert_eq!(typed(&[("", "a"), ("", "a"), ("a", ""), ("a", "")]), "a");
+    }
+
+    #[test]
+    fn enter_never_deletes_the_composed_word() {
+        assert_eq!(typed(&[("", "ls"), ("\n", "")]), "ls\n");
+        assert_eq!(typed(&[("", "ls"), ("ls\n", "")]), "ls\n");
+    }
+
+    #[test]
+    fn backspace_works_on_an_empty_line() {
+        let mut mirror = SoftInputMirror::new();
+        let mut left = SOFT_INPUT_SENTINEL.to_owned();
+        for _ in 0..5 {
+            left.pop();
+            assert_eq!(mirror.update(&left, "").backspaces, 1);
+        }
+        assert!(mirror.needs_reset());
+        mirror.reset();
+        assert!(!mirror.needs_reset());
+        assert_eq!(mirror.update(SOFT_INPUT_SENTINEL, "").backspaces, 0);
+    }
+
+    #[test]
+    fn a_late_change_after_enter_does_not_repeat_the_command() {
+        let mut mirror = SoftInputMirror::new();
+        let sent = format!("{SOFT_INPUT_SENTINEL}ls\n");
+        mirror.update(&sent, "");
+        mirror.reset();
+        assert_eq!(mirror.update(SOFT_INPUT_SENTINEL, "").added, "");
+        assert_eq!(mirror.update(&sent, "p").added, "p");
+
+        let mut mirror = SoftInputMirror::new();
+        mirror.update(&sent, "");
+        mirror.reset();
+        assert_eq!(mirror.update(SOFT_INPUT_SENTINEL, "ls").added, "ls");
+    }
 }

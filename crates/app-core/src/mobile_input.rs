@@ -1,6 +1,6 @@
 //! Touch-first mobile terminal input state machine and viewport resize math.
 //!
-//! Designed for Android and iOS devices where no hardware keyboard is assumed:
+//! Designed for Android devices where no hardware keyboard is assumed:
 //! - Sticky one-shot / locked `Ctrl` and `Alt` modifier toggles
 //! - Special key toolbar encoding (`Esc`, `Tab`, `Ctrl+C`, `Ctrl+D`, arrows, etc.)
 //!   delegated through `terminal-core`'s VT100/xterm `KeyInputEncoder`
@@ -291,7 +291,7 @@ impl MobileTerminalInputController {
         }
     }
 
-    /// Encodes text committed by the Android/iOS soft keyboard or IME into PTY bytes,
+    /// Encodes text committed by the Android soft keyboard or IME into PTY bytes,
     /// applying active sticky `Ctrl`/`Alt` modifiers to single-character inputs.
     pub fn encode_soft_keyboard_text(
         &mut self,
@@ -416,7 +416,10 @@ mod tests {
         let mut input = MobileTerminalInputController::new();
 
         // One-shot Ctrl + 'l' -> 0x0C, then auto-clears
-        assert_eq!(input.handle_special_key(MobileSpecialKey::Ctrl, &session), None);
+        assert_eq!(
+            input.handle_special_key(MobileSpecialKey::Ctrl, &session),
+            None
+        );
         assert_eq!(input.ctrl_state(), StickyModifierState::OneShot);
         assert_eq!(input.encode_soft_keyboard_text("l", &session), vec![0x0C]);
         assert_eq!(input.ctrl_state(), StickyModifierState::Off);
@@ -425,8 +428,14 @@ mod tests {
         input.tap_alt();
         input.tap_alt();
         assert_eq!(input.alt_state(), StickyModifierState::Locked);
-        assert_eq!(input.encode_soft_keyboard_text("b", &session), vec![0x1B, b'b']);
-        assert_eq!(input.encode_soft_keyboard_text("f", &session), vec![0x1B, b'f']);
+        assert_eq!(
+            input.encode_soft_keyboard_text("b", &session),
+            vec![0x1B, b'b']
+        );
+        assert_eq!(
+            input.encode_soft_keyboard_text("f", &session),
+            vec![0x1B, b'f']
+        );
         assert_eq!(input.alt_state(), StickyModifierState::Locked);
         input.tap_alt();
         assert_eq!(input.alt_state(), StickyModifierState::Off);

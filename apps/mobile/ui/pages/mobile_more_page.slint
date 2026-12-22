@@ -1,0 +1,79 @@
+import { Theme } from "theme.slint";
+import { LogoLockup } from "components/icon.slint";
+import { MobileListRow, MobileScroll } from "../components/mobile_kit.slint";
+
+export component MobileMorePage inherits VerticalLayout {
+    in property <string> app-version;
+    in property <int> group-count;
+    in property <int> key-count;
+    in property <bool> network-offline;
+    callback open-section(int);
+
+    Rectangle {
+        height: 60px;
+        background: Theme.bg-sidebar;
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+
+            LogoLockup { horizontal-stretch: 1; mark-size: 28px; }
+
+            Text {
+                text: "v" + root.app-version;
+                color: Theme.text-secondary;
+                font-family: Theme.font-mono;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.border-subtle;
+        }
+    }
+
+    MobileScroll {
+        vertical-stretch: 1;
+        content-height: more-col.preferred-height;
+
+        more-col := VerticalLayout {
+            width: parent.width;
+            padding: 12px;
+            spacing: 10px;
+            alignment: start;
+
+            MobileListRow {
+                icon: "groups";
+                title: "Groups";
+                detail: "Sort hosts by project or environment";
+                value: root.group-count;
+                clicked => { root.open-section(1); }
+            }
+
+            MobileListRow {
+                icon: "key";
+                title: "SSH Keys";
+                detail: "Generate, import, export and link keys";
+                value: root.key-count;
+                clicked => { root.open-section(2); }
+            }
+
+            MobileListRow {
+                icon: "ports";
+                title: "Tunnels & Connection";
+                detail: "Port forwarding, jump hosts, SSH options";
+                clicked => { root.open-section(7); }
+            }
+
+            MobileListRow {
+                icon: "settings";
+                title: "Settings";
+                detail: "Appearance, backup, updates, about";
+                clicked => { root.open-section(4); }
+            }
+        }
+    }
+}

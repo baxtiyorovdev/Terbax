@@ -1,23 +1,25 @@
 //! Thread-safe mobile runtime event dispatcher routing OS lifecycle, network,
 //! memory pressure, and soft-keyboard metrics onto the Slint UI event loop.
 
-use platform::{
-    AppLifecycleState, MemoryPressureLevel, NetworkConnectivity, SoftKeyboardMetrics,
-};
+use platform::{AppLifecycleState, MemoryPressureLevel, NetworkConnectivity, SoftKeyboardMetrics};
 use std::sync::{Arc, OnceLock, RwLock};
 
 /// Mobile OS runtime event dispatched from Android JNI / `android-activity`
-/// or iOS UIKit / `NWPathMonitor` callbacks.
+/// callbacks.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MobileRuntimeEvent {
     /// Application moved between foreground, inactive, background, screen lock, or termination.
     Lifecycle(AppLifecycleState),
     /// Network connectivity changed (Wi-Fi, Cellular, Offline, handoff).
     Network(NetworkConnectivity),
-    /// OS memory pressure warning (`onTrimMemory` / `didReceiveMemoryWarning`).
+    /// OS memory pressure warning (`onTrimMemory`).
     MemoryPressure(MemoryPressureLevel),
     /// Native soft keyboard height / visibility update.
     KeyboardMetrics(SoftKeyboardMetrics),
+    /// The system Back button or gesture.
+    BackPressed,
+    /// Another app asked Terbax to open a document.
+    DocumentOpened,
 }
 
 type EventSink = Arc<dyn Fn(MobileRuntimeEvent) + Send + Sync>;

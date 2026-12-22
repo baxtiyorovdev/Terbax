@@ -1,4 +1,4 @@
-//! Finds, verifies and installs new Terbax desktop releases from GitHub.
+//! Finds, verifies and installs new Terbax releases from GitHub.
 //!
 //! - The newest version is read from the `releases/latest` redirect, so there is no
 //!   API rate limit and nothing about the user is sent.
@@ -18,7 +18,7 @@ pub use install::Restart;
 use ring::digest;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use ureq::ResponseExt;
@@ -106,16 +106,26 @@ impl Update {
     ///
     /// `progress` receives downloaded and total bytes (`0` if unknown) and returns
     /// `false` to cancel. Once the result is [`Restart::launch`]ed the app must exit.
+    ///
+    /// Not available on Android, where the system installs the [`Update::download`]ed
+    /// package.
     pub fn install(
         &self,
         staging: &Path,
-        mut progress: impl FnMut(u64, u64) -> bool,
+        progress: impl FnMut(u64, u64) -> bool,
     ) -> Result<Restart, UpdateError> {
-        let package = self
-            .package
-            .as_ref()
-            .ok_or_else(|| UpdateError::Install("this copy cannot update itself".to_owned()))?;
+        let file = self.download(staging, progress)?;
+        self.package()?.installer.install(&file, staging)
+    }
 
+    /// Downloads the release file for this copy into `staging` and verifies it.
+    /// `progress` works as in [`Update::install`].
+    pub fn download(
+        &self,
+        staging: &Path,
+        mut progress: impl FnMut(u64, u64) -> bool,
+    ) -> Result<PathBuf, UpdateError> {
+        let package = self.package()?;
         fs::create_dir_all(staging)?;
         let file = staging.join(&package.file_name);
 
@@ -128,8 +138,13 @@ impl Update {
             .limit(MAX_DOWNLOAD_BYTES)
             .reader();
         save_verified(reader, &file, &package.sha256, |done| progress(done, total))?;
+        Ok(file)
+    }
 
-        package.installer.install(&file, staging)
+    fn package(&self) -> Result<&Package, UpdateError> {
+        self.package
+            .as_ref()
+            .ok_or_else(|| UpdateError::Install("this copy cannot update itself".to_owned()))
     }
 }
 
@@ -192,7 +207,11 @@ fn download_url(version: &ReleaseVersion, file_name: &str) -> String {
 #[expect(deprecated)]
 fn agent(timeout: Duration) -> ureq::Agent {
     let tls = TlsConfig::builder()
-        .root_certs(RootCerts::PlatformVerifier)
+        .root_certs(if cfg!(target_os = "android") {
+            RootCerts::WebPki
+        } else {
+            RootCerts::PlatformVerifier
+        })
         .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .build();
     ureq::Agent::config_builder()

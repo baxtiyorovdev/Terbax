@@ -6,7 +6,9 @@
 //! UI is refreshed at most once per event-loop turn regardless of transfer count.
 
 use crate::ui::{MainWindow, SftpCrumb, SftpEntry, SftpTargetItem, SftpUi, TransferItem};
-use app_core::{AppController, SftpBrowserContext, SftpHostTarget, SftpListing};
+use app_core::{
+    AppController, SftpBrowserContext, SftpHostTarget, SftpListing, transfer_progress_text,
+};
 use sftp_core::{
     EntryKind, FileCategory, LocalEntry, OverwritePolicy, RemoteEntry, RemotePath, SftpError,
     TransferDirection, TransferNotifyFn, TransferProgress, TransferState, format_octal_permissions,
@@ -146,7 +148,7 @@ fn icon_for(category: FileCategory) -> (&'static str, i32) {
 }
 
 fn format_modified(ts: Option<i64>) -> String {
-    ts.map_or_else(|| "—".to_owned(), crate::format_unix_date)
+    ts.map_or_else(|| "—".to_owned(), app_core::format_unix_date)
 }
 
 fn remote_entry_item(entry: &RemoteEntry) -> SftpEntry {
@@ -234,44 +236,6 @@ fn local_crumbs(path: &Path) -> Vec<SftpCrumb> {
 }
 
 fn transfer_item(p: &TransferProgress) -> TransferItem {
-    let total = p.total_bytes.map(format_size);
-    let done = format_size(p.bytes_transferred);
-    let progress = if p.is_dir {
-        match (&p.state, p.total_files, total) {
-            (TransferState::Running, Some(tf), Some(total)) => format!(
-                "{}/{tf} files · {done} / {total} · {}/s",
-                p.files_transferred,
-                format_size(p.bytes_per_second)
-            ),
-            (TransferState::Running, Some(tf), None) => {
-                format!("{}/{tf} files · {done}", p.files_transferred)
-            }
-            (TransferState::Running, None, _) => "Scanning folder…".to_owned(),
-            (TransferState::Completed, Some(tf), Some(total)) => {
-                let noun = if tf == 1 { "file" } else { "files" };
-                format!("{tf} {noun} · {total}")
-            }
-            (TransferState::Completed, Some(tf), None) => {
-                let noun = if tf == 1 { "file" } else { "files" };
-                format!("{tf} {noun} · {done}")
-            }
-            (_, Some(tf), Some(total)) => {
-                format!("{}/{tf} files · {done} / {total}", p.files_transferred)
-            }
-            (_, Some(tf), None) => format!("{}/{tf} files · {done}", p.files_transferred),
-            (_, None, Some(total)) => format!("{done} / {total}"),
-            (_, None, None) => done,
-        }
-    } else {
-        match (&p.state, total) {
-            (TransferState::Running, Some(total)) => {
-                format!("{done} / {total} · {}/s", format_size(p.bytes_per_second))
-            }
-            (TransferState::Completed, Some(total)) => total,
-            (_, Some(total)) => format!("{done} / {total}"),
-            (_, None) => done,
-        }
-    };
     let status = match &p.state {
         TransferState::Failed(err) => format!("Failed: {}", error_message(err)),
         other => other.label(),
@@ -286,7 +250,7 @@ fn transfer_item(p: &TransferProgress) -> TransferItem {
         }
         .into(),
         size: p.total_bytes.map(format_size).unwrap_or_default().into(),
-        progress: progress.into(),
+        progress: transfer_progress_text(p).into(),
         fraction: p.fraction().unwrap_or(0.0),
         status: status.into(),
         active: !p.state.is_finished(),
@@ -416,7 +380,10 @@ fn render_targets(window: &MainWindow, controller: &AppController) {
                 .and_then(|p| p.proxy_command)
                 .is_some();
             let detail = if has_proxy {
-                format!("{}@{}:{} · ProxyCommand", host.username, host.hostname, host.port)
+                format!(
+                    "{}@{}:{} · ProxyCommand",
+                    host.username, host.hostname, host.port
+                )
             } else {
                 format!("{}@{}:{}", host.username, host.hostname, host.port)
             };
@@ -763,11 +730,7 @@ pub fn connect_endpoint(
                                 let _ = ssh.remove_session(session.id());
                             }
                             render_session(win, &ctx.state.borrow());
-                            toast(
-                                win,
-                                &format!("SFTP connection to {label} failed: {err}"),
-                                2,
-                            );
+                            toast(win, &format!("SFTP connection to {label} failed: {err}"), 2);
                         }
                     }
                 });
@@ -1072,14 +1035,13 @@ fn request_download(window: &MainWindow, ctx: &Context, entry: Option<RemoteEntr
     request_download_to(window, ctx, entry, local_dir);
 }
 
-fn request_download_to(
-    window: &MainWindow,
-    ctx: &Context,
-    entry: RemoteEntry,
-    local_dir: PathBuf,
-) {
+fn request_download_to(window: &MainWindow, ctx: &Context, entry: RemoteEntry, local_dir: PathBuf) {
     if entry.kind == EntryKind::Symlink && entry.link_target_kind.is_none() {
-        toast(window, "This link is broken or its target is inaccessible", 1);
+        toast(
+            window,
+            "This link is broken or its target is inaccessible",
+            1,
+        );
         return;
     }
     if entry.kind == EntryKind::Other {

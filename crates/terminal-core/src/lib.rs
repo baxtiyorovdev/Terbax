@@ -1,8 +1,8 @@
 //! UI-independent terminal emulation engine and rendering primitives for Terbax.
 //!
 //! # Architecture
-//! Strictly separates the five terminal emulation layers so desktop Slint, Android,
-//! and iOS frontends share identical semantics and never parse SSH protocol data directly:
+//! Strictly separates the five terminal emulation layers so the desktop and Android
+//! frontends share identical semantics and never parse SSH protocol data directly:
 //! 1. **Terminal state** ([`state`]): cursor, modes, pen attributes, scroll margins, title, selection.
 //! 2. **ANSI parsing** ([`parser`]): `vte`-powered byte-stream VT100/xterm escape parser.
 //! 3. **Screen buffer** ([`buffer`]): primary/alternate cell grids, bounded scrollback ring buffer

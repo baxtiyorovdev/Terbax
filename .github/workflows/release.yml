@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Optional custom release tag (defaults to v<Cargo.toml>-build.<run_number>)"
+        description: "Optional custom release tag (defaults to the latest release + 0.0.1)"
         required: false
         type: string
       prerelease:
@@ -37,10 +37,10 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       msi_version: ${{ steps.meta.outputs.msi_version }}
       deb_version: ${{ steps.meta.outputs.deb_version }}
-      prerelease: ${{ steps.meta.outputs.prerelease }}
+      android_version_code: ${{ steps.meta.outputs.android_version_code }}
+      prerelease: ${{ steps.meta.outputs.prerelease == 'true' || inputs.prerelease == true }}
       has_desktop: ${{ steps.targets.outputs.has_desktop }}
       has_android: ${{ steps.targets.outputs.has_android }}
-      has_ios: ${{ steps.targets.outputs.has_ios }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -49,62 +49,10 @@ jobs:
         id: meta
         shell: bash
         env:
-          INPUT_TAG: ${{ inputs.tag }}
-          INPUT_PRERELEASE: ${{ inputs.prerelease }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          RUN_NUMBER: ${{ github.run_number }}
+          TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
-          python3 - <<'PY'
-          import os
-          import re
-          import tomllib
-          from pathlib import Path
-
-          with Path("Cargo.toml").open("rb") as f:
-              cargo = tomllib.load(f)
-
-          version = cargo["workspace"]["package"]["version"].strip()
-          run_number = int(os.environ["RUN_NUMBER"])
-          event_name = os.environ["EVENT_NAME"]
-          ref_type = os.environ["REF_TYPE"]
-          ref_name = os.environ["REF_NAME"]
-          input_tag = os.environ.get("INPUT_TAG", "").strip()
-          input_prerelease = os.environ.get("INPUT_PRERELEASE", "false").lower() == "true"
-
-          if event_name == "workflow_dispatch" and input_tag:
-              tag = input_tag
-          elif ref_type == "tag":
-              tag = ref_name
-          else:
-              tag = f"v{version}-build.{run_number}"
-
-          # MSI requires a 4-part numeric version (Major.Minor.Patch.Build, each <= 65535).
-          base_parts = re.findall(r"\d+", version)[:3]
-          while len(base_parts) < 3:
-              base_parts.append("0")
-          msi_version = f"{base_parts[0]}.{base_parts[1]}.{base_parts[2]}.{run_number % 65535}"
-
-          # Debian version must start with a digit and only contain [0-9A-Za-z.+~-].
-          deb_version = tag.lstrip("vV")
-          if not deb_version or not deb_version[0].isdigit():
-              deb_version = f"{version}-build.{run_number}"
-          deb_version = re.sub(r"[^0-9A-Za-z.+~-]", ".", deb_version)
-
-          is_prerelease = input_prerelease or bool(
-              re.search(r"-(alpha|beta|rc)([.\d]|$)", tag, re.IGNORECASE)
-          )
-
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"tag={tag}\n")
-              out.write(f"version={version}\n")
-              out.write(f"msi_version={msi_version}\n")
-              out.write(f"deb_version={deb_version}\n")
-              out.write(f"prerelease={'true' if is_prerelease else 'false'}\n")
-
-          print(f"Prepared release: tag={tag}, version={version}, msi={msi_version}, deb={deb_version}, prerelease={is_prerelease}")
-          PY
+          set -euo pipefail
+          python3 packaging/release_version.py --tag "${TAG}" | tee -a "$GITHUB_OUTPUT"
 
       - name: Detect available application targets
         id: targets
@@ -112,7 +60,6 @@ jobs:
         run: |
           has_desktop="false"
           has_android="false"
-          has_ios="false"
 
           if [ -f "apps/desktop/Cargo.toml" ]; then
             has_desktop="true"
@@ -120,17 +67,13 @@ jobs:
           if [ -f "apps/mobile/Cargo.toml" ] && [ -d "apps/mobile/android" ]; then
             has_android="true"
           fi
-          if [ -f "apps/mobile/Cargo.toml" ] && { [ -f "apps/mobile/ios/project.yml" ] || compgen -G "apps/mobile/ios/*.xcodeproj" > /dev/null; }; then
-            has_ios="true"
-          fi
 
           {
             echo "has_desktop=${has_desktop}"
             echo "has_android=${has_android}"
-            echo "has_ios=${has_ios}"
           } >> "$GITHUB_OUTPUT"
 
-          echo "Detected targets: desktop=${has_desktop}, android=${has_android}, ios=${has_ios}"
+          echo "Detected targets: desktop=${has_desktop}, android=${has_android}"
 
   build-windows:
     name: Build Windows (${{ matrix.arch }})
@@ -323,7 +266,6 @@ jobs:
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
-          BUILD_NUM: ${{ github.run_number }}
           ARCH: ${{ matrix.arch }}
           TARGET: ${{ matrix.target }}
         run: |
@@ -351,7 +293,7 @@ jobs:
           chmod +x "${APP_DIR}/Contents/MacOS/terbax"
           cp target/dist/Terbax.icns "${APP_DIR}/Contents/Resources/Terbax.icns"
 
-          sed -e "s/@VERSION@/${VERSION}/g" -e "s/@BUILD@/${BUILD_NUM}/g" \
+          sed -e "s/@VERSION@/${VERSION}/g" \
             packaging/macos/Info.plist.in > "${APP_DIR}/Contents/Info.plist"
 
           # Ad-hoc signature required on Apple Silicon so macOS permits execution.
@@ -639,6 +581,8 @@ jobs:
             echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
             echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/${NDK_VERSION}"
             echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/${NDK_VERSION}"
+            # skia-bindings reads the NDK headers with libclang; the system one is too old for them.
+            echo "LIBCLANG_PATH=${SDK_ROOT}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/lib"
             echo "ANDROID_JAR=${SDK_ROOT}/platforms/android-35/android.jar"
             echo "ANDROID_D8_JAR=${SDK_ROOT}/build-tools/35.0.0/lib/d8.jar"
             echo "ANDROID_BUILD_TOOLS_VERSION=35.0.0"
@@ -667,6 +611,9 @@ jobs:
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
+          TERBAX_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          TERBAX_ANDROID_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+          TERBAX_ANDROID_VERSION_CODE: ${{ needs.prepare.outputs.android_version_code }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -702,6 +649,7 @@ jobs:
               --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
               --ks-key-alias "${ANDROID_KEY_ALIAS}" \
               --key-pass "pass:${ANDROID_KEY_PASSWORD}" \
+              --v4-signing-enabled false \
               --out "${OUT_APK}" \
               "${OUT_APK}.aligned"
             rm -f "${KEYSTORE_FILE}" "${OUT_APK}.aligned"
@@ -720,73 +668,6 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  build-ios:
-    name: Build iOS (IPA)
-    needs: prepare
-    if: ${{ needs.prepare.outputs.has_ios == 'true' }}
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust iOS targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
-
-      - name: Cache Cargo build
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: ios
-
-      - name: Build iOS archive and unsigned IPA
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
-        run: |
-          set -euo pipefail
-          mkdir -p dist target/dist/ios
-
-          cargo build --release --locked -p terbax-mobile --bin terbax-mobile --target aarch64-apple-ios
-
-          XCODEPROJ=$(find apps/mobile/ios -maxdepth 2 -name "*.xcodeproj" | head -n 1 || true)
-          if [ -z "${XCODEPROJ}" ] && [ -f "apps/mobile/ios/project.yml" ]; then
-            brew install xcodegen
-            (cd apps/mobile/ios && xcodegen generate)
-            XCODEPROJ=$(find apps/mobile/ios -maxdepth 2 -name "*.xcodeproj" | head -n 1 || true)
-          fi
-
-          if [ -z "${XCODEPROJ}" ]; then
-            echo "No Xcode project found under apps/mobile/ios." >&2
-            exit 1
-          fi
-
-          ARCHIVE_PATH="target/dist/ios/Terbax.xcarchive"
-          xcodebuild archive \
-            -project "${XCODEPROJ}" \
-            -scheme TerbaxMobile \
-            -configuration Release \
-            -destination "generic/platform=iOS" \
-            -archivePath "${ARCHIVE_PATH}" \
-            CODE_SIGNING_ALLOWED=NO
-
-          APP_BUNDLE=$(find "${ARCHIVE_PATH}/Products/Applications" -maxdepth 1 -name "*.app" | head -n 1 || true)
-          if [ -n "${APP_BUNDLE}" ]; then
-            mkdir -p target/dist/ios/Payload
-            cp -R "${APP_BUNDLE}" target/dist/ios/Payload/
-            (cd target/dist/ios && zip -qry "../../../dist/terbax-${TAG}-ios-unsigned.ipa" Payload)
-          else
-            tar -C target/dist/ios -czf "dist/terbax-${TAG}-ios.xcarchive.tar.gz" Terbax.xcarchive
-          fi
-
-      - name: Upload iOS release artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-ios
-          path: dist/*
-          if-no-files-found: error
-
   publish-release:
     name: Publish GitHub Release
     needs:
@@ -795,7 +676,6 @@ jobs:
       - build-macos
       - build-linux
       - build-android
-      - build-ios
     if: >-
       always() &&
       needs.prepare.result == 'success' &&
@@ -803,13 +683,11 @@ jobs:
       (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
       (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') &&
       (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') &&
-      (needs.build-ios.result == 'success' || needs.build-ios.result == 'skipped') &&
       (
         needs.build-windows.result == 'success' ||
         needs.build-macos.result == 'success' ||
         needs.build-linux.result == 'success' ||
-        needs.build-android.result == 'success' ||
-        needs.build-ios.result == 'success'
+        needs.build-android.result == 'success'
       )
     runs-on: ubuntu-latest
     steps:
@@ -852,15 +730,13 @@ jobs:
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
-          VERSION: ${{ needs.prepare.outputs.version }}
           HAS_ANDROID: ${{ needs.prepare.outputs.has_android }}
-          HAS_IOS: ${{ needs.prepare.outputs.has_ios }}
         run: |
           set -euo pipefail
           {
             echo "## Terbax ${TAG}"
             echo ""
-            echo "Automated cross-platform build for commit \`${GITHUB_SHA::7}\` (workspace version \`${VERSION}\`)."
+            echo "Automated cross-platform build for commit \`${GITHUB_SHA::7}\`."
             echo ""
             echo "### Downloads"
             echo "- **Windows (x64 & arm64):** \`.msi\` installer and portable \`.zip\`"
@@ -870,11 +746,6 @@ jobs:
               echo "- **Android:** \`.apk\` package"
             else
               echo "- **Android:** *(pending \`apps/mobile/android\` — automatically included once added)*"
-            fi
-            if [ "${HAS_IOS}" = "true" ]; then
-              echo "- **iOS:** \`.ipa\` package"
-            else
-              echo "- **iOS:** *(pending \`apps/mobile/ios\` — automatically included once added)*"
             fi
             echo ""
             echo "### Verification"

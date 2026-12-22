@@ -1,6 +1,10 @@
-//! Mobile Import/Export adapter wiring `.sshx` encrypted backups to Android SAF,
-//! iOS `UIDocumentPickerViewController`, and native OS Share Sheets via `platform` traits.
+//! Mobile Import/Export adapter wiring `.sshx` encrypted backups to Android SAF
+//! and the system share sheet via `platform` traits.
+//!
+//! Pickers block until the user answers, so they run outside the UI thread.
 
+use crate::shell::{run_in_background, with_shell};
+use crate::show_toast;
 use crate::ui::MobileWindow;
 use app_core::AppController;
 use backup::{
@@ -102,32 +106,45 @@ impl MobileBackupState {
             mime_type: SSHX_MIME_TYPE.to_owned(),
             bytes,
         };
-        match picker.pick_save(&req) {
-            Ok(Some(saved)) => {
-                window.set_export_password("".into());
-                window.set_export_password_confirm("".into());
-                set_status(
-                    window,
-                    &format!(
-                        "Saved encrypted backup `{}` ({} bytes)",
-                        saved.display_name, saved.bytes_written
-                    ),
-                    false,
-                );
-            }
-            Ok(None) => set_status(window, "Backup export cancelled", false),
-            Err(err) => set_status(window, &format!("Export failed: {err}"), true),
-        }
+        let picker = std::sync::Arc::clone(picker);
+        run_in_background(
+            window,
+            move || picker.pick_save(&req),
+            |window, saved| match saved {
+                Ok(Some(saved)) => {
+                    window.set_export_password("".into());
+                    window.set_export_password_confirm("".into());
+                    set_status(
+                        window,
+                        &format!(
+                            "Saved encrypted backup `{}` ({} bytes)",
+                            saved.display_name, saved.bytes_written
+                        ),
+                        false,
+                    );
+                }
+                Ok(None) => set_status(window, "Backup export cancelled", false),
+                Err(err) => set_status(window, &format!("Export failed: {err}"), true),
+            },
+        );
     }
 
-    /// Exports an encrypted `.sshx` backup through the Android/iOS Share Sheet.
+    /// Exports an encrypted `.sshx` backup through the Android Share Sheet.
     pub fn export_via_share_sheet(controller: &AppController, window: &MobileWindow) {
         let Some(share) = controller.services().share_service.as_ref() else {
-            set_status(window, "Share sheet is not supported on this platform", true);
+            set_status(
+                window,
+                "Share sheet is not supported on this platform",
+                true,
+            );
             return;
         };
         if !share.is_supported() {
-            set_status(window, "Share sheet is not supported on this platform", true);
+            set_status(
+                window,
+                "Share sheet is not supported on this platform",
+                true,
+            );
             return;
         }
 
@@ -160,8 +177,8 @@ impl MobileBackupState {
     }
 
     /// Opens the OS document picker to select a `.sshx` archive and inspects its manifest.
-    pub fn pick_import_archive(&mut self, controller: &AppController, window: &MobileWindow) {
-        let Some(picker) = controller.services().document_picker.as_ref() else {
+    pub fn pick_import_archive(controller: &AppController, window: &MobileWindow) {
+        let Some(picker) = controller.services().document_picker.clone() else {
             set_status(
                 window,
                 "System document picker is unavailable on this host",
@@ -169,38 +186,56 @@ impl MobileBackupState {
             );
             return;
         };
-
-        match picker.pick_open(&DocumentFilter::sshx_backup()) {
-            Ok(Some(doc)) => match controller.inspect_backup(&doc.bytes) {
-                Ok(info) => {
-                    let encrypted = info.encrypted;
-                    let name = doc.display_name.clone();
-                    self.picked_doc = Some(doc);
-                    self.opened_archive = None;
-                    window.set_picked_backup_name(name.clone().into());
-                    window.set_picked_backup_encrypted(encrypted);
-                    window.set_import_backup_password("".into());
-                    window.set_import_ready(false);
-                    window.set_import_preview_summary(
-                        if encrypted {
-                            format!("`{name}` is encrypted. Enter the backup password and tap Preview.")
-                        } else {
-                            format!("`{name}` selected. Tap Preview to inspect contents before restoring.")
-                        }
-                        .into(),
-                    );
-                    set_status(window, &format!("Loaded `{name}`"), false);
+        run_in_background(
+            window,
+            move || picker.pick_open(&DocumentFilter::sshx_backup()),
+            |window, picked| match picked {
+                Ok(Some(doc)) => {
+                    with_shell(|shell| {
+                        shell.backup.borrow_mut().load_archive(
+                            &shell.controller.borrow(),
+                            window,
+                            doc,
+                        );
+                    });
                 }
-                Err(err) => {
-                    self.picked_doc = None;
-                    self.opened_archive = None;
-                    window.set_picked_backup_name("".into());
-                    window.set_import_ready(false);
-                    set_status(window, &format!("Invalid .sshx archive: {err}"), true);
-                }
+                Ok(None) => {}
+                Err(err) => set_status(window, &format!("Document picker failed: {err}"), true),
             },
-            Ok(None) => set_status(window, "Import cancelled", false),
-            Err(err) => set_status(window, &format!("Document picker failed: {err}"), true),
+        );
+    }
+
+    /// Shows what is known about `doc` before it is decrypted.
+    pub fn load_archive(
+        &mut self,
+        controller: &AppController,
+        window: &MobileWindow,
+        doc: PickedDocument,
+    ) {
+        self.opened_archive = None;
+        window.set_import_ready(false);
+        window.set_import_backup_password("".into());
+        match controller.inspect_backup(&doc.bytes) {
+            Ok(info) => {
+                window.set_picked_backup_name(doc.display_name.clone().into());
+                window.set_picked_backup_encrypted(info.encrypted);
+                window.set_import_preview_summary(
+                    if info.encrypted {
+                        "The backup is encrypted. Enter its password and tap Preview."
+                    } else {
+                        "Tap Preview to see what is inside."
+                    }
+                    .into(),
+                );
+                self.picked_doc = Some(doc);
+                set_status(window, "", false);
+            }
+            Err(err) => {
+                self.picked_doc = None;
+                window.set_picked_backup_name("".into());
+                window.set_import_preview_summary("".into());
+                set_status(window, &format!("Invalid .sshx archive: {err}"), true);
+            }
         }
     }
 
@@ -248,7 +283,7 @@ impl MobileBackupState {
         }
     }
 
-    /// Atomically restores the previewed `.sshx` archive into local SQLite & OS Keystore/Keychain.
+    /// Atomically restores the previewed `.sshx` archive into local SQLite and the Android Keystore.
     pub fn restore_picked_archive(
         &mut self,
         controller: &AppController,
@@ -285,6 +320,52 @@ impl MobileBackupState {
             }
         }
     }
+}
+
+/// Picks an OpenSSH client config and adds its hosts.
+pub fn import_ssh_config(controller: &AppController, window: &MobileWindow) {
+    let Some(picker) = controller.services().document_picker.clone() else {
+        show_toast(window, "The system file picker is not available", 3);
+        return;
+    };
+    run_in_background(
+        window,
+        move || picker.pick_open(&DocumentFilter::ssh_key()),
+        |window, picked| match picked {
+            Ok(Some(doc)) => {
+                with_shell(|shell| {
+                    let text = String::from_utf8_lossy(&doc.bytes);
+                    let result = add_config_hosts(&shell.controller.borrow(), &text);
+                    match result {
+                        Ok(message) => {
+                            crate::sync_shell(window, shell);
+                            show_toast(window, &message, 1);
+                        }
+                        Err(err) => show_toast(window, &err, 3),
+                    }
+                });
+            }
+            Ok(None) => {}
+            Err(err) => show_toast(window, &err.to_string(), 3),
+        },
+    );
+}
+
+fn add_config_hosts(controller: &AppController, text: &str) -> Result<String, String> {
+    // Phones have no login name, so hosts without "User" get the usual one.
+    let parsed = app_core::parse_ssh_config_str(text, "root");
+    if parsed.hosts.is_empty() {
+        return Err("The file has no Host entries".to_owned());
+    }
+    let report = controller
+        .import_ssh_config_hosts(&parsed.hosts)
+        .map_err(|err| format!("Import failed: {err}"))?;
+    let mut message = report.summary();
+    for warning in parsed.warnings.iter().chain(&report.warnings) {
+        message.push('\n');
+        message.push_str(warning);
+    }
+    Ok(message)
 }
 
 fn set_status(window: &MobileWindow, msg: &str, is_error: bool) {

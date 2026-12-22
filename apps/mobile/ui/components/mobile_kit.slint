@@ -1,4 +1,6 @@
 import { Theme } from "theme.slint";
+import { Icon } from "components/icon.slint";
+import { TextTools } from "../mobile_state.slint";
 
 // Touch-first mobile UI primitives (minimum 44px touch targets everywhere).
 
@@ -30,13 +32,41 @@ export global MobilePalette {
     }
 }
 
+// The text field being edited, so that scroll areas can keep it above the keyboard.
+export global FocusedField {
+    // Whether the on-screen keyboard is open
+    in-out property <bool> keyboard-visible: false;
+    in-out property <bool> active: false;
+    in-out property <length> bottom: 0px;
+}
+
+// Vertical scroll area that follows the focused field when the keyboard shrinks it.
+export component MobileScroll inherits Flickable {
+    content-width: self.width;
+
+    changed height => {
+        if (FocusedField.active && FocusedField.bottom > self.absolute-position.y + self.height - 12px) {
+            self.content-y = Math.max(
+                Math.min(0px, self.height - self.content-height),
+                self.content-y - (FocusedField.bottom - self.absolute-position.y - self.height + 12px));
+        }
+    }
+}
+
 export component MobileButton inherits Rectangle {
     in property <string> label;
+    in property <string> icon: "";
     // "primary", "secondary", "danger", "ghost"
     in property <string> variant: "secondary";
     in property <bool> enabled: true;
     in property <bool> compact: false;
     callback clicked();
+
+    property <color> content-color: root.variant == "primary"
+        ? Theme.text-on-accent
+        : root.variant == "danger"
+        ? Theme.text-on-danger
+        : Theme.text-primary;
 
     min-height: root.compact ? 44px : 48px;
     min-width: 44px;
@@ -51,24 +81,43 @@ export component MobileButton inherits Rectangle {
         : (touch.pressed ? Theme.bg-button-secondary-hover : Theme.bg-button-secondary);
     border-width: root.variant == "primary" || root.variant == "danger" ? 0px : 1px;
     border-color: root.variant == "ghost" ? transparent : Theme.border-subtle;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { touch.clicked(); }
+
+    // Taking the focus makes a text field commit the word that the keyboard is composing.
+    // Without it, Save would miss the last word.
+    focus-taker := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: 1px;
+        height: 1px;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+    }
 
     touch := TouchArea {
         enabled: root.enabled;
-        clicked => { root.clicked(); }
+        clicked => {
+            focus-taker.focus();
+            root.clicked();
+        }
     }
 
     HorizontalLayout {
         padding-left: root.compact ? 12px : 16px;
         padding-right: root.compact ? 12px : 16px;
+        spacing: 8px;
         alignment: center;
+
+        if root.icon != "" : VerticalLayout {
+            alignment: center;
+            Icon { name: root.icon; size: 18px; color: root.content-color; }
+        }
 
         Text {
             text: root.label;
-            color: root.variant == "primary"
-                ? Theme.text-on-accent
-                : root.variant == "danger"
-                ? Theme.text-on-danger
-                : Theme.text-primary;
+            color: root.content-color;
             font-size: Theme.font-subheading;
             font-weight: 600;
             vertical-alignment: center;
@@ -78,11 +127,69 @@ export component MobileButton inherits Rectangle {
     }
 }
 
+// Icon-only 44px touch target.
+export component MobileIconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <color> icon-color: Theme.text-secondary;
+    in property <bool> filled: false;
+    in property <bool> enabled: true;
+    in property <int> badge-count: 0;
+    callback clicked();
+
+    width: 44px;
+    height: 44px;
+    border-radius: Theme.radius-md;
+    background: touch.pressed ? Theme.bg-active : transparent;
+    opacity: root.enabled ? 1.0 : 0.4;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { touch.clicked(); }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        name: root.icon;
+        size: 20px;
+        color: root.icon-color;
+        filled: root.filled;
+    }
+
+    if root.badge-count > 0 : Rectangle {
+        x: parent.width - self.width - 3px;
+        y: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: Theme.accent;
+
+        Text {
+            text: root.badge-count;
+            color: Theme.text-on-accent;
+            font-size: 10px;
+            font-weight: 700;
+        }
+    }
+}
+
 export component MobileChip inherits Rectangle {
     in property <string> label;
+    in property <string> icon: "";
+    in property <bool> icon-filled: false;
     in property <bool> active: false;
     in property <bool> danger: false;
     callback clicked();
+
+    property <color> content-color: root.danger
+        ? Theme.status-error
+        : root.active
+        ? Theme.accent-text
+        : Theme.text-secondary;
 
     height: 40px;
     min-width: 56px;
@@ -104,21 +211,24 @@ export component MobileChip inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
         alignment: center;
+
+        if root.icon != "" : VerticalLayout {
+            alignment: center;
+            Icon { name: root.icon; size: 16px; color: root.content-color; filled: root.icon-filled; }
+        }
 
         Text {
             text: root.label;
-            color: root.danger
-                ? Theme.status-error
-                : root.active
-                ? Theme.accent-text
-                : Theme.text-secondary;
+            color: root.content-color;
             font-size: Theme.font-sm;
             font-weight: root.active ? 600 : 500;
             vertical-alignment: center;
             horizontal-alignment: center;
+            overflow: elide;
         }
     }
 }
@@ -126,11 +236,21 @@ export component MobileChip inherits Rectangle {
 export component MobileTextField inherits VerticalLayout {
     in property <string> label;
     in property <string> placeholder: "";
+    in property <string> icon: "";
     in-out property <string> text: "";
     in property <bool> password: false;
     in property <bool> mono: false;
+    in property <bool> numeric: false;
+    in property <bool> multiline: false;
     callback edited(string);
     callback accepted();
+
+    property <bool> reveal: false;
+    // The input as last seen: committed text, the word being composed and where it belongs
+    property <string> seen-text;
+    property <string> seen-preedit;
+    property <int> seen-at;
+    property <length> text-x: root.icon != "" ? 42px : 14px;
 
     spacing: 6px;
 
@@ -139,47 +259,167 @@ export component MobileTextField inherits VerticalLayout {
         color: Theme.text-secondary;
         font-size: Theme.font-sm;
         font-weight: 500;
+        wrap: word-wrap;
     }
 
     Rectangle {
-        height: 48px;
+        height: root.multiline ? 132px : 48px;
         border-radius: Theme.radius-md;
         background: Theme.bg-input;
         border-width: input.has-focus ? 1.5px : 1px;
         border-color: input.has-focus ? Theme.border-focus : Theme.border-subtle;
+        clip: true;
 
         TouchArea {
             clicked => { input.focus(); }
         }
 
-        if root.text == "" && root.placeholder != "" : Text {
+        if root.icon != "" : Icon {
             x: 14px;
-            y: 0px;
-            width: parent.width - 28px;
-            height: parent.height;
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            size: 18px;
+            color: Theme.text-muted;
+        }
+
+        if input.text == "" && input.preedit-text == "" && root.placeholder != "" : Text {
+            x: root.text-x;
+            y: root.multiline ? 12px : 0px;
+            width: parent.width - root.text-x - 14px;
+            height: parent.height - self.y;
             text: root.placeholder;
             color: Theme.text-faint;
             font-family: root.mono ? Theme.font-mono : Theme.font-ui;
             font-size: Theme.font-subheading;
-            vertical-alignment: center;
+            vertical-alignment: root.multiline ? top : center;
             overflow: elide;
         }
 
-        input := TextInput {
-            x: 14px;
-            y: 0px;
-            width: parent.width - 28px;
-            height: parent.height;
-            text <=> root.text;
-            input-type: root.password ? InputType.password : InputType.text;
-            color: Theme.text-primary;
-            font-family: root.mono ? Theme.font-mono : Theme.font-ui;
-            font-size: Theme.font-subheading;
-            vertical-alignment: center;
-            single-line: true;
+        scroll := Flickable {
+            x: root.text-x;
+            y: root.multiline ? 12px : 0px;
+            width: parent.width - root.text-x - (root.password ? 48px : 14px);
+            height: parent.height - 2 * self.y;
+            interactive: root.multiline;
+            content-width: root.multiline ? self.width : Math.max(self.width, input.preferred-width + 2px);
+            content-height: Math.max(self.height, input.preferred-height);
 
-            edited => { root.edited(self.text); }
-            accepted => { root.accepted(); }
+            input := TextInput {
+                width: scroll.content-width;
+                height: scroll.content-height;
+                text <=> root.text;
+                input-type: root.password && !root.reveal ? InputType.password : root.numeric ? InputType.number : InputType.text;
+                // Addresses, user names, commands and keys are not sentences.
+                input-method-hints: {
+                    capitalization: root.mono ? CapitalizationMode.none : CapitalizationMode.sentences,
+                    auto-correct: !root.mono,
+                    auto-complete: !root.mono,
+                };
+                color: Theme.text-primary;
+                font-family: root.mono ? Theme.font-mono : Theme.font-ui;
+                font-size: Theme.font-subheading;
+                vertical-alignment: root.multiline ? top : center;
+                // Keyboards send Enter as a line break. A single-line input would turn it into
+                // a space, so `edited` removes it instead.
+                single-line: false;
+                wrap: root.multiline ? word-wrap : no-wrap;
+
+                changed has-focus => {
+                    if (self.has-focus) {
+                        keyboard-check.running = FocusedField.keyboard-visible;
+                        FocusedField.active = true;
+                        FocusedField.bottom = root.absolute-position.y + root.height;
+                    } else if (FocusedField.bottom == root.absolute-position.y + root.height) {
+                        // Otherwise another field got the focus and has already reported it.
+                        FocusedField.active = false;
+                    }
+                }
+                changed text => {
+                    if (self.preedit-text == "") {
+                        root.seen-text = self.text;
+                        root.seen-preedit = "";
+                        root.seen-at = self.cursor-position-byte-offset;
+                    }
+                }
+                changed preedit-text => {
+                    root.edited(TextTools.insert(self.text, self.cursor-position-byte-offset, self.preedit-text));
+                }
+                edited => {
+                    if (!root.multiline && TextTools.one-line(self.text) != self.text) {
+                        self.text = TextTools.one-line(self.text);
+                        root.edited(self.text);
+                        root.accepted();
+                    } else {
+                        root.edited(TextTools.insert(self.text, self.cursor-position-byte-offset, self.preedit-text));
+                    }
+                }
+                cursor-position-changed(pos) => {
+                    // When the keyboard takes a word in the middle back into composition, Slint
+                    // first puts the cursor, and with it the word, at the end of the text. Android
+                    // would take over that order, so the cursor goes back before Slint reports it.
+                    if (self.preedit-text != "") {
+                        root.seen-at = TextTools.composed-at(root.seen-text, root.seen-at, root.seen-preedit, self.text, self.preedit-text);
+                    } else {
+                        root.seen-at = self.cursor-position-byte-offset;
+                    }
+                    root.seen-text = self.text;
+                    root.seen-preedit = self.preedit-text;
+                    if (self.cursor-position-byte-offset != root.seen-at) {
+                        self.set-selection-offsets(root.seen-at, root.seen-at);
+                    }
+                    if (root.multiline) {
+                        if (pos.y + scroll.content-y < 0) {
+                            scroll.content-y = -pos.y;
+                        } else if (pos.y + scroll.content-y > scroll.height - 20px) {
+                            scroll.content-y = scroll.height - 20px - pos.y;
+                        }
+                    } else if (pos.x + scroll.content-x < 0) {
+                        scroll.content-x = -pos.x;
+                    } else if (pos.x + scroll.content-x > scroll.width - 2px) {
+                        scroll.content-x = scroll.width - 2px - pos.x;
+                    }
+                }
+            }
+        }
+
+        // Slint moves the word being composed along with the cursor. Therefore a tap first
+        // commits the word, and only the next one moves the cursor.
+        focus-taker := FocusScope {
+            x: 0px;
+            y: 0px;
+            width: 1px;
+            height: 1px;
+            focus-on-click: false;
+            focus-on-tab-navigation: false;
+        }
+        // When the focus moves, Slint closes the keyboard and opens it again right away.
+        // Android can finish these in the wrong order, and the keyboard stays closed.
+        keyboard-check := Timer {
+            interval: 400ms;
+            running: false;
+            triggered => {
+                self.running = false;
+                if (input.has-focus && !FocusedField.keyboard-visible) {
+                    focus-taker.focus();
+                    input.focus();
+                }
+            }
+        }
+        if input.preedit-text != "" : TouchArea {
+            clicked => {
+                keyboard-check.running = FocusedField.keyboard-visible;
+                focus-taker.focus();
+                input.focus();
+            }
+        }
+
+        if root.password : MobileIconButton {
+            x: parent.width - self.width - 2px;
+            y: (parent.height - self.height) / 2;
+            icon: "eye";
+            label: root.reveal ? "Hide" : "Show";
+            icon-color: root.reveal ? Theme.accent-text : Theme.text-muted;
+            clicked => { root.reveal = !root.reveal; }
         }
     }
 }
@@ -191,11 +431,260 @@ export component MobileCard inherits Rectangle {
     border-color: Theme.border-subtle;
 }
 
+// Icon on a tinted square, used at the start of cards and rows.
+export component MobileIconTile inherits Rectangle {
+    in property <string> icon;
+    in property <color> tint: Theme.accent-text;
+    in property <length> size: 40px;
+
+    width: root.size;
+    height: root.size;
+    border-radius: Theme.radius-md;
+    background: root.tint.with-alpha(0.14);
+
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        name: root.icon;
+        size: root.size * 0.5;
+        color: root.tint;
+    }
+}
+
+// Card title with an icon.
+export component MobileCardTitle inherits HorizontalLayout {
+    in property <string> icon;
+    in property <string> text;
+    in property <color> tint: Theme.accent-text;
+
+    spacing: 10px;
+
+    VerticalLayout {
+        alignment: center;
+        Icon { name: root.icon; size: 18px; color: root.tint; }
+    }
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        color: Theme.text-primary;
+        font-size: Theme.font-lg;
+        font-weight: 700;
+        wrap: word-wrap;
+        vertical-alignment: center;
+    }
+}
+
+export component MobileNotice inherits Rectangle {
+    in property <string> text;
+    // 0 = info, 1 = success, 2 = error
+    in property <int> kind: 0;
+
+    property <color> tint: root.kind == 2
+        ? Theme.status-error
+        : root.kind == 1
+        ? Theme.status-online-text
+        : Theme.text-secondary;
+
+    border-radius: Theme.radius-md;
+    background: root.kind == 2
+        ? Theme.status-error-soft
+        : root.kind == 1
+        ? Theme.status-online-soft
+        : Theme.bg-card-inset;
+    border-width: 1px;
+    border-color: root.kind == 2 ? Theme.status-error-border : Theme.border-subtle;
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: start;
+            Icon {
+                name: root.kind == 2 ? "warning" : root.kind == 1 ? "check" : "info";
+                size: 16px;
+                color: root.tint;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: root.tint;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component MobileSwitch inherits Rectangle {
+    in property <bool> checked: false;
+
+    width: 46px;
+    height: 26px;
+    border-radius: 13px;
+    background: root.checked ? Theme.accent : Theme.toggle-track-off;
+
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.checked ? Theme.text-on-accent : Theme.toggle-knob-off;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+}
+
+export component MobileToggleRow inherits Rectangle {
+    in property <string> label;
+    in property <string> detail: "";
+    in property <bool> checked: false;
+    callback toggled();
+
+    min-height: 44px;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggled(); }
+
+    TouchArea { clicked => { root.toggled(); } }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.label;
+                color: Theme.text-primary;
+                font-size: Theme.font-subheading;
+                wrap: word-wrap;
+            }
+
+            if root.detail != "" : Text {
+                text: root.detail;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            MobileSwitch { checked: root.checked; }
+        }
+    }
+}
+
+// Tappable list row: icon tile, title, detail and a chevron or value.
+export component MobileListRow inherits MobileCard {
+    in property <string> icon;
+    in property <color> tint: Theme.accent-text;
+    in property <string> title;
+    in property <string> detail: "";
+    in property <string> value: "";
+    in property <bool> chevron: true;
+    callback clicked();
+
+    min-height: 64px;
+    background: touch.pressed ? Theme.bg-active : Theme.bg-surface;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { touch.clicked(); }
+
+    touch := TouchArea { clicked => { root.clicked(); } }
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+            MobileIconTile { icon: root.icon; tint: root.tint; }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-size: Theme.font-lg;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            if root.detail != "" : Text {
+                text: root.detail;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                overflow: elide;
+            }
+        }
+
+        if root.value != "" : Text {
+            text: root.value;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+
+        if root.chevron : VerticalLayout {
+            alignment: center;
+            Icon { name: "chevron-right"; size: 16px; color: Theme.text-muted; }
+        }
+    }
+}
+
+export component MobileEmptyState inherits VerticalLayout {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> text;
+
+    padding: 24px;
+    spacing: 12px;
+    alignment: center;
+
+    HorizontalLayout {
+        alignment: center;
+        MobileIconTile { icon: root.icon; size: 56px; }
+    }
+
+    Text {
+        text: root.title;
+        color: Theme.text-primary;
+        font-size: Theme.font-lg;
+        font-weight: 700;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    Text {
+        text: root.text;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    @children
+}
+
 export component MobileSectionHeader inherits Rectangle {
     in property <string> title;
     in property <string> subtitle: "";
+    in property <string> icon: "";
     in property <string> action-label: "";
-    in property <string> back-label: "";
+    in property <string> action-icon: "";
+    in property <bool> show-back: false;
     callback action-clicked();
     callback back-clicked();
 
@@ -209,17 +698,23 @@ export component MobileSectionHeader inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
+        padding-left: root.show-back ? 6px : 14px;
+        padding-right: 10px;
         spacing: 10px;
-        alignment: space-between;
 
-        if root.back-label != "" : MobileButton {
-            label: root.back-label;
-            variant: "ghost";
-            compact: true;
-            height: 44px;
-            clicked => { root.back-clicked(); }
+        if root.show-back : VerticalLayout {
+            alignment: center;
+            MobileIconButton {
+                icon: "arrow-left";
+                label: "Back";
+                icon-color: Theme.text-primary;
+                clicked => { root.back-clicked(); }
+            }
+        }
+
+        if root.icon != "" && !root.show-back : VerticalLayout {
+            alignment: center;
+            Icon { name: root.icon; size: 22px; color: Theme.accent-text; }
         }
 
         VerticalLayout {
@@ -230,7 +725,7 @@ export component MobileSectionHeader inherits Rectangle {
             Text {
                 text: root.title;
                 color: Theme.text-primary;
-                font-size: Theme.font-lg;
+                font-size: 17px;
                 font-weight: 700;
                 overflow: elide;
             }
@@ -243,103 +738,188 @@ export component MobileSectionHeader inherits Rectangle {
             }
         }
 
-        if root.action-label != "" : MobileButton {
-            label: root.action-label;
-            variant: "primary";
-            compact: true;
-            height: 44px;
-            clicked => { root.action-clicked(); }
+        HorizontalLayout {
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 2px;
+
+            @children
+
+            if root.action-label != "" : MobileButton {
+                label: root.action-label;
+                icon: root.action-icon;
+                variant: "primary";
+                compact: true;
+                clicked => { root.action-clicked(); }
+            }
+        }
+    }
+}
+
+// Modal bottom sheet. Stays above the soft keyboard and scrolls when it does not fit.
+export component MobileSheet inherits Rectangle {
+    in property <string> title;
+    in property <string> icon: "";
+    in property <bool> danger: false;
+    in property <length> top-inset: 0px;
+    in property <length> bottom-inset: 0px;
+    callback dismissed();
+
+    width: 100%;
+    height: 100%;
+    background: Theme.bg-overlay;
+
+    TouchArea { clicked => { root.dismissed(); } }
+
+    Rectangle {
+        width: Math.min(parent.width - 20px, 480px);
+        height: Math.min(sheet-col.preferred-height, parent.height - root.top-inset - root.bottom-inset - 32px);
+        x: (parent.width - self.width) / 2;
+        y: parent.height - root.bottom-inset - self.height - 10px;
+        border-radius: 18px;
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: root.danger ? Theme.status-error-border : Theme.border-subtle;
+        clip: true;
+
+        TouchArea { }
+
+        MobileScroll {
+            width: 100%;
+            height: 100%;
+            content-height: sheet-col.preferred-height;
+
+            sheet-col := VerticalLayout {
+                width: parent.width;
+                padding: 18px;
+                spacing: 12px;
+                alignment: start;
+
+                MobileCardTitle {
+                    icon: root.icon;
+                    text: root.title;
+                    tint: root.danger ? Theme.status-error : Theme.accent-text;
+                }
+
+                @children
+            }
+        }
+    }
+}
+
+// Action row inside a sheet.
+export component MobileSheetAction inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 48px;
+    border-radius: Theme.radius-md;
+    background: touch.pressed ? Theme.bg-active : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { touch.clicked(); }
+
+    touch := TouchArea { clicked => { root.clicked(); } }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 14px;
+
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                size: 20px;
+                color: root.danger ? Theme.status-error : Theme.text-secondary;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.danger ? Theme.status-error : Theme.text-primary;
+            font-size: Theme.font-lg;
+            vertical-alignment: center;
+            overflow: elide;
         }
     }
 }
 
 component NavTabButton inherits Rectangle {
     in property <string> label;
-    in property <string> badge-glyph;
+    in property <string> icon;
     in property <int> badge-count: 0;
     in property <bool> active: false;
     callback tapped();
 
     horizontal-stretch: 1;
-    height: 58px;
-    background: touch.pressed ? Theme.bg-active : transparent;
+    height: 60px;
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-action-default => { touch.clicked(); }
 
     touch := TouchArea {
         clicked => { root.tapped(); }
     }
 
-    // Active top indicator bar
-    if root.active : Rectangle {
-        x: (parent.width - 32px) / 2;
-        y: 0px;
-        width: 32px;
-        height: 3px;
-        border-radius: 1.5px;
-        background: Theme.accent;
-    }
+    // Pill behind the active icon
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 6px;
+        width: 56px;
+        height: 30px;
+        border-radius: 15px;
+        background: root.active ? Theme.accent-soft : touch.pressed ? Theme.bg-active : transparent;
 
-    VerticalLayout {
-        alignment: center;
-        spacing: 3px;
-        padding-top: 6px;
-        padding-bottom: 6px;
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            size: 21px;
+            color: root.active ? Theme.accent-text : Theme.text-secondary;
+        }
 
-        HorizontalLayout {
-            alignment: center;
-            spacing: 4px;
+        if root.badge-count > 0 : Rectangle {
+            x: parent.width - self.width - 4px;
+            y: 0px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: Theme.accent;
 
             Text {
-                text: root.badge-glyph;
-                color: root.active ? Theme.accent-text : Theme.text-secondary;
-                font-family: Theme.font-mono;
-                font-size: 14px;
+                text: root.badge-count;
+                color: Theme.text-on-accent;
+                font-size: 10px;
                 font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-
-            if root.badge-count > 0 : Rectangle {
-                height: 16px;
-                min-width: 16px;
-                border-radius: 8px;
-                background: Theme.accent;
-
-                HorizontalLayout {
-                    padding-left: 4px;
-                    padding-right: 4px;
-
-                    Text {
-                        text: root.badge-count;
-                        color: Theme.text-on-accent;
-                        font-size: 10px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
             }
         }
+    }
 
-        Text {
-            text: root.label;
-            color: root.active ? Theme.text-primary : Theme.text-secondary;
-            font-size: 11px;
-            font-weight: root.active ? 700 : 500;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
+    Text {
+        y: 39px;
+        width: parent.width;
+        text: root.label;
+        color: root.active ? Theme.text-primary : Theme.text-secondary;
+        font-size: 11px;
+        font-weight: root.active ? 700 : 500;
+        horizontal-alignment: center;
+        overflow: elide;
     }
 }
 
-// 5-section mobile bottom navigation bar: Hosts, Groups, Keys, Terminal, Settings.
 export component MobileBottomNav inherits Rectangle {
-    // 0=Hosts, 1=Groups, 2=Keys, 3=Terminal, 4=Settings
+    // See `MobileWindow.active-section`; everything not in the bar is under "More".
     in property <int> active-section: 0;
     in property <int> active-terminal-count: 0;
+    in property <int> active-transfer-count: 0;
     in property <length> safe-bottom: 0px;
     callback section-selected(int);
 
-    height: 59px + root.safe-bottom;
+    height: 61px + root.safe-bottom;
     background: Theme.bg-sidebar;
 
     Rectangle {
@@ -352,43 +932,44 @@ export component MobileBottomNav inherits Rectangle {
         x: 0px;
         y: 1px;
         width: parent.width;
-        height: 58px;
-        spacing: 0px;
+        height: 60px;
 
         NavTabButton {
             label: "Hosts";
-            badge-glyph: "SSH";
+            icon: "hosts";
             active: root.active-section == 0;
             tapped => { root.section-selected(0); }
         }
 
         NavTabButton {
-            label: "Groups";
-            badge-glyph: "GRP";
-            active: root.active-section == 1;
-            tapped => { root.section-selected(1); }
-        }
-
-        NavTabButton {
-            label: "Keys";
-            badge-glyph: "KEY";
-            active: root.active-section == 2;
-            tapped => { root.section-selected(2); }
+            label: "Files";
+            icon: "sftp";
+            badge-count: root.active-transfer-count;
+            active: root.active-section == 5;
+            tapped => { root.section-selected(5); }
         }
 
         NavTabButton {
             label: "Terminal";
-            badge-glyph: ">_";
+            icon: "terminal";
             badge-count: root.active-terminal-count;
             active: root.active-section == 3;
             tapped => { root.section-selected(3); }
         }
 
         NavTabButton {
-            label: "Settings";
-            badge-glyph: "CFG";
-            active: root.active-section == 4;
-            tapped => { root.section-selected(4); }
+            label: "Snippets";
+            icon: "snippets";
+            active: root.active-section == 6;
+            tapped => { root.section-selected(6); }
+        }
+
+        NavTabButton {
+            label: "More";
+            icon: "more";
+            active: root.active-section == 8 || root.active-section == 1 || root.active-section == 2
+                || root.active-section == 4 || root.active-section == 7;
+            tapped => { root.section-selected(8); }
         }
     }
 }

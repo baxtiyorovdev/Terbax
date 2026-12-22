@@ -18,10 +18,39 @@ import {
 import {
     MobileBottomNav,
     MobileButton,
-    MobileCard,
     MobileChip,
+    MobileIconButton,
+    MobileNotice,
+    MobileSheet,
+    MobileSheetAction,
     MobileTextField,
+    MobileToggleRow,
+    FocusedField,
 } from "components/mobile_kit.slint";
+import {
+    ActiveForwardItem,
+    ConfirmUi,
+    ForwardRuleItem,
+    KeyHostItem,
+    KeyUi,
+    ProfileHostItem,
+    ProfileUi,
+    SftpCrumb,
+    SftpEntryItem,
+    SftpTargetItem,
+    SftpUi,
+    SnippetItem,
+    SnippetsUi,
+    TransferItem,
+    UpdateStage,
+    UpdateUi,
+    TextTools,
+} from "mobile_state.slint";
+import { Icon } from "components/icon.slint";
+import { MobileMorePage } from "pages/mobile_more_page.slint";
+import { MobileProfilePage } from "pages/mobile_profile_page.slint";
+import { MobileSftpPage } from "pages/mobile_sftp_page.slint";
+import { MobileSnippetsPage } from "pages/mobile_snippets_page.slint";
 import { MobileHostsPage } from "pages/mobile_hosts_page.slint";
 import { MobileGroupsPage } from "pages/mobile_groups_page.slint";
 import { MobileKeysPage } from "pages/mobile_keys_page.slint";
@@ -29,6 +58,7 @@ import { MobileTerminalPage } from "pages/mobile_terminal_page.slint";
 import { MobileSettingsPage } from "pages/mobile_settings_page.slint";
 
 export {
+    TextTools,
     Theme,
     MobileHostItem,
     MobileGroupItem,
@@ -36,13 +66,29 @@ export {
     MobileTabItem,
     MobileTerminalRowItem,
     MobileTerminalSpanItem,
+    ActiveForwardItem,
+    ConfirmUi,
+    ForwardRuleItem,
+    KeyHostItem,
+    KeyUi,
+    ProfileHostItem,
+    ProfileUi,
+    SftpCrumb,
+    SftpEntryItem,
+    SftpTargetItem,
+    SftpUi,
+    SnippetItem,
+    SnippetsUi,
+    TransferItem,
+    UpdateStage,
+    UpdateUi,
 }
 
 export component MobileWindow inherits Window {
     title: "Terbax";
     background: Theme.bg-base;
     default-font-family: Theme.font-ui;
-    // Preview dimensions on desktop; Android/iOS size the window to full device screen.
+    // Preview dimensions on desktop; Android sizes the window to the full screen.
     preferred-width: 390px;
     preferred-height: 844px;
 
@@ -61,12 +107,19 @@ export component MobileWindow inherits Window {
     in property <length> native-keyboard-height: 0px;
     property <length> effective-keyboard-height: Math.max(root.virtual-keyboard-size.height, root.native-keyboard-height);
     property <bool> keyboard-is-visible: root.effective-keyboard-height > 20px;
+    changed keyboard-is-visible => { FocusedField.keyboard-visible = root.keyboard-is-visible; }
 
-    // Navigation: 0=Hosts, 1=Groups, 2=Keys, 3=Terminal, 4=Settings
+    // Space at the bottom that sheets must stay above
+    property <length> sheet-bottom: Math.max(root.effective-keyboard-height, root.safe-area-insets.bottom);
+
+    // Navigation: 0=Hosts, 1=Groups, 2=Keys, 3=Terminal, 4=Settings, 5=SFTP,
+    // 6=Snippets, 7=Tunnels & connection options, 8=More
     in-out property <int> active-section: 0;
     in-out property <int> hosts-subview: 0;
     in-out property <int> groups-subview: 0;
     in-out property <int> keys-subview: 0;
+    // Section that "back" on the connection options page returns to
+    in-out property <int> profile-return-section: 8;
 
     // Hosts state
     in property <[MobileHostItem]> hosts: [];
@@ -109,7 +162,7 @@ export component MobileWindow inherits Window {
     in-out property <string> import-key-name: "";
     in-out property <string> import-key-pem: "";
     in-out property <string> import-key-passphrase: "";
-    in-out property <bool> import-key-public-only: false;
+    in-out property <int> import-key-mode: 0;
     in-out property <string> import-key-error: "";
 
     // Terminal state
@@ -135,7 +188,8 @@ export component MobileWindow inherits Window {
     in-out property <bool> terminal-selection-mode: false;
     in property <int> terminal-ctrl-state: 0;
     in property <int> terminal-alt-state: 0;
-    in-out property <string> terminal-soft-input-buffer: "\u{200B}";
+    in-out property <string> terminal-soft-input-buffer;
+    in property <int> terminal-soft-input-resets: 0;
     in-out property <int> terminal-font-size: 13;
     in-out property <int> terminal-scrollback-limit: 1000;
     in-out property <bool> keepalive-enabled: true;
@@ -189,6 +243,8 @@ export component MobileWindow inherits Window {
 
     // Toast notification
     in-out property <bool> toast-visible: false;
+    in property <int> toast-serial: 0;
+    changed toast-serial => { toast-timer.restart(); }
     in property <string> toast-message: "";
     in property <int> toast-kind: 0; // 0=info, 1=success, 2=warn, 3=error
 
@@ -201,7 +257,10 @@ export component MobileWindow inherits Window {
     callback connect-host(string);
     callback edit-host(string);
     callback toggle-favorite(string);
-    callback delete-host(string);
+    callback browse-files(string);
+    callback duplicate-host(string);
+    callback forget-host-key(string);
+    callback open-connection-options(string);
     callback save-host();
     callback cancel-host-editor();
 
@@ -209,7 +268,6 @@ export component MobileWindow inherits Window {
     callback create-group-clicked();
     callback edit-group-clicked(string);
     callback save-group();
-    callback delete-group(string);
     callback cancel-group-editor();
 
     callback open-generate-key();
@@ -218,13 +276,11 @@ export component MobileWindow inherits Window {
     callback submit-generate-key();
     callback submit-import-key();
     callback copy-public-key(string);
-    callback delete-key(string);
 
     callback tab-selected(int);
     callback tab-closed(int);
     callback special-key-pressed(string);
-    callback soft-input-edited(string);
-    callback soft-input-enter();
+    callback soft-input-edited(string, string);
     callback hardware-key-pressed(string, bool, bool, bool, bool);
     callback terminal-resized(int, int);
     callback terminal-scrolled(int);
@@ -248,6 +304,7 @@ export component MobileWindow inherits Window {
     callback inspect-picked-backup();
     callback restore-picked-backup();
     callback prune-idle-sessions();
+    callback import-ssh-config();
 
     callback submit-quick-connect();
     callback respond-host-key(bool);
@@ -255,6 +312,72 @@ export component MobileWindow inherits Window {
     callback cancel-auth-prompt();
     callback submit-unlock-vault();
     callback dismiss-toast();
+
+    function close-profile() {
+        if (root.profile-return-section == 0) {
+            root.profile-return-section = 8;
+            root.select-section(0);
+        } else if (ProfileUi.subview == 1) {
+            ProfileUi.subview = 0;
+        } else {
+            root.select-section(8);
+        }
+    }
+
+    // Handles the system Back button. Returns false when there is nothing left to
+    // close, so that the app can go to the background.
+    public function go-back() -> bool {
+        if (root.host-key-modal-open) {
+            root.respond-host-key(false);
+        } else if (root.auth-prompt-open) {
+            root.cancel-auth-prompt();
+        } else if (root.unlock-vault-open) {
+            root.unlock-vault-open = false;
+        } else if (root.quick-connect-open) {
+            root.quick-connect-open = false;
+        } else if (UpdateUi.open) {
+            UpdateUi.cancel();
+        } else if (ConfirmUi.open) {
+            ConfirmUi.open = false;
+        } else if (SnippetsUi.confirm-open) {
+            SnippetsUi.respond-run(false);
+        } else if (SftpUi.confirm-open) {
+            SftpUi.respond-confirm(false);
+        } else if (SftpUi.name-dialog != 0) {
+            SftpUi.name-dialog = 0;
+        } else if (SftpUi.add-open) {
+            SftpUi.add-open = false;
+        } else if (SftpUi.selected != "") {
+            SftpUi.selected = "";
+        } else if (SftpUi.transfers-open) {
+            SftpUi.transfers-open = false;
+        } else if (root.active-section == 0 && root.hosts-subview != 0) {
+            root.cancel-host-editor();
+        } else if (root.active-section == 1 && root.groups-subview != 0) {
+            root.cancel-group-editor();
+        } else if (root.active-section == 2 && root.keys-subview != 0) {
+            root.keys-subview = 0;
+        } else if (root.active-section == 5 && SftpUi.status == 1 && SftpUi.path != "/" && SftpUi.path != "") {
+            SftpUi.go-up();
+        } else if (root.active-section == 6 && SnippetsUi.subview != 0) {
+            SnippetsUi.subview = 0;
+        } else if (root.active-section == 7) {
+            root.close-profile();
+        } else if (root.active-section == 1 || root.active-section == 2 || root.active-section == 4) {
+            root.select-section(8);
+        } else if (root.active-section != 0) {
+            root.select-section(0);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    toast-timer := Timer {
+        interval: root.toast-kind >= 2 ? 7s : 4s;
+        running: root.toast-visible;
+        triggered => { root.toast-visible = false; }
+    }
 
     // Main safe-area-aware root container
     Rectangle {
@@ -309,7 +432,10 @@ export component MobileWindow inherits Window {
                     connect-host(id) => { root.connect-host(id); }
                     edit-host(id) => { root.edit-host(id); }
                     toggle-favorite(id) => { root.toggle-favorite(id); }
-                    delete-host(id) => { root.delete-host(id); }
+                    browse-files(id) => { root.browse-files(id); }
+                    duplicate-host(id) => { root.duplicate-host(id); }
+                    forget-host-key(id) => { root.forget-host-key(id); }
+                    open-connection-options(id) => { root.open-connection-options(id); }
                     save-host => { root.save-host(); }
                     cancel-editor => { root.cancel-host-editor(); }
                 }
@@ -329,7 +455,7 @@ export component MobileWindow inherits Window {
                     create-group-clicked => { root.create-group-clicked(); }
                     edit-group-clicked(id) => { root.edit-group-clicked(id); }
                     save-group => { root.save-group(); }
-                    delete-group(id) => { root.delete-group(id); }
+                    back-clicked => { root.select-section(8); }
                     cancel-editor => { root.cancel-group-editor(); }
                 }
 
@@ -349,7 +475,7 @@ export component MobileWindow inherits Window {
                     import-name <=> root.import-key-name;
                     import-pem <=> root.import-key-pem;
                     import-passphrase <=> root.import-key-passphrase;
-                    import-public-only <=> root.import-key-public-only;
+                    import-mode <=> root.import-key-mode;
                     import-error <=> root.import-key-error;
 
                     open-unlock-vault => { root.unlock-vault-open = true; }
@@ -359,7 +485,7 @@ export component MobileWindow inherits Window {
                     submit-generate-key => { root.submit-generate-key(); }
                     submit-import-key => { root.submit-import-key(); }
                     copy-public-key(id) => { root.copy-public-key(id); }
-                    delete-key(id) => { root.delete-key(id); }
+                    back-clicked => { root.select-section(8); }
                     back-to-list => { root.keys-subview = 0; }
                 }
 
@@ -391,14 +517,14 @@ export component MobileWindow inherits Window {
                     keyboard-visible: root.keyboard-is-visible;
                     network-offline: root.network-offline;
                     soft-input-buffer <=> root.terminal-soft-input-buffer;
+                    soft-input-resets: root.terminal-soft-input-resets;
                     terminal-font-size: root.terminal-font-size;
 
                     tab-selected(i) => { root.tab-selected(i); }
                     tab-closed(i) => { root.tab-closed(i); }
                     new-session-clicked => { root.quick-connect-open = true; }
                     special-key-pressed(k) => { root.special-key-pressed(k); }
-                    soft-input-edited(s) => { root.soft-input-edited(s); }
-                    soft-input-enter => { root.soft-input-enter(); }
+                    soft-input-edited(text, preedit) => { root.soft-input-edited(text, preedit); }
                     hardware-key-pressed(t, c, a, s, m) => { root.hardware-key-pressed(t, c, a, s, m); }
                     terminal-resized(c, r) => { root.terminal-resized(c, r); }
                     terminal-scrolled(d) => { root.terminal-scrolled(d); }
@@ -452,14 +578,46 @@ export component MobileWindow inherits Window {
                     inspect-picked-backup => { root.inspect-picked-backup(); }
                     restore-picked-backup => { root.restore-picked-backup(); }
                     prune-idle-sessions => { root.prune-idle-sessions(); }
+                    import-ssh-config => { root.import-ssh-config(); }
+                    back-clicked => { root.select-section(8); }
+                }
+
+                if root.active-section == 5 : MobileSftpPage {
+                    width: parent.width;
+                    height: parent.height;
+                    add-host => {
+                        root.select-section(0);
+                        root.add-host-clicked();
+                    }
+                }
+
+                if root.active-section == 6 : MobileSnippetsPage {
+                    width: parent.width;
+                    height: parent.height;
+                }
+
+                if root.active-section == 7 : MobileProfilePage {
+                    width: parent.width;
+                    height: parent.height;
+                    back-clicked => { root.close-profile(); }
+                }
+
+                if root.active-section == 8 : MobileMorePage {
+                    width: parent.width;
+                    height: parent.height;
+                    app-version: root.app-version;
+                    group-count: root.groups.length;
+                    key-count: root.keys.length;
+                    network-offline: root.network-offline;
+                    open-section(idx) => { root.select-section(idx); }
                 }
             }
 
-            // Hide bottom navigation bar when soft keyboard is open in Terminal so
-            // the terminal viewport + special key toolbar sit right above the keyboard!
-            if !(root.active-section == 3 && root.keyboard-is-visible) : MobileBottomNav {
+            // Hidden while typing: the page needs the height left above the keyboard.
+            if !root.keyboard-is-visible : MobileBottomNav {
                 active-section: root.active-section;
                 active-terminal-count: root.terminal-tabs.length;
+                active-transfer-count: SftpUi.active-transfers;
                 safe-bottom: root.safe-area-insets.bottom;
                 section-selected(idx) => { root.select-section(idx); }
             }
@@ -473,199 +631,501 @@ export component MobileWindow inherits Window {
     }
 
     // ========================================================================
-    // Quick Connect Modal
+    // Quick Connect
     // ========================================================================
-    if root.quick-connect-open : Rectangle {
-        width: 100%;
-        height: 100%;
-        background: Theme.bg-overlay;
+    if root.quick-connect-open : MobileSheet {
+        title: "Quick Connect";
+        icon: "bolt";
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
+        dismissed => { root.quick-connect-open = false; }
 
-        TouchArea { clicked => { root.quick-connect-open = false; } }
+        if root.qc-error != "" : MobileNotice { text: root.qc-error; kind: 2; }
 
-        MobileCard {
-            x: 16px;
-            y: Math.max(24px, root.safe-area-insets.top + 16px);
-            width: parent.width - 32px;
-            height: Math.min(self.preferred-height, parent.height - 64px);
+        MobileTextField {
+            label: "Host name or IP address";
+            placeholder: "server.example.com";
+            mono: true;
+            text <=> root.qc-hostname;
+        }
 
-            Flickable {
-                width: 100%;
-                height: 100%;
-                content-height: qc-col.preferred-height;
+        HorizontalLayout {
+            spacing: 8px;
 
-                qc-col := VerticalLayout {
-                    width: parent.width;
-                    padding: 16px;
-                    spacing: 12px;
+            MobileTextField {
+                horizontal-stretch: 2;
+                label: "User";
+                placeholder: "root";
+                mono: true;
+                text <=> root.qc-username;
+            }
 
-                    Text {
-                        text: "Quick Connect SSH";
-                        color: Theme.text-primary;
-                        font-size: Theme.font-lg;
-                        font-weight: 700;
-                    }
+            MobileTextField {
+                horizontal-stretch: 1;
+                label: "Port";
+                placeholder: "22";
+                mono: true;
+                numeric: true;
+                text <=> root.qc-port;
+            }
+        }
 
-                    if root.qc-error != "" : Text {
-                        text: root.qc-error;
-                        color: Theme.status-error;
-                        font-size: Theme.font-sm;
-                        wrap: word-wrap;
-                    }
+        HorizontalLayout {
+            spacing: 8px;
 
-                    MobileTextField {
-                        label: "Hostname / IP";
-                        placeholder: "server.example.com";
-                        mono: true;
-                        text <=> root.qc-hostname;
-                    }
+            MobileChip {
+                horizontal-stretch: 1;
+                label: "Password";
+                icon: "lock";
+                active: root.qc-auth-mode == 0;
+                clicked => { root.qc-auth-mode = 0; }
+            }
 
-                    HorizontalLayout {
-                        spacing: 8px;
+            MobileChip {
+                horizontal-stretch: 1;
+                label: "SSH Key";
+                icon: "key";
+                active: root.qc-auth-mode == 1;
+                clicked => { root.qc-auth-mode = 1; }
+            }
+        }
 
-                        MobileTextField {
-                            horizontal-stretch: 2;
-                            label: "Username";
-                            placeholder: "root";
-                            mono: true;
-                            text <=> root.qc-username;
-                        }
+        if root.qc-auth-mode == 0 : MobileTextField {
+            label: "Password";
+            password: true;
+            text <=> root.qc-password;
+            accepted => { root.submit-quick-connect(); }
+        }
 
-                        MobileTextField {
-                            horizontal-stretch: 1;
-                            label: "Port";
-                            placeholder: "22";
-                            mono: true;
-                            text <=> root.qc-port;
-                        }
-                    }
+        if root.qc-auth-mode == 1 : VerticalLayout {
+            spacing: 8px;
 
-                    HorizontalLayout {
-                        spacing: 8px;
+            if root.keys.length == 0 : MobileNotice {
+                text: "No SSH keys yet. Add one under More → SSH Keys.";
+            }
 
-                        MobileChip {
-                            horizontal-stretch: 1;
-                            label: "Password";
-                            active: root.qc-auth-mode == 0;
-                            clicked => { root.qc-auth-mode = 0; }
-                        }
+            for key in root.keys : MobileChip {
+                label: key.name + " (" + key.algorithm + ")";
+                icon: "key";
+                active: root.qc-key-id == key.id;
+                clicked => { root.qc-key-id = key.id; }
+            }
 
-                        MobileChip {
-                            horizontal-stretch: 1;
-                            label: "SSH Key";
-                            active: root.qc-auth-mode == 1;
-                            clicked => { root.qc-auth-mode = 1; }
-                        }
-                    }
+            MobileTextField {
+                label: "Key passphrase (if it has one)";
+                password: true;
+                text <=> root.qc-passphrase;
+            }
+        }
 
-                    if root.qc-auth-mode == 0 : MobileTextField {
-                        label: "Password";
-                        placeholder: "••••••••";
-                        password: true;
-                        text <=> root.qc-password;
-                    }
+        HorizontalLayout {
+            spacing: 8px;
 
-                    if root.qc-auth-mode == 1 : VerticalLayout {
-                        spacing: 6px;
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Cancel";
+                clicked => { root.quick-connect-open = false; }
+            }
 
-                        for key in root.keys : MobileChip {
-                            label: key.name + " (" + key.algorithm + ")";
-                            active: root.qc-key-id == key.id;
-                            clicked => { root.qc-key-id = key.id; }
-                        }
-
-                        MobileTextField {
-                            label: "Key Passphrase (if protected)";
-                            placeholder: "Optional";
-                            password: true;
-                            text <=> root.qc-passphrase;
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-
-                        MobileButton {
-                            horizontal-stretch: 1;
-                            label: "Cancel";
-                            variant: "secondary";
-                            clicked => { root.quick-connect-open = false; }
-                        }
-
-                        MobileButton {
-                            horizontal-stretch: 2;
-                            label: "Connect";
-                            variant: "primary";
-                            clicked => { root.submit-quick-connect(); }
-                        }
-                    }
-                }
+            MobileButton {
+                horizontal-stretch: 2;
+                label: "Connect";
+                icon: "terminal";
+                variant: "primary";
+                clicked => { root.submit-quick-connect(); }
             }
         }
     }
 
     // ========================================================================
-    // Host Key Verification Modal (TOFU & MITM protection)
+    // SFTP sheets
     // ========================================================================
-    if root.host-key-modal-open : Rectangle {
-        width: 100%;
-        height: 100%;
-        background: Theme.bg-overlay;
+    if root.active-section == 5 && SftpUi.selected != "" && SftpUi.name-dialog == 0 : MobileSheet {
+        title: SftpUi.selected;
+        icon: SftpUi.selected-is-dir ? "folder" : "file";
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
+        dismissed => { SftpUi.selected = ""; }
 
-        MobileCard {
-            x: 16px;
-            y: (parent.height - self.height) / 2;
-            width: parent.width - 32px;
-            border-color: root.host-key-changed ? Theme.status-error : Theme.accent-border;
+        Text {
+            text: SftpUi.selected-detail + "  ·  " + SftpUi.selected-permissions;
+            color: Theme.text-secondary;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+
+        VerticalLayout {
+            if SftpUi.selected-is-dir : MobileSheetAction {
+                icon: "folder";
+                label: "Open";
+                clicked => {
+                    SftpUi.open-entry(SftpUi.selected);
+                    SftpUi.selected = "";
+                }
+            }
+
+            MobileSheetAction {
+                icon: "download";
+                label: "Download to Phone";
+                clicked => { SftpUi.download-selected(); }
+            }
+
+            MobileSheetAction {
+                icon: "edit";
+                label: "Rename";
+                clicked => { SftpUi.begin-name-dialog(2); }
+            }
+
+            MobileSheetAction {
+                icon: "shield";
+                label: "Permissions";
+                clicked => { SftpUi.begin-name-dialog(3); }
+            }
+
+            MobileSheetAction {
+                icon: "copy";
+                label: "Copy Path";
+                clicked => { SftpUi.copy-path(); }
+            }
+
+            MobileSheetAction {
+                icon: "trash";
+                label: "Delete";
+                danger: true;
+                clicked => { SftpUi.delete-selected(); }
+            }
+        }
+    }
+
+    if SftpUi.add-open : MobileSheet {
+        title: "Upload to " + SftpUi.path;
+        icon: "upload";
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
+        dismissed => { SftpUi.add-open = false; }
+
+        VerticalLayout {
+            MobileSheetAction {
+                icon: "file";
+                label: "Files";
+                clicked => { SftpUi.upload-files(); }
+            }
+
+            MobileSheetAction {
+                icon: "folder";
+                label: "Folder";
+                clicked => { SftpUi.upload-folder(); }
+            }
+        }
+    }
+
+    if SftpUi.name-dialog != 0 : MobileSheet {
+        title: SftpUi.name-dialog == 1
+            ? "New folder"
+            : SftpUi.name-dialog == 2
+            ? "Rename"
+            : SftpUi.name-dialog == 3
+            ? "Permissions"
+            : "Go to path";
+        icon: SftpUi.name-dialog == 1 ? "folder-plus" : SftpUi.name-dialog == 3 ? "shield" : "edit";
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
+        dismissed => { SftpUi.name-dialog = 0; }
+
+        if SftpUi.name-error != "" : MobileNotice { text: SftpUi.name-error; kind: 2; }
+
+        MobileTextField {
+            label: SftpUi.name-dialog == 3 ? "Octal mode, for example 644 or 755" : SftpUi.name-dialog == 4 ? "Path" : "Name";
+            mono: true;
+            text <=> SftpUi.name-value;
+            accepted => { SftpUi.submit-name(); }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Cancel";
+                clicked => { SftpUi.name-dialog = 0; }
+            }
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: SftpUi.name-dialog == 1 ? "Create" : SftpUi.name-dialog == 4 ? "Open" : "Save";
+                variant: "primary";
+                clicked => { SftpUi.submit-name(); }
+            }
+        }
+    }
+
+    if SftpUi.transfers-open : MobileSheet {
+        title: "Transfers";
+        icon: "sftp";
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
+        dismissed => { SftpUi.transfers-open = false; }
+
+        if SftpUi.transfers.length == 0 : Text {
+            text: "Uploads and downloads are listed here. Downloaded files go to Downloads/Terbax.";
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        for transfer in SftpUi.transfers : HorizontalLayout {
+            spacing: 10px;
 
             VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
-
-                Text {
-                    text: root.host-key-changed ? "WARNING: Host Key Changed!" : "Verify SSH Host Key";
-                    color: root.host-key-changed ? Theme.status-error : Theme.text-primary;
-                    font-size: Theme.font-lg;
-                    font-weight: 700;
+                alignment: center;
+                Icon {
+                    name: transfer.is-upload ? "upload" : "download";
+                    size: 18px;
+                    color: transfer.failed ? Theme.status-error : Theme.accent-text;
                 }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                alignment: center;
 
                 Text {
-                    text: root.host-key-warning;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-sm;
-                    wrap: word-wrap;
-                }
-
-                Text {
-                    text: root.host-key-pattern + " (" + root.host-key-algorithm + ")";
+                    text: transfer.name;
                     color: Theme.text-primary;
-                    font-family: Theme.font-mono;
+                    font-size: Theme.font-subheading;
+                    overflow: elide;
+                }
+
+                if transfer.active : Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.bg-input;
+
+                    Rectangle {
+                        x: 0px;
+                        width: parent.width * transfer.fraction;
+                        height: parent.height;
+                        border-radius: 2px;
+                        background: Theme.accent;
+                    }
+                }
+
+                Text {
+                    text: transfer.active ? transfer.progress : transfer.status + " · " + transfer.progress;
+                    color: transfer.failed ? Theme.status-error : Theme.text-secondary;
                     font-size: Theme.font-xs;
                     wrap: word-wrap;
                 }
+            }
 
-                Text {
-                    text: root.host-key-fingerprint;
-                    color: Theme.accent-text;
-                    font-family: Theme.font-mono;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
+            if transfer.active : MobileIconButton {
+                icon: "close";
+                label: "Cancel transfer";
+                clicked => { SftpUi.cancel-transfer(transfer.id); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Clear Finished";
+                enabled: SftpUi.transfers.length > SftpUi.active-transfers;
+                clicked => { SftpUi.clear-transfers(); }
+            }
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Close";
+                variant: "primary";
+                clicked => { SftpUi.transfers-open = false; }
+            }
+        }
+    }
+
+    if SftpUi.confirm-open : MobileSheet {
+        title: SftpUi.confirm-title;
+        icon: "warning";
+        danger: true;
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
+
+        Text {
+            text: SftpUi.confirm-message;
+            color: Theme.text-secondary;
+            font-size: Theme.font-subheading;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Cancel";
+                clicked => { SftpUi.respond-confirm(false); }
+            }
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: SftpUi.confirm-label;
+                variant: "danger";
+                clicked => { SftpUi.respond-confirm(true); }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Snippet with a destructive command
+    // ========================================================================
+    if SnippetsUi.confirm-open : MobileSheet {
+        title: SnippetsUi.confirm-title;
+        icon: "warning";
+        danger: true;
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
+        dismissed => { SnippetsUi.respond-run(false); }
+
+        MobileNotice { text: "This command looks destructive: " + SnippetsUi.confirm-reasons; kind: 2; }
+
+        Text {
+            text: SnippetsUi.confirm-command;
+            color: Theme.text-code;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-sm;
+            wrap: char-wrap;
+        }
+
+        Text {
+            text: "Runs in " + SnippetsUi.confirm-target;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Cancel";
+                clicked => { SnippetsUi.respond-run(false); }
+            }
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Run Anyway";
+                variant: "danger";
+                clicked => { SnippetsUi.respond-run(true); }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Delete confirmation
+    // ========================================================================
+    if ConfirmUi.open : MobileSheet {
+        title: ConfirmUi.title;
+        icon: "trash";
+        danger: true;
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
+        dismissed => { ConfirmUi.open = false; }
+
+        Text {
+            text: ConfirmUi.message;
+            color: Theme.text-secondary;
+            font-size: Theme.font-subheading;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Cancel";
+                clicked => { ConfirmUi.open = false; }
+            }
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: ConfirmUi.label;
+                variant: "danger";
+                clicked => {
+                    ConfirmUi.open = false;
+                    ConfirmUi.accepted(ConfirmUi.kind, ConfirmUi.id);
                 }
+            }
+        }
+    }
 
-                HorizontalLayout {
-                    spacing: 8px;
+    // ========================================================================
+    // Update
+    // ========================================================================
+    if UpdateUi.open : MobileSheet {
+        title: UpdateUi.stage == UpdateStage.Downloading
+            ? "Downloading Terbax " + UpdateUi.version
+            : UpdateUi.stage == UpdateStage.Installing
+            ? "Installing"
+            : UpdateUi.stage == UpdateStage.Failed
+            ? "Update failed"
+            : "Terbax " + UpdateUi.version + " is available";
+        icon: UpdateUi.stage == UpdateStage.Failed ? "warning" : "download";
+        danger: UpdateUi.stage == UpdateStage.Failed;
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
 
-                    MobileButton {
-                        horizontal-stretch: 1;
-                        label: "Reject";
-                        variant: "danger";
-                        clicked => { root.respond-host-key(false); }
-                    }
+        if UpdateUi.stage != UpdateStage.Downloading : Text {
+            text: UpdateUi.stage == UpdateStage.Failed
+                ? UpdateUi.error
+                : UpdateUi.stage == UpdateStage.Installing
+                ? "Confirm the installation in the Android window. Your hosts and keys are kept."
+                : "Installed version: " + UpdateUi.current-version + ". Terbax checks the signature of the file before installing it.";
+            color: Theme.text-secondary;
+            font-size: Theme.font-subheading;
+            wrap: word-wrap;
+        }
 
-                    MobileButton {
-                        horizontal-stretch: 1;
-                        label: root.host-key-changed ? "Trust New Key" : "Trust & Connect";
-                        variant: "primary";
-                        clicked => { root.respond-host-key(true); }
+        if UpdateUi.stage == UpdateStage.Downloading : Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.bg-input;
+
+            Rectangle {
+                x: 0px;
+                width: parent.width * UpdateUi.progress;
+                height: parent.height;
+                border-radius: 3px;
+                background: Theme.accent;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: UpdateUi.stage == UpdateStage.Downloading ? "Cancel" : UpdateUi.stage == UpdateStage.Installing ? "Close" : "Later";
+                clicked => { UpdateUi.cancel(); }
+            }
+
+            if UpdateUi.stage != UpdateStage.Downloading : MobileButton {
+                horizontal-stretch: 1;
+                label: UpdateUi.stage == UpdateStage.Manual
+                    ? "Open Page"
+                    : UpdateUi.stage == UpdateStage.Available
+                    ? "Update"
+                    : "Try Again";
+                variant: "primary";
+                clicked => {
+                    if (UpdateUi.stage == UpdateStage.Manual) {
+                        UpdateUi.open-page();
+                    } else {
+                        UpdateUi.install();
                     }
                 }
             }
@@ -673,147 +1133,150 @@ export component MobileWindow inherits Window {
     }
 
     // ========================================================================
-    // Authentication Credential Prompt Modal
+    // Credentials
     // ========================================================================
-    if root.auth-prompt-open : Rectangle {
-        width: 100%;
-        height: 100%;
-        background: Theme.bg-overlay;
+    if root.auth-prompt-open : MobileSheet {
+        title: root.auth-prompt-mode == 1 ? "Unlock SSH key" : "SSH password";
+        icon: root.auth-prompt-mode == 1 ? "key" : "lock";
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
 
-        MobileCard {
-            x: 16px;
-            y: (parent.height - self.height) / 2;
-            width: parent.width - 32px;
+        Text {
+            text: root.auth-prompt-server + "\n" + root.auth-prompt-endpoint;
+            color: Theme.text-secondary;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
 
-            VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
+        if root.auth-prompt-error != "" : MobileNotice { text: root.auth-prompt-error; kind: 2; }
 
-                Text {
-                    text: root.auth-prompt-mode == 1 ? "Unlock SSH Key" : "Enter SSH Password";
-                    color: Theme.text-primary;
-                    font-size: Theme.font-lg;
-                    font-weight: 700;
-                }
+        MobileTextField {
+            label: root.auth-prompt-mode == 1 ? "Key passphrase" : "Password";
+            password: true;
+            text <=> root.auth-prompt-secret;
+            accepted => { root.submit-auth-prompt(); }
+        }
 
-                Text {
-                    text: root.auth-prompt-server + " (" + root.auth-prompt-endpoint + ")";
-                    color: Theme.text-secondary;
-                    font-family: Theme.font-mono;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                }
+        if root.auth-prompt-mode == 0 : MobileToggleRow {
+            label: "Remember password";
+            detail: "Encrypted with " + root.secret-store-label;
+            checked: root.auth-prompt-save;
+            toggled => { root.auth-prompt-save = !root.auth-prompt-save; }
+        }
 
-                if root.auth-prompt-error != "" : Text {
-                    text: root.auth-prompt-error;
-                    color: Theme.status-error;
-                    font-size: Theme.font-sm;
-                    wrap: word-wrap;
-                }
+        HorizontalLayout {
+            spacing: 8px;
 
-                MobileTextField {
-                    label: root.auth-prompt-mode == 1 ? "Key Passphrase" : "Password";
-                    placeholder: "••••••••";
-                    password: true;
-                    text <=> root.auth-prompt-secret;
-                    accepted => { root.submit-auth-prompt(); }
-                }
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Cancel";
+                clicked => { root.cancel-auth-prompt(); }
+            }
 
-                if root.auth-prompt-mode == 0 : MobileChip {
-                    label: root.auth-prompt-save ? "✓ Save in OS Keystore / Keychain" : "Save password securely";
-                    active: root.auth-prompt-save;
-                    clicked => { root.auth-prompt-save = !root.auth-prompt-save; }
-                }
+            MobileButton {
+                horizontal-stretch: 2;
+                label: "Connect";
+                variant: "primary";
+                clicked => { root.submit-auth-prompt(); }
+            }
+        }
+    }
 
-                HorizontalLayout {
-                    spacing: 8px;
+    if root.unlock-vault-open : MobileSheet {
+        title: root.encrypted-vault-exists ? "Unlock encrypted vault" : "Create encrypted vault";
+        icon: "unlock";
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
 
-                    MobileButton {
-                        horizontal-stretch: 1;
-                        label: "Cancel";
-                        variant: "secondary";
-                        clicked => { root.cancel-auth-prompt(); }
-                    }
+        if root.unlock-vault-error != "" : MobileNotice { text: root.unlock-vault-error; kind: 2; }
 
-                    MobileButton {
-                        horizontal-stretch: 2;
-                        label: "Connect";
-                        variant: "primary";
-                        clicked => { root.submit-auth-prompt(); }
-                    }
-                }
+        MobileTextField {
+            label: "Vault passphrase";
+            password: true;
+            text <=> root.unlock-vault-passphrase;
+            accepted => { root.submit-unlock-vault(); }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Cancel";
+                clicked => { root.unlock-vault-open = false; }
+            }
+
+            MobileButton {
+                horizontal-stretch: 2;
+                label: root.encrypted-vault-exists ? "Unlock" : "Create";
+                variant: "primary";
+                clicked => { root.submit-unlock-vault(); }
             }
         }
     }
 
     // ========================================================================
-    // Unlock Encrypted Vault Modal (when OS Keystore unavailable)
+    // Host key verification (first use and changed keys)
     // ========================================================================
-    if root.unlock-vault-open : Rectangle {
-        width: 100%;
-        height: 100%;
-        background: Theme.bg-overlay;
+    if root.host-key-modal-open : MobileSheet {
+        title: root.host-key-changed ? "Warning: host key changed" : "Verify host key";
+        icon: root.host-key-changed ? "warning" : "shield";
+        danger: root.host-key-changed;
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
 
-        MobileCard {
-            x: 16px;
-            y: (parent.height - self.height) / 2;
-            width: parent.width - 32px;
+        Text {
+            text: root.host-key-warning;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
 
-            VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
+        Text {
+            text: root.host-key-pattern + " (" + root.host-key-algorithm + ")";
+            color: Theme.text-primary;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-xs;
+            wrap: char-wrap;
+        }
 
-                Text {
-                    text: root.encrypted-vault-exists ? "Unlock Encrypted Vault" : "Create Encrypted Vault";
-                    color: Theme.text-primary;
-                    font-size: Theme.font-lg;
-                    font-weight: 700;
-                }
+        Text {
+            text: root.host-key-fingerprint;
+            color: Theme.accent-text;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-xs;
+            wrap: char-wrap;
+        }
 
-                if root.unlock-vault-error != "" : Text {
-                    text: root.unlock-vault-error;
-                    color: Theme.status-error;
-                    font-size: Theme.font-sm;
-                    wrap: word-wrap;
-                }
+        HorizontalLayout {
+            spacing: 8px;
 
-                MobileTextField {
-                    label: "Vault Passphrase";
-                    placeholder: "••••••••";
-                    password: true;
-                    text <=> root.unlock-vault-passphrase;
-                    accepted => { root.submit-unlock-vault(); }
-                }
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Reject";
+                variant: root.host-key-changed ? "primary" : "secondary";
+                clicked => { root.respond-host-key(false); }
+            }
 
-                HorizontalLayout {
-                    spacing: 8px;
-
-                    MobileButton {
-                        horizontal-stretch: 1;
-                        label: "Cancel";
-                        variant: "secondary";
-                        clicked => { root.unlock-vault-open = false; }
-                    }
-
-                    MobileButton {
-                        horizontal-stretch: 2;
-                        label: "Unlock";
-                        variant: "primary";
-                        clicked => { root.submit-unlock-vault(); }
-                    }
-                }
+            MobileButton {
+                horizontal-stretch: 1;
+                label: root.host-key-changed ? "Trust New Key" : "Trust";
+                variant: root.host-key-changed ? "danger" : "primary";
+                clicked => { root.respond-host-key(true); }
             }
         }
     }
 
     // ========================================================================
-    // Toast Notification Banner
+    // Toast
     // ========================================================================
     if root.toast-visible : Rectangle {
-        x: 14px;
-        y: root.safe-area-insets.top + 10px;
-        width: parent.width - 28px;
-        min-height: 44px;
+        x: 12px;
+        y: root.safe-area-insets.top + 8px;
+        width: parent.width - 24px;
+        // Otherwise it would fill the window.
+        height: Math.max(48px, toast-content.preferred-height);
         border-radius: Theme.radius-md;
         background: Theme.bg-surface-elevated;
         border-width: 1px;
@@ -825,9 +1288,22 @@ export component MobileWindow inherits Window {
 
         TouchArea { clicked => { root.dismiss-toast(); } }
 
-        HorizontalLayout {
+        toast-content := HorizontalLayout {
             padding: 12px;
-            spacing: 8px;
+            spacing: 10px;
+
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    name: root.toast-kind == 1 ? "check" : root.toast-kind == 0 ? "info" : "warning";
+                    size: 18px;
+                    color: root.toast-kind == 3
+                        ? Theme.status-error
+                        : root.toast-kind == 1
+                        ? Theme.status-online-text
+                        : Theme.accent-text;
+                }
+            }
 
             Text {
                 horizontal-stretch: 1;
@@ -835,14 +1311,12 @@ export component MobileWindow inherits Window {
                 color: Theme.text-primary;
                 font-size: Theme.font-sm;
                 wrap: word-wrap;
+                vertical-alignment: center;
             }
 
-            Text {
-                text: "×";
-                color: Theme.text-secondary;
-                font-size: 16px;
-                font-weight: 700;
-                vertical-alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Icon { name: "close"; size: 14px; color: Theme.text-secondary; }
             }
         }
     }
