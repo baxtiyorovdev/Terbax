@@ -14,10 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(not(target_os = "android"))]
     {
-        use platform::{
-            DesktopClipboard, DesktopPlatformPaths, UnsupportedDocumentPicker,
-            UnsupportedShareService,
-        };
+        use platform::{DesktopClipboard, DesktopPlatformPaths, UnsupportedShareService};
         use std::sync::Arc;
         use terbax_mobile::device::PreviewDevice;
         use terbax_mobile::{MobilePlatformBundle, run_mobile_app};
@@ -26,7 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let bundle = MobilePlatformBundle {
             platform_context,
             clipboard: Arc::new(DesktopClipboard),
-            document_picker: Arc::new(UnsupportedDocumentPicker),
+            document_picker: Arc::new(PreviewDevice),
             share_service: Arc::new(UnsupportedShareService),
             device: Arc::new(PreviewDevice),
         };

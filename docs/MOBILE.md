@@ -83,7 +83,7 @@ The interface also runs in a 390×844 window, without a phone:
 cargo run -p terbax-mobile --bin terbax-mobile
 ```
 
-The preview has no system pickers. Set `TERBAX_PREVIEW_PICK` to a file or folder to use it as the picked upload.
+The preview has no system pickers. It picks the file or folder in `TERBAX_PREVIEW_PICK` and saves to `~/Downloads/Terbax`.
 
 ## Signing
 

@@ -313,6 +313,9 @@ export component MobileTerminalPage inherits VerticalLayout {
 
                 VerticalLayout {
                     horizontal-stretch: 1;
+                    // Long words such as fingerprints must not push the buttons out.
+                    min-width: 0px;
+                    preferred-width: 0px;
                     alignment: center;
                     spacing: 2px;
 
@@ -328,6 +331,8 @@ export component MobileTerminalPage inherits VerticalLayout {
                         color: Theme.text-secondary;
                         font-size: Theme.font-xs;
                         wrap: word-wrap;
+                        overflow: elide;
+                        max-height: 72px;
                     }
                 }
 
@@ -336,6 +341,7 @@ export component MobileTerminalPage inherits VerticalLayout {
                     icon: "refresh";
                     variant: "primary";
                     compact: true;
+                    horizontal-stretch: 0;
                     height: 44px;
                     clicked => { root.reconnect-clicked(); }
                 }
@@ -344,6 +350,7 @@ export component MobileTerminalPage inherits VerticalLayout {
                     label: "Close";
                     variant: "ghost";
                     compact: true;
+                    horizontal-stretch: 0;
                     height: 44px;
                     clicked => { root.close-session-clicked(); }
                 }

@@ -2,7 +2,10 @@
 //! pickers, the public Downloads folder, package installation and the background
 //! notification.
 
-use platform::PickedDocument;
+use platform::{
+    DocumentFilter, DocumentPicker, PickedDocument, PlatformError, SaveDocumentRequest,
+    SaveDocumentResult,
+};
 use std::path::{Path, PathBuf};
 
 /// Implemented by the Android JNI bridge and by the desktop preview.
@@ -37,7 +40,8 @@ pub trait DeviceBridge: Send + Sync {
     fn take_opened_document(&self) -> Option<PickedDocument>;
 }
 
-/// Used by the desktop preview: picks `TERBAX_PREVIEW_PICK` and saves to `~/Downloads`.
+/// Used by the desktop preview: picks `TERBAX_PREVIEW_PICK` and saves to
+/// `~/Downloads/Terbax`.
 #[derive(Debug, Default)]
 pub struct PreviewDevice;
 
@@ -46,6 +50,11 @@ impl PreviewDevice {
         std::env::var_os("TERBAX_PREVIEW_PICK")
             .map(PathBuf::from)
             .ok_or_else(|| "Set TERBAX_PREVIEW_PICK to a path to pick it in the preview".to_owned())
+    }
+
+    fn downloads() -> Result<PathBuf, String> {
+        let home = std::env::home_dir().ok_or("no home folder")?;
+        Ok(home.join("Downloads/Terbax"))
     }
 }
 
@@ -59,8 +68,7 @@ impl DeviceBridge for PreviewDevice {
     }
 
     fn save_to_downloads(&self, path: &Path) -> Result<String, String> {
-        let home = std::env::home_dir().ok_or("no home folder")?;
-        copy_into(path, &home.join("Downloads/Terbax")).map(|saved| saved.display().to_string())
+        copy_into(path, &Self::downloads()?).map(|saved| saved.display().to_string())
     }
 
     fn install_package(&self, package: &Path) -> Result<(), String> {
@@ -77,6 +85,35 @@ impl DeviceBridge for PreviewDevice {
 
     fn take_opened_document(&self) -> Option<PickedDocument> {
         None
+    }
+}
+
+impl DocumentPicker for PreviewDevice {
+    fn pick_open(&self, _: &DocumentFilter) -> Result<Option<PickedDocument>, PlatformError> {
+        let path = Self::picked().map_err(PlatformError::DocumentPicker)?;
+        let bytes = std::fs::read(&path)
+            .map_err(|err| PlatformError::DocumentPicker(format!("{}: {err}", path.display())))?;
+        Ok(Some(PickedDocument {
+            display_name: path.file_name().unwrap_or_default().display().to_string(),
+            mime_type: None,
+            source_uri: None,
+            bytes,
+        }))
+    }
+
+    fn pick_save(
+        &self,
+        request: &SaveDocumentRequest,
+    ) -> Result<Option<SaveDocumentResult>, PlatformError> {
+        let dir = Self::downloads().map_err(PlatformError::DocumentPicker)?;
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(dir.join(&request.suggested_name), &request.bytes))
+            .map_err(|err| PlatformError::DocumentPicker(err.to_string()))?;
+        Ok(Some(SaveDocumentResult {
+            display_name: request.suggested_name.clone(),
+            destination_uri: None,
+            bytes_written: request.bytes.len(),
+        }))
     }
 }
 

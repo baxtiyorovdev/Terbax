@@ -1541,6 +1541,10 @@ fn connect_saved_host(
         return;
     }
 
+    if needs_ssh_agent(window, controller, host_id) {
+        return;
+    }
+
     // Reuse already-open tab for this host if present
     if let Some(existing_idx) = terminal_adapter.manager.find_tab_index_by_host_id(host_id) {
         terminal_adapter.manager.select_tab(existing_idx);
@@ -1632,6 +1636,25 @@ fn auto_forward_later(window: &MobileWindow, session: Arc<SshSession>, host_id: 
     let _ = window.as_weak().upgrade_in_event_loop(move |win| {
         with_shell(|shell| profiles::start_auto_forwards(&win, shell, session, &host_id));
     });
+}
+
+/// Explains why a host that logs in with an SSH agent cannot be opened. Such hosts come
+/// from a computer, in an imported OpenSSH config or a backup.
+fn needs_ssh_agent(window: &MobileWindow, controller: &AppController, host_id: &HostId) -> bool {
+    let Ok(Some(host)) = controller.get_host(host_id) else {
+        return false;
+    };
+    let preferred = controller
+        .get_connection_profile(host_id)
+        .map(|profile| profile.preferred_auth)
+        .unwrap_or_default();
+    let agent = app_core::effective_auth_method(host.authentication_method, preferred)
+        == AuthenticationMethod::Agent;
+    if agent {
+        let message = "This host uses an SSH agent, which phones do not have. Edit the host and choose a key or a password.";
+        show_toast(window, message, 2);
+    }
+    agent
 }
 
 /// Asks for what is missing to connect to `host`, and then opens it for `purpose`.

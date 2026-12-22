@@ -6,7 +6,7 @@
 
 use crate::shell::{Shell, model, run_in_background, with_shell};
 use crate::ui::{MobileWindow, SftpCrumb, SftpEntryItem, SftpTargetItem, SftpUi, TransferItem};
-use crate::{AuthPurpose, prompt_for_credentials, show_toast};
+use crate::{AuthPurpose, needs_ssh_agent, prompt_for_credentials, show_toast};
 use app_core::{
     SftpBrowserContext, SftpHostTarget, SftpListing, format_unix_date, transfer_progress_text,
 };
@@ -260,6 +260,9 @@ pub(crate) fn connect_host(
 ) {
     if !shell.lifecycle.borrow().network_state().is_online() {
         show_toast(window, "The device is offline", 2);
+        return;
+    }
+    if needs_ssh_agent(window, &shell.controller.borrow(), host_id) {
         return;
     }
     let target = shell
