@@ -33,7 +33,9 @@ export global MobilePalette {
 }
 
 // The text field being edited, so that scroll areas can keep it above the keyboard.
-global FocusedField {
+export global FocusedField {
+    // Whether the on-screen keyboard is open
+    in-out property <bool> keyboard-visible: false;
     in-out property <bool> active: false;
     in-out property <length> bottom: 0px;
 }
@@ -324,6 +326,7 @@ export component MobileTextField inherits VerticalLayout {
 
                 changed has-focus => {
                     if (self.has-focus) {
+                        keyboard-check.running = FocusedField.keyboard-visible;
                         FocusedField.active = true;
                         FocusedField.bottom = root.absolute-position.y + root.height;
                     } else if (FocusedField.bottom == root.absolute-position.y + root.height) {
@@ -390,8 +393,22 @@ export component MobileTextField inherits VerticalLayout {
             focus-on-click: false;
             focus-on-tab-navigation: false;
         }
+        // When the focus moves, Slint closes the keyboard and opens it again right away.
+        // Android can finish these in the wrong order, and the keyboard stays closed.
+        keyboard-check := Timer {
+            interval: 400ms;
+            running: false;
+            triggered => {
+                self.running = false;
+                if (input.has-focus && !FocusedField.keyboard-visible) {
+                    focus-taker.focus();
+                    input.focus();
+                }
+            }
+        }
         if input.preedit-text != "" : TouchArea {
             clicked => {
+                keyboard-check.running = FocusedField.keyboard-visible;
                 focus-taker.focus();
                 input.focus();
             }

@@ -389,55 +389,67 @@ export component MobileTerminalPage inherits VerticalLayout {
             // Receives the text of the Android keyboard, which opens when this has the focus.
             // It is transparent rather than outside of the clip: Slint does not focus items
             // that are clipped away.
-            soft-kb-input := TextInput {
-                public function show-keyboard() {
-                    // Back hides the keyboard but leaves the focus, and focusing again would do nothing.
-                    self.clear-focus();
-                    self.focus();
-                }
-
+            Rectangle {
                 x: 0px;
-                y: parent.height - self.height;
-                width: 40px;
+                y: parent.height - 24px;
+                width: 1px;
                 height: 24px;
-                input-method-hints: { capitalization: CapitalizationMode.none, auto-correct: false, auto-complete: false };
-                text <=> root.soft-input-buffer;
-                // Keyboards send Enter as a line break, which a single-line input turns into a space.
-                single-line: false;
-                opacity: 0;
 
-                // Rust compares the whole buffer with the last one, so repeated reports are
-                // harmless. `edited` alone misses when the last character is deleted.
-                edited => { root.soft-input-edited(self.text, self.preedit-text); }
-                changed text => { root.soft-input-edited(self.text, self.preedit-text); }
-                changed preedit-text => { root.soft-input-edited(self.text, self.preedit-text); }
-
-                // Behind the placeholder, so that Backspace has something to delete.
-                property <int> resets: root.soft-input-resets;
-                changed resets => { self.set-selection-offsets(1000, 1000); }
-                changed has-focus => {
-                    if self.has-focus {
-                        self.set-selection-offsets(1000, 1000);
+                soft-kb-input := TextInput {
+                    public function show-keyboard() {
+                        // Back hides the keyboard but leaves the focus, and focusing again would do
+                        // nothing.
+                        if (!self.has-focus || !root.keyboard-visible) {
+                            self.clear-focus();
+                            self.focus();
+                        }
                     }
-                }
 
-                key-pressed(ev) => {
-                    // Hardware/Bluetooth keyboard fallback when attached to tablet/phone
-                    if ev.modifiers.control || ev.modifiers.alt || ev.text == Key.Escape || ev.text == Key.Tab
-                        || ev.text == Key.Backspace || ev.text == Key.Delete
-                        || ev.text == Key.Home || ev.text == Key.End || ev.text == Key.PageUp || ev.text == Key.PageDown
-                        || ev.text == Key.UpArrow || ev.text == Key.DownArrow
-                        || ev.text == Key.LeftArrow || ev.text == Key.RightArrow {
-                        root.hardware-key-pressed(
-                            ev.text,
-                            ev.modifiers.control,
-                            ev.modifiers.alt,
-                            ev.modifiers.shift,
-                            ev.modifiers.meta,
-                        );
-                        return accept;
+                    // The cursor is right of the parent, so that Android shows no cursor handle.
+                    x: 0px;
+                    y: 0px;
+                    width: 40px;
+                    height: 24px;
+                    horizontal-alignment: right;
+                    input-method-hints: { capitalization: CapitalizationMode.none, auto-correct: false, auto-complete: false };
+                    text <=> root.soft-input-buffer;
+                    // Keyboards send Enter as a line break, which a single-line input turns into a space.
+                    single-line: false;
+                    opacity: 0;
+
+                    // Rust compares the whole buffer with the last one, so repeated reports are
+                    // harmless. `edited` alone misses when the last character is deleted.
+                    edited => { root.soft-input-edited(self.text, self.preedit-text); }
+                    changed text => { root.soft-input-edited(self.text, self.preedit-text); }
+                    changed preedit-text => { root.soft-input-edited(self.text, self.preedit-text); }
+
+                    // Behind the placeholder, so that Backspace has something to delete.
+                    property <int> resets: root.soft-input-resets;
+                    changed resets => { self.set-selection-offsets(1000, 1000); }
+                    changed has-focus => {
+                        if self.has-focus {
+                            self.set-selection-offsets(1000, 1000);
+                        }
                     }
-                    reject
+
+                    key-pressed(ev) => {
+                        // Hardware/Bluetooth keyboard fallback when attached to tablet/phone
+                        if ev.modifiers.control || ev.modifiers.alt || ev.text == Key.Escape || ev.text == Key.Tab
+                            || ev.text == Key.Backspace || ev.text == Key.Delete
+                            || ev.text == Key.Home || ev.text == Key.End || ev.text == Key.PageUp || ev.text == Key.PageDown
+                            || ev.text == Key.UpArrow || ev.text == Key.DownArrow
+                            || ev.text == Key.LeftArrow || ev.text == Key.RightArrow {
+                            root.hardware-key-pressed(
+                                ev.text,
+                                ev.modifiers.control,
+                                ev.modifiers.alt,
+                                ev.modifiers.shift,
+                                ev.modifiers.meta,
+                            );
+                            return accept;
+                        }
+                        reject
+                    }
                 }
             }
 

@@ -25,6 +25,7 @@ import {
     MobileSheetAction,
     MobileTextField,
     MobileToggleRow,
+    FocusedField,
 } from "components/mobile_kit.slint";
 import {
     ActiveForwardItem,
@@ -106,6 +107,7 @@ export component MobileWindow inherits Window {
     in property <length> native-keyboard-height: 0px;
     property <length> effective-keyboard-height: Math.max(root.virtual-keyboard-size.height, root.native-keyboard-height);
     property <bool> keyboard-is-visible: root.effective-keyboard-height > 20px;
+    changed keyboard-is-visible => { FocusedField.keyboard-visible = root.keyboard-is-visible; }
 
     // Space at the bottom that sheets must stay above
     property <length> sheet-bottom: Math.max(root.effective-keyboard-height, root.safe-area-insets.bottom);
