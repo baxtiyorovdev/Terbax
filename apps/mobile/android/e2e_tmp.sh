@@ -58,7 +58,7 @@ C2=$(adb logcat -d | grep -c "android_main started"); echo "starts $C1 -> $C2"
 ok "not recreated" '[ $C1 = $C2 ]'
 top 195 300; adb shell input text "touch%s$R/themed"; adb shell input keyevent 66; sleep 2; ok "typing after theme change" "test -e $R/themed"; rm -f $R/themed
 echo "== soft keyboard"
-adb shell settings put secure show_ime_with_hard_keyboard 1; sleep 1; bot 28 87 1; bot 28 87 3; shot ime
+adb shell settings put secure show_ime_with_hard_keyboard 1; sleep 1; bot 28 87 3; shot ime
 adb shell input keyevent KEYCODE_BACK; sleep 2; shot ime-closed; focus
 bot 28 87 3; shot ime2
 key() { adb shell input tap "$(px "$1")" "$(px "$2")"; sleep 0.4; }
