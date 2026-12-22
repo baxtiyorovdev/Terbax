@@ -139,6 +139,8 @@ jobs:
             echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
             echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/${NDK_VERSION}"
             echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/${NDK_VERSION}"
+            # skia-bindings reads the NDK headers with libclang; the system one is too old for them.
+            echo "LIBCLANG_PATH=${SDK_ROOT}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/lib"
             echo "ANDROID_JAR=${SDK_ROOT}/platforms/android-35/android.jar"
             echo "ANDROID_D8_JAR=${SDK_ROOT}/build-tools/35.0.0/lib/d8.jar"
             echo "ANDROID_BUILD_TOOLS_VERSION=35.0.0"

@@ -45,6 +45,12 @@ if [[ -n "${ANDROID_HOME:-}" && -z "${ANDROID_JAR:-}" && -f "${ANDROID_HOME}/pla
     export ANDROID_JAR="${ANDROID_HOME}/platforms/android-35/android.jar"
 fi
 
+# Skia has no prebuilt binary for armeabi-v7a. Building it needs a libclang as new as the NDK.
+NDK_LIBCLANG="${ANDROID_NDK_HOME:-}/toolchains/llvm/prebuilt/linux-x86_64/lib"
+if [[ -z "${LIBCLANG_PATH:-}" && -f "${NDK_LIBCLANG}/libclang.so" ]]; then
+    export LIBCLANG_PATH="${NDK_LIBCLANG}"
+fi
+
 echo "==> Building terbax-mobile (${PROFILE}) for Android ABIs: ${ABIS[*]}"
 (
     cd "${REPO_ROOT}"
