@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terbax: SSH client for desktop and phone</title>
+<meta name="description" content="Free, open-source SSH client with a terminal, SFTP, key manager and port forwarding. For Windows, macOS, Linux, Android and iOS.">
+<meta name="theme-color" content="#F2C94C">
+<meta name="color-scheme" content="dark">
+<meta property="og:title" content="Terbax">
+<meta property="og:description" content="Terminal, SFTP, keys and tunnels in one light app. No account, no cloud.">
+<meta property="og:type" content="website">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icon-256.png">
+<link rel="preload" href="fonts/Inter-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<div class="hero">
+  <canvas id="hero-3d" aria-hidden="true"></canvas>
+  <header>
+    <a class="logo" href="./">
+      <svg viewBox="0 0 28 28" width="32" height="32" aria-hidden="true"><path d="M8 0h14l6 6v14a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8z" fill="#0B0B0C"/><path d="M7 8h14v3.5h-5.25V20h-3.5v-8.5H7z" fill="#F2C94C"/><rect x="17.5" y="16.5" width="3.5" height="3.5" rx=".75" fill="#F2C94C"/></svg>
+      Terbax
+    </a>
+    <nav>
+      <a href="#features" data-i18n="navFeatures">Features</a>
+      <a href="#download" data-i18n="navDownload">Download</a>
+      <a href="#security" data-i18n="navSecurity">Security</a>
+      <a href="https://github.com/baxtiyorovdev/Terbax">GitHub</a>
+    </nav>
+    <div class="langs" role="group" aria-label="Language / Язык">
+      <button type="button" data-lang="en" lang="en" aria-pressed="true" aria-label="English">EN</button>
+      <button type="button" data-lang="ru" lang="ru" aria-pressed="false" aria-label="Русский">RU</button>
+    </div>
+  </header>
+
+  <div class="pitch">
+    <div class="copy">
+      <h1 data-i18n="h1">The SSH client that lives on your device</h1>
+      <p class="lead" data-i18n="lead">Terminal, SFTP, keys and tunnels in one light app written in Rust. No account and no cloud: your servers and keys stay with you.</p>
+      <a class="get" id="get" href="https://github.com/baxtiyorovdev/Terbax/releases/latest">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg>
+        <span><b id="get-label">Download Terbax</b><small id="get-meta"></small></span>
+      </a>
+      <p class="found"><span id="detected" aria-live="polite"></span> <a id="alt" hidden></a></p>
+      <p class="found"><a href="#download" data-i18n="heroAll">All versions and formats</a></p>
+    </div>
+    <img class="screen" src="img/terminal.webp" width="2000" height="1242" fetchpriority="high" data-i18n-alt="shotTerm" alt="Terbax with an open SSH session: terminal output, session details and saved commands">
+  </div>
+</div>
+
+<main id="main">
+  <section id="features" class="features">
+    <article class="wide">
+      <div>
+        <h2 data-i18n="sftpH">Files over the same connection</h2>
+        <p data-i18n="sftpP">Two panes, local and remote. Drag files between them, change permissions and watch the transfer queue. SFTP reuses the session you already have open, so you don’t sign in twice.</p>
+      </div>
+      <img src="img/sftp.webp" width="2000" height="1242" loading="lazy" data-i18n-alt="shotSftp" alt="SFTP in Terbax: local folder on the left, remote on the right, a finished transfer below">
+    </article>
+    <article>
+      <img src="img/hosts.webp" width="2000" height="1242" loading="lazy" data-i18n-alt="shotHosts" alt="Terbax server list with Homelab, Production and Staging groups">
+      <h2 data-i18n="hostsH">Every server in one list</h2>
+      <p data-i18n="hostsP">Groups, favourites, tags and search. Already have a ~/.ssh/config? Import it, jump hosts included.</p>
+    </article>
+    <article>
+      <img src="img/forwarding.webp" width="2000" height="1242" loading="lazy" data-i18n-alt="shotFwd" alt="Port forwarding settings in Terbax">
+      <h2 data-i18n="fwdH">Tunnels without the long flags</h2>
+      <p data-i18n="fwdP">Local, remote and SOCKS5 forwarding with saved rules. Only loopback is listened on by default.</p>
+    </article>
+    <article class="wide text">
+      <h2 data-i18n="termH">A terminal with your commands at hand</h2>
+      <p data-i18n="termP">xterm-256color emulation, tabs and scrollback. Session status and saved commands sit alongside, ready to run in one click. Terbax asks before running a destructive one.</p>
+    </article>
+  </section>
+
+  <section id="route" class="route">
+    <div class="pin">
+      <canvas id="route-3d" aria-hidden="true"></canvas>
+      <div class="story">
+        <h2 data-i18n="routeH">Through jump hosts, checked at every hop</h2>
+        <ol>
+          <li><h3 data-i18n="r1H">Your device</h3><p data-i18n="r1P">Every sign-in starts here. Your private key is never copied to a jump host.</p></li>
+          <li><h3 data-i18n="r2H">First jump host</h3><p data-i18n="r2P">Terbax checks its host key before going any further.</p></li>
+          <li><h3 data-i18n="r3H">Next hop</h3><p data-i18n="r3P">A new SSH session runs inside the previous one. A chain can have up to four jump hosts.</p></li>
+          <li><h3 data-i18n="r4H">Your server</h3><p data-i18n="r4P">Its key is checked separately, so a compromised jump host cannot pose as your server.</p></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section id="download" class="download">
+    <div class="head">
+      <h2 data-i18n="dlH">Download Terbax</h2>
+      <p id="version"></p>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Operating system">
+      <button type="button" role="tab" id="tab-windows" aria-controls="panel" data-os="windows">Windows</button>
+      <button type="button" role="tab" id="tab-macos" aria-controls="panel" data-os="macos">macOS</button>
+      <button type="button" role="tab" id="tab-linux" aria-controls="panel" data-os="linux">Linux</button>
+      <button type="button" role="tab" id="tab-android" aria-controls="panel" data-os="android">Android</button>
+      <button type="button" role="tab" id="tab-ios" aria-controls="panel" data-os="ios">iOS</button>
+    </div>
+    <div class="panel" id="panel" role="tabpanel">
+      <div>
+        <h3 data-i18n="filesH">Files</h3>
+        <ul id="files"></ul>
+        <noscript><a class="btn" href="https://github.com/baxtiyorovdev/Terbax/releases/latest">All files on GitHub</a></noscript>
+      </div>
+      <div>
+        <h3 data-i18n="stepsH">Installation</h3>
+        <p id="req" class="req"></p>
+        <div id="steps"></div>
+      </div>
+    </div>
+    <p class="after"><span data-i18n="verify">Check authenticity: <a data-asset="SHA256SUMS.txt">SHA256SUMS.txt</a>, <a data-asset="SHA256SUMS.txt.asc">GPG signature</a>, <a data-asset="terbax-release-key.asc">public key</a>.</span>
+    <a id="notes" href="https://github.com/baxtiyorovdev/Terbax/releases/latest" data-i18n="notes">What’s new in this version</a></p>
+  </section>
+
+  <section id="security" class="security">
+    <div>
+      <h2 data-i18n="secH">Keys never reach the database</h2>
+      <p data-i18n="secP">Private keys and passwords go to the system’s own credential store. If there isn’t one, Terbax asks you to create a passphrase-protected vault and never saves secrets as plain text.</p>
+      <a href="https://github.com/baxtiyorovdev/Terbax/blob/main/SECURITY.md" data-i18n="secLink">Read the full security design</a>
+    </div>
+    <dl>
+      <div><dt data-i18n="secStore">Where keys are kept</dt><dd data-i18n="secStoreV">Windows Credential Manager, macOS and iOS Keychain, Secret Service on Linux, Android Keystore</dd></div>
+      <div><dt data-i18n="secCrypt">Vault and backup encryption</dt><dd data-i18n="secCryptV">XChaCha20-Poly1305, with the key derived from your passphrase by Argon2id</dd></div>
+      <div><dt data-i18n="secHost">Server verification</dt><dd data-i18n="secHostV">The fingerprint is shown on first connection; if a server’s key changes, the connection is blocked</dd></div>
+      <div><dt data-i18n="secKeys">Key formats</dt><dd data-i18n="secKeysV">Ed25519, ECDSA P-256 and P-384, RSA from 2048 bits. DSA is refused</dd></div>
+      <div><dt data-i18n="secBackup">Backup</dt><dd data-i18n="secBackupV">One encrypted .sshx file you can move to another device</dd></div>
+    </dl>
+  </section>
+</main>
+
+<footer>
+  <p data-i18n="footBy">Made by <a href="https://baxtiyorov.dev">baxtiyorov.dev</a>. Licensed under MIT or Apache 2.0.</p>
+  <p><a href="https://github.com/baxtiyorovdev/Terbax" data-i18n="footSrc">Source code</a> <a href="https://github.com/baxtiyorovdev/Terbax/issues" data-i18n="footIssues">Report a problem</a> <a href="https://slint.dev">Made with Slint</a></p>
+</footer>
+
+<script src="detect.js"></script>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+<script>
+  // 3D and scroll motion load after the page itself, and only where they are welcome.
+  addEventListener('load', async () => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || (navigator.connection || {}).saveData) return;
+    const load = (src) => new Promise((ok, no) => { document.body.append(Object.assign(document.createElement('script'), { src, onload: ok, onerror: no })); });
+    try {
+      await load('vendor/gsap.min.js');
+      await load('vendor/ScrollTrigger.min.js');
+      await import('./motion.js');
+    } catch (e) { console.warn('Motion is off:', e.message || e.type); }
+  });
+</script>
+</body>
+</html>

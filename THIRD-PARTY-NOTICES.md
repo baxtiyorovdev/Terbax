@@ -36,6 +36,12 @@ Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 or public domain). The exact list of
 crates and versions is recorded in [`Cargo.lock`](Cargo.lock); each crate's
 license is published with its source on crates.io.
 
+## Website libraries
+
+Used only by the landing page in `website/`, not by the app: three.js (MIT, see
+`website/vendor/three-LICENSE.txt`) and GSAP with ScrollTrigger (© GreenSock, under the
+[GSAP Standard License](https://gsap.com/standard-license)).
+
 ## Android libraries
 
 `androidx.core` and `androidx.security:security-crypto` — © The Android Open
