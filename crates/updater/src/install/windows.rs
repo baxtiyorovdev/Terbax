@@ -189,16 +189,4 @@ mod tests {
         }
         panic!("the app was not started again");
     }
-
-    #[test]
-    #[ignore = "temporary: upgrades a real installation"]
-    fn upgrades_a_real_installation() {
-        let msi = PathBuf::from(env::var_os("TERBAX_TEST_MSI").unwrap());
-        let exe = PathBuf::from(r"C:\Program Files\Terbax\terbax.exe");
-        Installer::Msi(exe)
-            .install(&msi, Path::new("."))
-            .unwrap()
-            .launch()
-            .unwrap();
-    }
 }
