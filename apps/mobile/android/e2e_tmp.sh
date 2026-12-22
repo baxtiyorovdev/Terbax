@@ -22,13 +22,17 @@ echo "== update"
 bot 285 52 15; shot update; focus
 ok "installer opened" 'adb shell dumpsys window | grep mCurrentFocus | grep -i "packageinstaller\|settings"'
 adb shell input keyevent KEYCODE_BACK; sleep 2; shot after-installer
-bot 100 52 2; shot dismissed
+bot 100 52 2; shot dismissed; bot 39 24 1
 echo "== connect"
-top 338 150; shot quick
-bot 195 326; adb shell input text 10.0.2.2
-bot 130 245; adb shell input text tbx
-bot 150 112; adb shell input text tbxpass1; sleep 1; shot filled
-bot 285 52 4; shot hostkey
+top 305 30; shot form
+top 195 119; adb shell input text srv
+top 195 202; adb shell input text 10.0.2.2
+top 120 285; adb shell input text tbx
+top 210 365
+top 150 442; adb shell input text tbxpass1; sleep 1; shot filled
+top 305 30 3; shot saved
+top 90 285 5
+shot hostkey
 bot 285 52 5; shot permission; focus
 adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb shell cat /sdcard/u.xml | grep -o 'text="Allow"[^>]*bounds="[^"]*"' | head -1
 B=$(adb shell cat /sdcard/u.xml | grep -o 'text="Allow"[^>]*bounds="[^"]*"' | head -1 | grep -o '\[[0-9,]*\]' | tr -d '[]' | tr '\n' ',')
@@ -56,6 +60,15 @@ top 195 300; adb shell input text "touch%s$R/themed"; adb shell input keyevent 6
 echo "== soft keyboard"
 adb shell settings put secure show_ime_with_hard_keyboard 1; sleep 1; bot 28 87 1; bot 28 87 3; shot ime
 adb shell input keyevent KEYCODE_BACK; sleep 2; shot ime-closed; focus; adb shell settings put secure show_ime_with_hard_keyboard 0; sleep 1
+adb shell settings put secure show_ime_with_hard_keyboard 1; sleep 1; bot 28 87 3; shot ime2
+key() { adb shell input tap "$(px "$1")" "$(px "$2")"; sleep 0.4; }
+key 55 577; key 55 577; key 91 577; key 369 421; key 355 499; sleep 2; shot ime-typed; ls -la $R
+ok "soft keyboard with backspace" "test -e $R/ime"
+adb shell input keyevent KEYCODE_BACK; sleep 1
+bot 39 24 2; top 150 96 3; shot search-focus
+key 55 577; key 91 577; key 127 577; key 200 655; key 55 577; key 55 577; shot search-typed
+top 60 96 1; key 127 577; shot search-middle
+adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell settings put secure show_ime_with_hard_keyboard 0
 echo "== files"
 rm -f $R/typed $R/after
 top 5 5 0; bot 117 39 2; shot files; top 195 128 4; shot listing
