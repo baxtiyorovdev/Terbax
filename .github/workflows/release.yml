@@ -169,6 +169,8 @@ jobs:
 
       - name: Build Terbax desktop binary
         shell: pwsh
+        env:
+          TERBAX_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: cargo build --release --locked --target ${{ matrix.target }} -p terbax-desktop
 
       - name: Sign terbax.exe (Authenticode)
@@ -313,6 +315,7 @@ jobs:
         shell: bash
         env:
           MACOSX_DEPLOYMENT_TARGET: "12.0"
+          TERBAX_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: cargo build --release --locked --target ${{ matrix.target }} -p terbax-desktop
 
       - name: Build Terbax.app, tar.gz, and DMG
@@ -445,6 +448,8 @@ jobs:
 
       - name: Build Terbax desktop binary
         shell: bash
+        env:
+          TERBAX_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: cargo build --release --locked --target ${{ matrix.target }} -p terbax-desktop
 
       - name: Package tar.gz, deb, and AppImage

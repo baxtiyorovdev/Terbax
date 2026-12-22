@@ -2,6 +2,7 @@ import { AboutSlint } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { AppButton } from "../components/button.slint";
 import { IconButton } from "../components/icon_button.slint";
+import { UpdateUi } from "../components/update_dialog.slint";
 import { LogoLockup } from "../components/icon.slint";
 import { Card, Toggle, SettingRow, Segmented, SelectBox, SideListItem, Chip, KeyValueRow } from "../components/ui_kit.slint";
 
@@ -606,7 +607,22 @@ export component SettingsPage inherits Rectangle {
 
                     SettingRow { title: "Creator"; caption: "baxtiyorov.dev"; }
                     SettingRow { title: "License"; caption: "MIT OR Apache-2.0"; }
-                    SettingRow { title: "Version"; caption: "v" + root.app-version; }
+                    SettingRow {
+                        title: "Version";
+                        caption: "v" + root.app-version;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            AppButton {
+                                label: UpdateUi.checking ? "Checking…" : "Check for updates";
+                                size: "sm";
+                                disabled: UpdateUi.checking;
+                                touch-friendly: root.compact;
+                                clicked => { UpdateUi.check-clicked(); }
+                            }
+                        }
+                    }
                     SettingRow { title: "Platform"; caption: root.platform-label; }
                     SettingRow { title: "Config directory"; caption: root.config-dir; }
                     SettingRow { title: "Fonts"; caption: "Inter and JetBrains Mono, SIL Open Font License 1.1"; }

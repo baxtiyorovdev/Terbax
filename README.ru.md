@@ -30,6 +30,9 @@
 | **Android** | Android 8.0+ | `android.apk` |
 | **iOS** | iOS 15+ | `ios-unsigned.ipa`, его нужно подписать самостоятельно |
 
+На Windows, macOS и Linux Terbax при запуске ищет новую версию и предлагает её установить.
+Проверить можно и вручную: **Settings → About**.
+
 ### Первый запуск
 
 <details>

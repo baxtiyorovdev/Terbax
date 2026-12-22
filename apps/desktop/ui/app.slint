@@ -31,6 +31,7 @@ import { AppTextInput } from "components/text_input.slint";
 import { Modal } from "components/modal.slint";
 import { ConfirmationDialog } from "components/confirmation_dialog.slint";
 import { Toast } from "components/toast.slint";
+import { UpdateDialog, UpdateUi, UpdateStage } from "components/update_dialog.slint";
 import {
     GenerateKeyDialog,
     ImportKeyDialog,
@@ -93,6 +94,8 @@ export {
     ProfileHostItem,
     ForwardRuleRow,
     ActiveForwardRow,
+    UpdateUi,
+    UpdateStage,
 }
 
 export component MainWindow inherits Window {
@@ -1264,6 +1267,16 @@ export component MainWindow inherits Window {
             root.confirm-open = false;
             root.confirm-dialog-accepted();
         }
+    }
+
+    // New version: offer, download progress and errors
+    UpdateDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        compact: root.is-compact;
+        current-version: root.app-version;
     }
 
     // Floating Toast notification

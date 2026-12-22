@@ -17,7 +17,7 @@ fn embed_windows_resources() {
     let mut res = winresource::WindowsResource::new();
     res.set_icon(icon_path)
         .set("ProductName", "Terbax")
-        .set("FileDescription", "Terbax — Lightweight cross-platform SSH client")
+        .set("FileDescription", "Terbax")
         .set("OriginalFilename", "terbax.exe")
         .set("InternalName", "terbax")
         .set("CompanyName", "baxtiyorov.dev")

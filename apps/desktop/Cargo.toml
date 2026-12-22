@@ -32,6 +32,7 @@ ssh-keys.workspace = true
 storage.workspace = true
 terminal-core.workspace = true
 tokio.workspace = true
+updater.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

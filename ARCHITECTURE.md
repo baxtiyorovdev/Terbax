@@ -49,8 +49,9 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
 | `crates/ssh-core` | Async `russh` client sessions, host key verification, jump-host chains (`jump.rs`), and on-demand local/remote/SOCKS5 port forwarding (`forwarding.rs`) | `ssh-keys`, `terminal-core` |
 | `crates/sftp-core` | SFTP client over `ssh-core` subsystem channels (`russh-sftp`), validated `RemotePath`, entry metadata, streaming upload/download engine, and `SftpManager` (per-session channel cache + transfer queue) | `ssh-core` |
 | `crates/backup` | Offline `.sshx` backups: validated ZIP container, `TBX1`-encrypted payloads, export scopes with private-key consent, import preview/conflict planning, and atomic restore (`BackupService`, `BackupManager`, `RestoreStore`). Format spec: [docs/BACKUP_FORMAT.md](docs/BACKUP_FORMAT.md) | `crypto`, `platform`, `ssh-keys`, `storage` |
+| `crates/updater` | Desktop self-update: finds the latest GitHub release, verifies the signed checksums and installs the matching file per platform | *(none)* |
 | `crates/app-core` | UI-independent controller, navigation model, service registry (`AppServices`), and immutable view-model snapshots (`AppSnapshot`) | `backup`, `platform`, `sftp-core`, `ssh-core`, `ssh-keys`, `storage`, `terminal-core` |
-| `apps/desktop` | Thin Slint desktop binary (`terbax`) binding desktop platform services and UI callbacks to `app-core` | `app-core`, `platform`, `storage` |
+| `apps/desktop` | Thin Slint desktop binary (`terbax`) binding desktop platform services and UI callbacks to `app-core` | `app-core`, `platform`, `storage`, `updater` |
 | `apps/mobile` | Shared Android (`cdylib` + `backend-android-activity-06` + JNI/Gradle) and iOS (`bin`/`staticlib` + `backend-winit`/Skia + Swift/Xcode) Slint mobile shell reusing the same Rust core | `app-core`, `backup`, `crypto`, `platform`, `ssh-core`, `ssh-keys`, `storage`, `terminal-core` |
 
 ## Interface Boundaries
@@ -75,6 +76,23 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
 - **Connection profiles** (`storage::ConnectionProfile`, one per host) are applied by `AppController::plan_host_connection`, which merges application defaults, the profile and the resolved jump chain (with saved jump credentials) into one `ConnectionConfig`.
 - **Snippets** are stored by `SnippetRepository`; `app-core` classifies commands (`assess_command_risk`) and sends them to a terminal tab only through `AppController::execute_snippet`.
 - The desktop shell exposes them under Terminal → Snippets and Terminal → Profiles & Forwarding (`apps/desktop/src/advanced_adapter.rs`).
+
+## Desktop Updates
+
+Release builds check for a new version at startup and from Settings → About. Local builds have no `TERBAX_RELEASE_TAG` and never check.
+
+1. `crates/updater` requests `github.com/baxtiyorovdev/Terbax/releases/latest` and reads the version from the redirect. The request carries no user or device data.
+2. `SHA256SUMS.txt` must have a valid signature from the release key compiled into the app (`signature.rs`), and must list the file for this copy.
+3. After the user agrees, the file is downloaded, its SHA-256 is checked, and it is installed:
+
+| Copy | What happens |
+| --- | --- |
+| Windows `.msi` | Terbax exits, `msiexec` runs (with the usual UAC prompt), Terbax starts again |
+| Windows `.zip`, Linux `.tar.gz`, `.AppImage` | The program file is replaced in place |
+| macOS `Terbax.app` | The bundle is replaced in place |
+| Linux `.deb` | `pkexec apt-get install` asks for the administrator password |
+
+Copies that cannot be replaced (read-only folder, other packaging, unsigned release) get a link to the release page instead. The UI side is `apps/desktop/src/update_adapter.rs`.
 
 ## Android and iOS Mobile Architecture (Phase 11)
 
