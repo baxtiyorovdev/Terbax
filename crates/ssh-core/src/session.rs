@@ -3,21 +3,20 @@
 //! and reconnection.
 
 use crate::SessionId;
-use crate::auth::{AuthTarget, AuthenticationProvider, ResolvedAuth};
+use crate::auth::{AuthTarget, AuthenticationProvider};
 use crate::cancel::CancellationToken;
 use crate::error::{IoPhase, SshError};
 use crate::forwarding::{
     ForwardId, ForwardSpec, ForwardStatus, LocalBindRegistry, RemoteRoutes, SessionForwards,
 };
+use crate::interactive::{InteractiveAuthHandler, RejectInteractiveAuth};
 use crate::jump::{JumpHost, hop_label, validate_chain};
 use crate::known_hosts::{HostKeyInfo, HostKeySecurityWarning, HostKeyVerifier};
+use crate::login::Login;
 use crate::proxy::{normalize_proxy_command, spawn_proxy_command, validate_proxy_command};
-use russh::client::{self, AuthResult, DisconnectReason, Handle, Msg};
-use russh::keys::PrivateKeyWithHashAlg;
+use russh::client::{self, DisconnectReason, Handle, Msg};
 use russh::keys::ssh_key::{Algorithm, PublicKey};
-use russh::{
-    Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind, Pty, Sig,
-};
+use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, Pty, Sig};
 use std::borrow::Cow;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
@@ -735,45 +734,50 @@ impl ClientHandlerError {
     }
 }
 
-/// Measures how long one handshake waits for the user to answer a host key prompt.
+/// Measures how long one connection waits for the user to answer a host key prompt or to
+/// confirm the use of an agent key.
 ///
 /// Comparing a fingerprint takes longer than a handshake, so that time does not count
 /// towards the connection timeout.
 #[derive(Debug, Default)]
-struct PromptTimer {
-    /// When the prompt opened and, once answered, how long it took.
-    prompt: StdRwLock<Option<(Instant, Option<Duration>)>>,
+pub(crate) struct PromptTimer {
+    /// Time spent on answered prompts, and when the open one appeared.
+    prompts: StdRwLock<(Duration, Option<Instant>)>,
 }
 
 impl PromptTimer {
     /// How long to sleep at least before checking an open prompt again.
     const POLL: Duration = Duration::from_millis(250);
 
-    fn open(&self) {
-        if let Ok(mut prompt) = self.prompt.write() {
-            *prompt = Some((Instant::now(), None));
+    pub(crate) fn open(&self) {
+        if let Ok(mut prompts) = self.prompts.write() {
+            prompts.1.get_or_insert_with(Instant::now);
         }
     }
 
-    fn close(&self) {
-        if let Ok(mut prompt) = self.prompt.write()
-            && let Some((opened, waited @ None)) = prompt.as_mut()
+    pub(crate) fn close(&self) {
+        if let Ok(mut prompts) = self.prompts.write()
+            && let Some(opened) = prompts.1.take()
         {
-            *waited = Some(opened.elapsed());
+            prompts.0 += opened.elapsed();
         }
     }
 
-    /// Time spent waiting so far, and whether the prompt is still open.
+    /// Time spent waiting so far, and whether a prompt is still open.
     fn waited(&self) -> (Duration, bool) {
-        match self.prompt.read().ok().and_then(|prompt| *prompt) {
-            Some((_, Some(waited))) => (waited, false),
-            Some((opened, None)) => (opened.elapsed(), true),
-            None => (Duration::ZERO, false),
+        match self.prompts.read().map(|prompts| *prompts) {
+            Ok((waited, Some(opened))) => (waited + opened.elapsed(), true),
+            Ok((waited, None)) => (waited, false),
+            Err(_) => (Duration::ZERO, false),
         }
     }
 
     /// Runs `future` until `deadline`, which moves by the time spent on the prompt.
-    async fn timeout_at<F: Future>(&self, deadline: Instant, future: F) -> Option<F::Output> {
+    pub(crate) async fn timeout_at<F: Future>(
+        &self,
+        deadline: Instant,
+        future: F,
+    ) -> Option<F::Output> {
         let mut future = std::pin::pin!(future);
         loop {
             let (waited, open) = self.waited();
@@ -1153,6 +1157,8 @@ pub struct SshSession {
     lifecycle_lock: AsyncMutex<()>,
     events_tx: broadcast::Sender<SessionEvent>,
     connection_generation: AtomicU64,
+    /// Answers the questions of servers during keyboard-interactive login.
+    interactive_auth: Arc<dyn InteractiveAuthHandler>,
 }
 
 /// Bidirectional byte stream over an SSH subsystem channel (for example `sftp`).
@@ -1190,7 +1196,16 @@ impl SshSession {
             lifecycle_lock: AsyncMutex::new(()),
             events_tx,
             connection_generation: AtomicU64::new(0),
+            interactive_auth: Arc::new(RejectInteractiveAuth),
         }
+    }
+
+    pub(crate) fn with_interactive_auth(
+        mut self,
+        handler: Arc<dyn InteractiveAuthHandler>,
+    ) -> Self {
+        self.interactive_auth = handler;
+        self
     }
 
     /// Returns this session's unique [`SessionId`].
@@ -1952,15 +1967,24 @@ impl SshSession {
             }
         };
 
-        let deadline = deadline + prompt_timer.waited().0;
-
         if !is_jump {
             self.set_state(ConnectionState::Authenticating);
         }
-        if let Err(auth_err) = self
-            .authenticate_handle(&mut handle, hop, cancel, deadline, timeout_secs)
-            .await
-        {
+        let mut login = Login {
+            handle: &mut handle,
+            target: hop.auth_target(),
+            session_id: &self.id,
+            interactive: self.interactive_auth.as_ref(),
+            timer: &prompt_timer,
+            deadline,
+            timeout_secs,
+        };
+        let result = tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(SshError::Cancelled),
+            result = login.run(hop.auth.as_ref()) => result,
+        };
+        if let Err(auth_err) = result {
             // Explicitly disconnect and drop handle so failed auth releases all sockets/tasks.
             let _ = timeout(
                 GRACEFUL_DISCONNECT_TIMEOUT,
@@ -2058,105 +2082,6 @@ impl SshSession {
             port,
         }))
     }
-
-    async fn authenticate_handle(
-        &self,
-        handle: &mut ClientHandle,
-        hop: &HopEndpoint,
-        cancel: &CancellationToken,
-        deadline: Instant,
-        timeout_secs: u64,
-    ) -> Result<(), SshError> {
-        let target = hop.auth_target();
-        let resolved = tokio::select! {
-            biased;
-            () = cancel.cancelled() => return Err(SshError::Cancelled),
-            res = timeout_at(deadline, hop.auth.resolve(&target)) => {
-                match res {
-                    Ok(result) => result?,
-                    Err(_) => {
-                        return Err(SshError::Timeout {
-                            operation: "credential resolution",
-                            timeout_secs,
-                        });
-                    }
-                }
-            }
-        };
-
-        match resolved {
-            ResolvedAuth::Password(password) => {
-                let password_str = password.as_str().map_err(|_| {
-                    SshError::AuthenticationFailed(
-                        "password contains invalid UTF-8 bytes".to_owned(),
-                    )
-                })?;
-
-                let auth_fut = handle.authenticate_password(&hop.username, password_str);
-                let result = tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => return Err(SshError::Cancelled),
-                    res = timeout_at(deadline, auth_fut) => {
-                        match res {
-                            Ok(Ok(auth_res)) => auth_res,
-                            Ok(Err(err)) => {
-                                return Err(SshError::from_russh_error(
-                                    err,
-                                    &hop.hostname,
-                                    hop.port,
-                                    timeout_secs,
-                                ));
-                            }
-                            Err(_) => {
-                                return Err(SshError::Timeout {
-                                    operation: "password authentication",
-                                    timeout_secs,
-                                });
-                            }
-                        }
-                    }
-                };
-                evaluate_auth_result(result, MethodKind::Password, "password")
-            }
-            ResolvedAuth::PublicKey { key, .. } => {
-                let hash_alg = if matches!(key.algorithm(), Algorithm::Rsa { .. }) {
-                    match timeout(Duration::from_secs(2), handle.best_supported_rsa_hash()).await {
-                        Ok(Ok(Some(alg))) => alg,
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-
-                let key_with_alg = PrivateKeyWithHashAlg::new(key, hash_alg);
-                let auth_fut = handle.authenticate_publickey(&hop.username, key_with_alg);
-                let result = tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => return Err(SshError::Cancelled),
-                    res = timeout_at(deadline, auth_fut) => {
-                        match res {
-                            Ok(Ok(auth_res)) => auth_res,
-                            Ok(Err(err)) => {
-                                return Err(SshError::from_russh_error(
-                                    err,
-                                    &hop.hostname,
-                                    hop.port,
-                                    timeout_secs,
-                                ));
-                            }
-                            Err(_) => {
-                                return Err(SshError::Timeout {
-                                    operation: "public key authentication",
-                                    timeout_secs,
-                                });
-                            }
-                        }
-                    }
-                };
-                evaluate_auth_result(result, MethodKind::PublicKey, "publickey")
-            }
-        }
-    }
 }
 
 /// Moves the types of already trusted keys to the front, keeping the order otherwise.
@@ -2182,39 +2107,6 @@ async fn teardown_chain(chain: Vec<ClientHandle>) {
             .await;
         }
         drop(handle);
-    }
-}
-
-fn evaluate_auth_result(
-    result: AuthResult,
-    attempted_kind: MethodKind,
-    attempted_label: &str,
-) -> Result<(), SshError> {
-    match result {
-        AuthResult::Success => Ok(()),
-        AuthResult::Failure {
-            remaining_methods,
-            partial_success,
-        } => {
-            if partial_success {
-                return Err(SshError::AuthenticationFailed(
-                    "server requires additional authentication factor (partial success)".to_owned(),
-                ));
-            }
-            if !remaining_methods.is_empty() && !remaining_methods.contains(&attempted_kind) {
-                let available = remaining_methods
-                    .iter()
-                    .map(|kind| <&str>::from(kind).to_owned())
-                    .collect();
-                return Err(SshError::UnsupportedAuthentication {
-                    requested: attempted_label.to_owned(),
-                    available,
-                });
-            }
-            Err(SshError::AuthenticationFailed(format!(
-                "{attempted_label} authentication rejected by server"
-            )))
-        }
     }
 }
 

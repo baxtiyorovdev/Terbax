@@ -1,0 +1,92 @@
+import { Theme } from "../theme.slint";
+import { Modal } from "modal.slint";
+import { AppButton } from "button.slint";
+import { AppTextInput } from "text_input.slint";
+
+// One question a server asks during login.
+export struct InteractiveAuthField {
+    label: string,
+    secret: bool,
+    answer: string,
+}
+
+// Bridge between the Rust adapter and the dialog.
+export global InteractiveAuthUi {
+    in property <bool> open: false;
+    // Changes with every request, which clears the fields.
+    in property <int> request: 0;
+    in property <string> endpoint: "";
+    in property <string> message: "";
+    in property <bool> retry: false;
+    in property <[InteractiveAuthField]> fields: [];
+
+    callback submitted();
+    callback cancelled();
+}
+
+component AnswerField inherits AppTextInput {
+    in property <int> request: InteractiveAuthUi.request;
+    in property <bool> first: false;
+    changed request => {
+        self.text = "";
+        if self.first {
+            self.focus();
+        }
+    }
+}
+
+// Asks for the one-time code or password that the server wants during login.
+export component InteractiveAuthDialog inherits Modal {
+    open: InteractiveAuthUi.open;
+    max-dialog-width: 460px;
+    icon: "lock";
+    // Never a text of the server, which could pretend to be another dialog.
+    title: "Server Asks for Verification";
+    subtitle: InteractiveAuthUi.endpoint;
+    focus-content: true;
+    closed => { InteractiveAuthUi.cancelled(); }
+
+    if InteractiveAuthUi.retry : Text {
+        text: "The server did not accept the answer. Try again.";
+        accessible-live-region: assertive;
+        color: Theme.status-error;
+        font-size: Theme.font-md;
+        wrap: word-wrap;
+    }
+
+    if InteractiveAuthUi.message != "" : Text {
+        text: "Message from the server:\n" + InteractiveAuthUi.message;
+        color: Theme.text-secondary;
+        font-size: Theme.font-md;
+        wrap: word-wrap;
+    }
+
+    for field[index] in InteractiveAuthUi.fields : AnswerField {
+        first: index == 0;
+        autofocus: root.open && index == 0;
+        label: field.label;
+        password: field.secret;
+        touch-friendly: root.compact;
+        edited(text) => { field.answer = text; }
+        accepted => { InteractiveAuthUi.submitted(); }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        alignment: end;
+
+        AppButton {
+            label: "Cancel";
+            variant: "secondary";
+            touch-friendly: root.compact;
+            clicked => { InteractiveAuthUi.cancelled(); }
+        }
+
+        AppButton {
+            label: "Continue";
+            variant: "primary";
+            touch-friendly: root.compact;
+            clicked => { InteractiveAuthUi.submitted(); }
+        }
+    }
+}

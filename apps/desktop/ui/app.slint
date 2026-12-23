@@ -34,6 +34,7 @@ import { Modal } from "components/modal.slint";
 import { ConfirmationDialog } from "components/confirmation_dialog.slint";
 import { Toast } from "components/toast.slint";
 import { UpdateDialog, UpdateUi, UpdateStage } from "components/update_dialog.slint";
+import { InteractiveAuthDialog, InteractiveAuthUi, InteractiveAuthField } from "components/interactive_auth_dialog.slint";
 import {
     GenerateKeyDialog,
     ImportKeyDialog,
@@ -98,6 +99,8 @@ export {
     ActiveForwardRow,
     UpdateUi,
     UpdateStage,
+    InteractiveAuthUi,
+    InteractiveAuthField,
     ShortcutsUi,
     ShortcutRow,
 }
@@ -461,7 +464,7 @@ export component MainWindow inherits Window {
     out property <bool> dialog-open: root.key-modal-open || root.import-key-modal-open
         || root.export-key-modal-open || root.unlock-vault-modal-open || root.group-modal-open
         || root.connect-ssh-modal-open || root.auth-prompt-open || root.connection-failure-open
-        || root.host-key-modal-open || root.confirm-open || SftpUi.name-dialog-open
+        || root.host-key-modal-open || InteractiveAuthUi.open || root.confirm-open || SftpUi.name-dialog-open
         || SftpUi.confirm-open || UpdateUi.open || SnippetsUi.form-open || SnippetsUi.confirm-open
         || (ProfileUi.rule-form-open && root.active-nav == "ports");
     property <bool> terminal-focus-reported: false;
@@ -1300,6 +1303,15 @@ export component MainWindow inherits Window {
         reject-clicked => { root.host-key-decision(0); }
         trust-once-clicked => { root.host-key-decision(1); }
         trust-and-save-clicked => { root.host-key-decision(2); }
+    }
+
+    // One-time code or password requested by the server during login
+    InteractiveAuthDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        compact: root.is-compact;
     }
 
     // SFTP: New Folder / Rename / Permissions dialog

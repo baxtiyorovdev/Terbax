@@ -18,8 +18,8 @@ use russh::keys::PrivateKey;
 use russh::server::{Auth, Msg, Server as _, Session};
 use russh::{Channel, ChannelId, CryptoVec, MethodKind, MethodSet, Pty};
 use ssh_core::{
-    AuthCredentials, ForwardState, HostKeyDecision, HostKeyPromptHandler,
-    HostKeyVerificationRequest,
+    AuthCredentials, ChannelInteractiveAuthHandler, ForwardState, HostKeyDecision,
+    HostKeyPromptHandler, HostKeyVerificationRequest, InteractiveAuthHandler,
 };
 use std::future::Future;
 use std::net::SocketAddr;
@@ -310,7 +310,7 @@ impl HostKeyPromptHandler for RecordingTrustHandler {
     }
 }
 
-fn build_controller(prompts: Arc<RecordingTrustHandler>) -> AppController {
+fn build_services() -> AppServices {
     let platform = PlatformContext::new(
         PlatformKind::DesktopLinux,
         AppDirectories {
@@ -320,10 +320,11 @@ fn build_controller(prompts: Arc<RecordingTrustHandler>) -> AppController {
         },
     );
     let db = Arc::new(SqliteStorage::open_in_memory().expect("sqlite"));
-    let services =
-        AppServices::with_sqlite_and_keys(platform, db, Arc::new(InMemorySecretStore::new()), None)
-            .with_host_key_prompt_handler(prompts);
-    AppController::new(services)
+    AppServices::with_sqlite_and_keys(platform, db, Arc::new(InMemorySecretStore::new()), None)
+}
+
+fn build_controller(prompts: Arc<RecordingTrustHandler>) -> AppController {
+    AppController::new(build_services().with_host_key_prompt_handler(prompts))
 }
 
 fn add_password_server(
@@ -542,6 +543,30 @@ async fn snippets_execute_only_on_request_with_confirmation_for_destructive_comm
     terminals.close_all();
 }
 
+#[tokio::test]
+async fn prompt_handlers_can_be_set_in_any_order() {
+    let interactive: Arc<dyn InteractiveAuthHandler> =
+        Arc::new(ChannelInteractiveAuthHandler::new(1).0);
+    let host_keys = Arc::new(RecordingTrustHandler::default());
+    let first = build_services()
+        .with_interactive_auth_handler(Arc::clone(&interactive))
+        .with_host_key_prompt_handler(Arc::clone(&host_keys) as Arc<dyn HostKeyPromptHandler>);
+    let last = build_services()
+        .with_host_key_prompt_handler(Arc::clone(&host_keys) as Arc<dyn HostKeyPromptHandler>)
+        .with_interactive_auth_handler(Arc::clone(&interactive));
+    for services in [first, last] {
+        let manager = services.ssh_manager.expect("manager");
+        assert!(Arc::ptr_eq(
+            manager.interactive_auth_handler(),
+            &interactive
+        ));
+        assert!(
+            Arc::strong_count(&host_keys) > 1,
+            "the host key handler is in use"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn profile_jump_hosts_and_options_apply_to_terminal_sessions() {
     let bastion = start_server("jump", "jump-pass").await;
@@ -649,6 +674,39 @@ async fn profile_jump_hosts_and_options_apply_to_terminal_sessions() {
         .plan_host_connection(&target_host.id)
         .unwrap_err();
     assert!(err.to_string().contains("Bastion"), "{err}");
+
+    // The SSH agent and questions from the server need no saved identity.
+    for method in [
+        AuthenticationMethod::Agent,
+        AuthenticationMethod::KeyboardInteractive,
+    ] {
+        controller
+            .edit_server(
+                &jump_host.id,
+                ServerFormInput {
+                    name: "Bastion".to_owned(),
+                    hostname: bastion.addr.ip().to_string(),
+                    port: bastion.addr.port().to_string(),
+                    username: "jump".to_owned(),
+                    authentication_method: method,
+                    ..ServerFormInput::default()
+                },
+            )
+            .expect("change login method");
+        let plan = controller.plan_host_connection(&target_host.id);
+        let credentials = plan.expect("plan").jump_credentials;
+        assert!(
+            matches!(
+                (method, credentials.as_slice()),
+                (AuthenticationMethod::Agent, [AuthCredentials::Agent])
+                    | (
+                        AuthenticationMethod::KeyboardInteractive,
+                        [AuthCredentials::KeyboardInteractive]
+                    )
+            ),
+            "{method:?}"
+        );
+    }
 
     // Deleting the jump host's record makes planning fail with a clear message.
     controller.delete_server(&jump_host.id).expect("delete");

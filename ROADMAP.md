@@ -39,6 +39,7 @@ This roadmap outlines the phased evolution of Terbax from its Rust + Slint works
 - [x] Per-server connection profiles: timeout, keepalive, preferred authentication, terminal type, environment variables, compression, forwarding rules, jump hosts (schema v5).
 - [x] Desktop UI: Terminal → Snippets and Terminal → Profiles & Forwarding.
 - [x] Include profiles and snippets in `.sshx` backups.
+- [x] Log in with the SSH agent of the computer, answer questions from the server (keyboard-interactive), and enter a one-time code after a key or a password (`crates/ssh-core/src/login.rs`).
 - [x] Import hosts and profiles from OpenSSH `~/.ssh/config` (`crates/app-core/src/ssh_config_import.rs`).
 
 ## Phase 11 — Android (Completed)

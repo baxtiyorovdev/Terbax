@@ -20,6 +20,7 @@
 | **Secrets** | Windows Credential Manager, Linux Secret Service | Android Keystore. Without it, a vault encrypted with your passphrase |
 | **Files** | Native dialogs and direct access | System picker. Contents pass through the app cache |
 | **`ProxyCommand`** | Yes | No, Android has no programs to run. Use a jump host. A command set on a computer is kept |
+| **SSH agent** | OpenSSH agent, Pageant and others | No, phones do not have one. Use a key or a password |
 | **Scrollback** | Up to 5,000 lines | 1,000 lines by default, 2,000 at most, less when memory is low |
 
 ### Background work

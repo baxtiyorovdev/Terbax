@@ -72,6 +72,7 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 | --- | --- |
 | **Terminal** | xterm-256color emulation, tabs, scrollback, selection and copy |
 | **Servers** | Groups, favourites, tags and search; import from `~/.ssh/config` |
+| **Login** | Password, SSH key, SSH agent (desktop), and one-time codes the server asks for |
 | **SFTP** | Two panes, drag and drop, permissions, transfer queue; reuses the open SSH session |
 | **SSH keys** | Generate Ed25519; import Ed25519, ECDSA and RSA; export encrypted copies |
 | **Port forwarding** | Local, remote and SOCKS5, with saved rules; listens on loopback by default |
@@ -82,7 +83,7 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 | **Backup** | One encrypted `.sshx` file, with a preview and conflict resolution on restore |
 
 The Android app shares the same SSH core and has these features in a touch interface, except
-`ProxyCommand` and keyboard shortcuts. Sessions, tunnels and transfers stay open in the background, and
+`ProxyCommand`, the SSH agent and keyboard shortcuts. Sessions, tunnels and transfers stay open in the background, and
 new versions install from the app. See the [Android guide](docs/MOBILE.md).
 
 <table>

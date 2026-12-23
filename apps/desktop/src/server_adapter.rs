@@ -655,6 +655,19 @@ pub fn present_credential_prompt(
     window.set_auth_prompt_open(true);
 }
 
+/// How `host` logs in, if a different password or key passphrase could help. Agent keys and
+/// questions from the server are not entered in Terbax beforehand.
+fn credential_method(controller: &AppController, host: &SshHost) -> Option<AuthenticationMethod> {
+    let preferred = controller
+        .get_connection_profile(&host.id)
+        .map(|profile| profile.preferred_auth)
+        .unwrap_or_default();
+    match app_core::effective_auth_method(host.authentication_method, preferred) {
+        AuthenticationMethod::Agent | AuthenticationMethod::KeyboardInteractive => None,
+        method => Some(method),
+    }
+}
+
 /// Presents either `AuthCredentialDialog` (on auth failure) or `ConnectionFailureDialog`
 /// (on network / host-key / configuration errors).
 pub fn present_connection_error(window: &MainWindow, host: Option<&SshHost>, err: &AppError) {
@@ -849,9 +862,11 @@ fn complete_in_flight_connection(
                 }
 
                 if details.kind == ConnectionFailureKind::Authentication
+                    && details.can_retry_credentials
                     && let Some(host) = host_opt.as_ref()
+                    && let Some(method) = credential_method(&controller.borrow(), host)
                 {
-                    let reason = match host.authentication_method {
+                    let reason = match method {
                         AuthenticationMethod::PublicKey => {
                             if let Some(kid) = host.key_id.clone() {
                                 let label = controller

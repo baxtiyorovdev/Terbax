@@ -358,7 +358,8 @@ impl AppController {
         })
     }
 
-    /// Resolves a jump host's saved identity without prompting.
+    /// Resolves how to log in to a jump host. Only saved identities and the SSH agent are
+    /// used; a server that asks questions itself does so while connecting.
     fn saved_jump_credentials(
         &self,
         host: &SshHost,
@@ -400,9 +401,8 @@ impl AppController {
                     passphrase: None,
                 })
             }
-            AuthenticationMethod::Agent | AuthenticationMethod::KeyboardInteractive => Err(
-                unusable("only saved passwords and SSH keys can authenticate jump hosts"),
-            ),
+            AuthenticationMethod::Agent => Ok(AuthCredentials::Agent),
+            AuthenticationMethod::KeyboardInteractive => Ok(AuthCredentials::KeyboardInteractive),
         }
     }
 

@@ -63,8 +63,9 @@ use platform::{
 use sftp_core::{SftpConfig, SftpError, SftpManager};
 use ssh_core::{
     AuthCredentials, AuthenticationProvider, CommandOutput, ConnectionConfig, HostKeyPromptHandler,
-    HostKeyVerifier, InteractiveShell, PtyConfig, RejectUnknownHostHandler, SessionEvent,
-    SessionId, SessionInfo, SharedRuntime, SshConnectionManager, SshEngine, SshError, SshSession,
+    HostKeyVerifier, InteractiveAuthHandler, InteractiveShell, PtyConfig, RejectUnknownHostHandler,
+    SessionEvent, SessionId, SessionInfo, SharedRuntime, SshConnectionManager, SshEngine, SshError,
+    SshSession,
 };
 use ssh_keys::{
     ExportEncryptedBackupRequest, ExportPrivateKeyRequest, GenerateKeyRequest,
@@ -498,15 +499,41 @@ impl AppServices {
                 Arc::clone(&self.known_hosts),
                 prompt_handler,
             ));
-            let manager = Arc::new(SshConnectionManager::with_runtime(
-                rt,
-                verifier,
-                self.keys.clone(),
-            ));
-            self.ssh = Some(Arc::clone(&manager) as Arc<dyn SshEngine>);
-            self.ssh_manager = Some(manager);
+            let interactive_auth = self
+                .ssh_manager
+                .as_ref()
+                .map(|m| Arc::clone(m.interactive_auth_handler()));
+            let mut manager = SshConnectionManager::with_runtime(rt, verifier, self.keys.clone());
+            if let Some(handler) = interactive_auth {
+                manager = manager.with_interactive_auth_handler(handler);
+            }
+            self.replace_ssh_manager(manager);
         }
         self
+    }
+
+    /// Sets who answers the questions of servers during keyboard-interactive login.
+    #[must_use]
+    pub fn with_interactive_auth_handler(
+        mut self,
+        handler: Arc<dyn InteractiveAuthHandler>,
+    ) -> Self {
+        if let Some(current) = &self.ssh_manager {
+            let manager = SshConnectionManager::with_runtime(
+                current.runtime().clone(),
+                Arc::clone(current.verifier()),
+                self.keys.clone(),
+            )
+            .with_interactive_auth_handler(handler);
+            self.replace_ssh_manager(manager);
+        }
+        self
+    }
+
+    fn replace_ssh_manager(&mut self, manager: SshConnectionManager) {
+        let manager = Arc::new(manager);
+        self.ssh = Some(Arc::clone(&manager) as Arc<dyn SshEngine>);
+        self.ssh_manager = Some(manager);
     }
 
     /// Injects a custom pre-configured [`SshConnectionManager`].

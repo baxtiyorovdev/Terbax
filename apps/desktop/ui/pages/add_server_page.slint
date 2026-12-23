@@ -571,14 +571,14 @@ export component AddServerPage inherits Flickable {
                         }
 
                         if root.auth-method == 2 : Text {
-                            text: "Uses keys loaded in your local SSH agent (SSH_AUTH_SOCK). Nothing is stored in Terbax.";
+                            text: "Uses the keys in the SSH agent on this computer, for example OpenSSH, 1Password, KeePassXC or Pageant. Terbax stores nothing.";
                             color: Theme.text-secondary;
                             font-size: Theme.font-md;
                             wrap: word-wrap;
                         }
 
                         if root.auth-method == 3 : Text {
-                            text: "The server will prompt for answers (password, OTP) when you connect.";
+                            text: "The server asks for a password or a one-time code when you connect. Nothing is saved.";
                             color: Theme.text-secondary;
                             font-size: Theme.font-md;
                             wrap: word-wrap;
