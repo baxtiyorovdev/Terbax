@@ -412,6 +412,27 @@ impl HostKeyVerifier {
         }
     }
 
+    /// Algorithms of the keys already trusted for this host.
+    ///
+    /// Negotiating them first, as OpenSSH does, avoids a false "host key changed" alarm
+    /// when a known server gets an additional key of another type.
+    pub(crate) fn known_algorithms(
+        &self,
+        hostname: &str,
+        port: u16,
+    ) -> Result<Vec<String>, SshError> {
+        let pattern = format_host_pattern(hostname, port);
+        let records = self
+            .repo
+            .list_known_hosts()
+            .map_err(|err| SshError::StorageError(err.to_string()))?;
+        Ok(records
+            .into_iter()
+            .filter(|record| record.host_pattern == pattern)
+            .map(|record| record.algorithm)
+            .collect())
+    }
+
     /// Evaluates the trust status of `(host_pattern, algorithm, fingerprint)` against `known_hosts`.
     pub fn check_key_status(
         &self,

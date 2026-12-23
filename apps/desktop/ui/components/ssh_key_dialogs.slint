@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "click_area.slint";
 import { SshKeyItem } from "../models.slint";
 import { Modal } from "modal.slint";
 import { AppButton } from "button.slint";
@@ -24,13 +25,14 @@ component ModePill inherits Rectangle {
             ? (root.danger ? Theme.status-error : Theme.border-focus)
             : Theme.border-subtle);
 
-    touch := TouchArea {
-        mouse-cursor: root.disabled ? default : pointer;
-        clicked => {
-            if !root.disabled {
-                root.clicked();
-            }
-        }
+    touch := ClickArea {
+        accessible-role: radio-button;
+        accessible-checkable: true;
+        accessible-checked: root.active;
+        label: root.label;
+        enabled: !root.disabled;
+        ring-radius: Theme.radius-sm;
+        clicked => { root.clicked(); }
     }
 
     HorizontalLayout {
@@ -63,8 +65,12 @@ component CheckRow inherits Rectangle {
         ? (root.danger ? Theme.status-error : Theme.border-focus)
         : Theme.border-subtle;
 
-    TouchArea {
-        mouse-cursor: pointer;
+    ClickArea {
+        accessible-role: checkbox;
+        accessible-checkable: true;
+        accessible-checked: root.checked;
+        label: root.label;
+        ring-radius: Theme.radius-sm;
         clicked => { root.checked = !root.checked; }
     }
 
@@ -122,8 +128,10 @@ export component GenerateKeyDialog inherits Modal {
     title: "Generate Ed25519 SSH Key";
     subtitle: "Private key is generated locally with OS CSPRNG and stored in SecureSecretStore";
     max-dialog-width: 500px;
+    focus-content: true;
 
     AppTextInput {
+        autofocus: root.open;
         label: "Key Name";
         text <=> root.key-name;
         placeholder: "e.g. id_ed25519_prod";
@@ -744,6 +752,7 @@ export component UnlockVaultDialog inherits Modal {
     title: root.vault-exists ? "Unlock Encrypted Key Vault" : "Create Encrypted Key Vault";
     subtitle: "OS native secure storage is unavailable; private keys use an explicit Argon2id + XChaCha20-Poly1305 vault";
     max-dialog-width: 480px;
+    focus-content: true;
 
     Text {
         text: "Terbax never falls back to plaintext storage. Enter your vault passphrase to encrypt and authenticate local SSH private keys.";
@@ -753,6 +762,7 @@ export component UnlockVaultDialog inherits Modal {
     }
 
     AppTextInput {
+        autofocus: root.open;
         label: "Vault Passphrase";
         text <=> root.passphrase;
         placeholder: "Enter vault passphrase";

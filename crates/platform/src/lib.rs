@@ -4,6 +4,9 @@
 //! clipboard access, runtime target metadata) live behind traits here so core
 //! business crates remain portable across desktop and mobile targets.
 
+// Only Windows needs it, but it is tested everywhere.
+#[cfg(any(target_os = "windows", test))]
+mod chunked;
 mod encrypted_vault;
 mod mobile;
 mod secret_store;

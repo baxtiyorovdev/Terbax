@@ -44,7 +44,7 @@ export global Theme {
     // Borders · 1px dividers, outlines, focus rings
     out property <color> border-subtle: root.dark-mode ? #2B2B30 : #DCDCE2;
     out property <color> border-strong: root.dark-mode ? #3A3A40 : #BDBDC6;
-    out property <color> border-focus: root.dark-mode ? #F2C94C : #C99612;
+    out property <color> border-focus: root.dark-mode ? #F2C94C : #AE820F;
     out property <color> border-terminal: #2B2B30;
 
     // Toggle off-state
@@ -52,10 +52,11 @@ export global Theme {
     out property <color> toggle-knob-off: root.dark-mode ? #71717A : #FFFFFF;
 
     // Text
+    // Readable text needs a contrast of 4.5:1 on every background (WCAG 2.1 AA).
     out property <color> text-primary: root.dark-mode ? #F5F5F5 : #111114;
     out property <color> text-secondary: root.dark-mode ? #A1A1AA : #52525B;
     out property <color> text-muted: root.dark-mode ? #A1A1AA : #666670;
-    out property <color> text-faint: root.dark-mode ? #71717A : #8E8E98;
+    out property <color> text-faint: root.dark-mode ? #83838D : #6C6C76;
     out property <color> text-on-accent: #0B0B0C;
     out property <color> text-on-danger: #FFFFFF;
     out property <color> text-on-success: root.dark-mode ? #0B0B0C : #FFFFFF;
@@ -72,7 +73,7 @@ export global Theme {
     out property <color> accent-soft: root.dark-mode ? #F2C94C2E : #F2C94C38;
     out property <color> accent-subtle: root.dark-mode ? #F2C94C14 : #F2C94C29;
     out property <color> accent-border: root.dark-mode ? #F2C94C : #D4A11B;
-    out property <color> accent-text: root.dark-mode ? #F2C94C : #9A6F09;
+    out property <color> accent-text: root.dark-mode ? #F2C94C : #8A6306;
     out property <color> accent-text-hover: root.dark-mode ? #F7D877 : #785505;
     out property <color> star-active: root.dark-mode ? #F2C94C : #D99B0C;
     out property <color> star-inactive: root.dark-mode ? #3A3A40 : #C4C4CE;
@@ -83,11 +84,11 @@ export global Theme {
     out property <color> status-online-text: root.dark-mode ? #22C55E : #15803D;
     out property <color> status-online-soft: root.dark-mode ? #22C55E24 : #16A34A1F;
     out property <color> status-connecting: root.dark-mode ? #F2C94C : #D97706;
-    out property <color> status-connecting-text: root.dark-mode ? #F2C94C : #A16207;
+    out property <color> status-connecting-text: root.dark-mode ? #F2C94C : #985B05;
     out property <color> status-connecting-soft: root.dark-mode ? #F2C94C24 : #F59E0B24;
     out property <color> status-offline: #71717A;
     out property <color> status-offline-soft: root.dark-mode ? #202024 : #E5E5EA;
-    out property <color> status-error: root.dark-mode ? #EF4444 : #DC2626;
+    out property <color> status-error: root.dark-mode ? #EF4444 : #D11F1F;
     out property <color> status-error-soft: root.dark-mode ? #EF444424 : #DC26261A;
     out property <color> status-error-border: root.dark-mode ? #EF444466 : #DC262655;
 

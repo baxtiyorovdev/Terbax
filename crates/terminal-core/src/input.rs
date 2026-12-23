@@ -216,8 +216,11 @@ impl KeyInputEncoder {
         // Normalize CRLF and LF to CR for remote PTY line discipline.
         let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
         if bracketed_paste {
-            // Strip embedded paste-end escapes to avoid bracketed paste breakout.
-            let safe = normalized.replace("\x1b[201~", "");
+            // Pasted text must not be able to end the paste and run as a command. Removing
+            // the marker alone is not enough, because the rest could form a new one.
+            let safe = normalized
+                .replace("\x1b[201~", "")
+                .replace(['\x1b', '\x03', '\u{9b}'], "");
             let mut out = Vec::with_capacity(safe.len() + 12);
             out.extend_from_slice(b"\x1b[200~");
             out.extend_from_slice(safe.as_bytes());

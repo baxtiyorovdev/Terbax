@@ -65,6 +65,9 @@ impl SqliteStorage {
             })?;
         }
 
+        #[cfg(unix)]
+        restrict_to_owner(path);
+
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -271,12 +274,18 @@ impl SqliteTransaction<'_> {
     }
 
     /// Creates a command snippet (including its tags) inside the active transaction.
-    pub fn create_snippet(&mut self, snippet: crate::Snippet) -> Result<crate::Snippet, StorageError> {
+    pub fn create_snippet(
+        &mut self,
+        snippet: crate::Snippet,
+    ) -> Result<crate::Snippet, StorageError> {
         advanced_repos::insert_snippet_in_tx(&self.tx, snippet)
     }
 
     /// Updates a command snippet (including replacing its tags) inside the active transaction.
-    pub fn update_snippet(&mut self, snippet: crate::Snippet) -> Result<crate::Snippet, StorageError> {
+    pub fn update_snippet(
+        &mut self,
+        snippet: crate::Snippet,
+    ) -> Result<crate::Snippet, StorageError> {
         advanced_repos::update_snippet_in_tx(&self.tx, snippet)
     }
 
@@ -316,6 +325,23 @@ fn configure_and_verify_connection(
     }
 
     Ok(())
+}
+
+/// Keeps other users of the computer from reading saved hosts and command snippets.
+///
+/// SQLite gives its `-wal` and `-shm` files the same mode as the database. Failures are
+/// ignored because some file systems have no permissions; opening reports real problems.
+#[cfg(unix)]
+fn restrict_to_owner(path: &Path) {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let created = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path);
+    if created.is_err() {
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
 }
 
 fn map_open_error(err: rusqlite::Error) -> StorageError {
@@ -756,7 +782,9 @@ fn insert_key(tx: &Transaction<'_>, key: SshKeyMetadata) -> Result<SshKeyMetadat
 fn save_settings_in_tx(tx: &Transaction<'_>, settings: &AppSettings) -> Result<(), StorageError> {
     settings.validate()?;
     let now = now_unix_timestamp();
-    let pairs: [(&str, String); 10] = [
+    let shortcuts = serde_json::to_string(&settings.shortcuts)
+        .map_err(|err| StorageError::Backend(err.to_string()))?;
+    let pairs: [(&str, String); 11] = [
         ("theme", settings.theme.as_str().to_owned()),
         ("terminal_font", settings.terminal_font.clone()),
         (
@@ -779,6 +807,7 @@ fn save_settings_in_tx(tx: &Transaction<'_>, settings: &AppSettings) -> Result<(
         ),
         ("copy_on_select", settings.copy_on_select.to_string()),
         ("bell_enabled", settings.bell_enabled.to_string()),
+        ("shortcuts", shortcuts),
     ];
 
     for (key, value) in pairs {
@@ -1558,6 +1587,13 @@ impl SettingsRepository for SqliteStorage {
                         value.parse().map_err(|_| StorageError::InvalidRecord {
                             field: "bell_enabled",
                             reason: format!("invalid boolean `{value}`"),
+                        })?;
+                }
+                "shortcuts" => {
+                    settings.shortcuts =
+                        serde_json::from_str(&value).map_err(|_| StorageError::InvalidRecord {
+                            field: "shortcuts",
+                            reason: "invalid shortcut list".to_owned(),
                         })?;
                 }
                 _ => {

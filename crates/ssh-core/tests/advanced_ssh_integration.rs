@@ -6,7 +6,8 @@
 
 use crypto::SecretBytes;
 use russh::keys::PrivateKey;
-use russh::keys::ssh_key::HashAlg;
+use russh::keys::ssh_key::rand_core::OsRng;
+use russh::keys::ssh_key::{Algorithm, EcdsaCurve, HashAlg};
 use russh::server::{Auth, Msg, Server as _, Session};
 use russh::{Channel, ChannelId, CryptoVec, MethodKind, MethodSet, Pty};
 use ssh_core::{
@@ -289,6 +290,12 @@ impl TestServer {
         let generated = generate_ed25519_keypair("test-server", None).unwrap();
         let key: PrivateKey =
             russh::keys::decode_secret_key(generated.stored_pem.as_str().unwrap(), None).unwrap();
+        Self::start_with_keys(users, vec![key]).await
+    }
+
+    /// `fingerprint` is that of the first key.
+    async fn start_with_keys(users: &[(&str, &str)], keys: Vec<PrivateKey>) -> Self {
+        let key = &keys[0];
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
         let state = ServerState {
             passwords: users
@@ -304,7 +311,7 @@ impl TestServer {
             auth_rejection_time: Duration::from_millis(10),
             auth_rejection_time_initial: Some(Duration::from_millis(0)),
             methods: MethodSet::from(&[MethodKind::Password][..]),
-            keys: vec![key],
+            keys,
             ..russh::server::Config::default()
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -384,6 +391,7 @@ async fn roundtrip(stream: &mut TcpStream, payload: &[u8]) -> Vec<u8> {
 struct CountingPrompt {
     prompts: AtomicUsize,
     hang: bool,
+    delay: Duration,
     seen_hosts: StdMutex<Vec<String>>,
 }
 
@@ -392,6 +400,17 @@ impl CountingPrompt {
         Arc::new(Self {
             prompts: AtomicUsize::new(0),
             hang: false,
+            delay: Duration::ZERO,
+            seen_hosts: StdMutex::new(Vec::new()),
+        })
+    }
+
+    /// Trusts the key after `delay`, like a user comparing the fingerprint.
+    fn slow(delay: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            prompts: AtomicUsize::new(0),
+            hang: false,
+            delay,
             seen_hosts: StdMutex::new(Vec::new()),
         })
     }
@@ -400,6 +419,7 @@ impl CountingPrompt {
         Arc::new(Self {
             prompts: AtomicUsize::new(0),
             hang: true,
+            delay: Duration::ZERO,
             seen_hosts: StdMutex::new(Vec::new()),
         })
     }
@@ -423,10 +443,12 @@ impl HostKeyPromptHandler for CountingPrompt {
         self.prompts.fetch_add(1, Ordering::SeqCst);
         self.seen_hosts.lock().unwrap().push(format!("{request:?}"));
         let hang = self.hang;
+        let delay = self.delay;
         Box::pin(async move {
             if hang {
                 std::future::pending::<()>().await;
             }
+            tokio::time::sleep(delay).await;
             HostKeyDecision::TrustAndRemember
         })
     }
@@ -1068,6 +1090,49 @@ async fn cancellation_aborts_jump_chain_during_host_key_prompt() {
         .unwrap();
     assert_eq!(result.unwrap_err(), SshError::Cancelled);
     assert!(target.telemetry.lock().unwrap().active_connections == 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn additional_host_key_does_not_look_like_a_changed_one() {
+    let key = |algorithm| PrivateKey::random(&mut OsRng, algorithm).unwrap();
+    let ecdsa = key(Algorithm::Ecdsa {
+        curve: EcdsaCurve::NistP256,
+    });
+    // Ed25519 is preferred by default, but only the ECDSA key is trusted so far.
+    let keys = vec![ecdsa, key(Algorithm::Ed25519)];
+    let server = TestServer::start_with_keys(&[("alice", "pw-alice")], keys).await;
+    let prompt = CountingPrompt::trusting();
+    let (manager, known) = manager_with(Arc::clone(&prompt));
+    known
+        .trust_host(KnownHostRecord {
+            host_pattern: format!("[127.0.0.1]:{}", server.port()),
+            algorithm: "ecdsa-sha2-nistp256".to_owned(),
+            fingerprint: server.fingerprint.clone(),
+        })
+        .unwrap();
+
+    connect_direct(&manager, &server).await;
+    assert_eq!(prompt.count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_key_prompt_does_not_use_up_the_connection_timeout() {
+    let bastion = TestServer::start(&[("ops", "pw-bastion")]).await;
+    let target = TestServer::start(&[("bob", "pw-target")]).await;
+    let prompt = CountingPrompt::slow(Duration::from_millis(2500));
+    let (manager, _) = manager_with(Arc::clone(&prompt));
+
+    let session = manager
+        .create_session_with_jump_credentials(
+            ConnectionConfig::new("127.0.0.1", target.port(), "bob")
+                .with_connect_timeout(Duration::from_secs(2))
+                .with_jump_hosts(vec![JumpHost::new("127.0.0.1", bastion.port(), "ops")]),
+            password("pw-target"),
+            vec![password("pw-bastion")],
+        )
+        .unwrap();
+    session.connect().await.expect("both answers came in time");
+    assert_eq!(prompt.count(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

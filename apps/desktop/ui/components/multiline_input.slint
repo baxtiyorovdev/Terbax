@@ -12,10 +12,12 @@ export component AppMultilineInput inherits VerticalLayout {
     in property <length> box-height: 96px;
     callback edited(string);
 
+    forward-focus: editor;
     spacing: 6px;
 
     if root.label != "" : Text {
         text: root.label;
+        accessible-role: none;
         color: Theme.text-secondary;
         font-size: Theme.font-md;
     }
@@ -41,6 +43,7 @@ export component AppMultilineInput inherits VerticalLayout {
                 y: 0px;
                 width: parent.width;
                 text: root.placeholder;
+                accessible-role: none;
                 color: Theme.text-faint;
                 font-size: Theme.font-md;
                 font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
@@ -59,6 +62,9 @@ export component AppMultilineInput inherits VerticalLayout {
                 font-size: Theme.font-md;
                 font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
                 single-line: false;
+                accessible-label: root.label != "" ? root.label : root.placeholder;
+                accessible-description: root.error-text != "" ? root.error-text : root.helper;
+                accessible-placeholder-text: root.placeholder;
                 wrap: word-wrap;
                 read-only: root.read-only;
                 edited => {
@@ -70,6 +76,7 @@ export component AppMultilineInput inherits VerticalLayout {
 
     if root.error-text != "" : Text {
         text: root.error-text;
+        accessible-live-region: assertive;
         color: Theme.status-error;
         font-size: Theme.font-xs;
     }

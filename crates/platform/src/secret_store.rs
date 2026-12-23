@@ -142,19 +142,11 @@ mod windows_store {
         PlatformError, SecretStoreBackend, SecureSecretStore, map_keyring_error,
         validate_secret_locator,
     };
+    use crate::chunked::{self, RawEntries};
     use crypto::SecretBytes;
     use keyring_core::api::CredentialStoreApi;
     use std::fmt;
     use std::sync::Arc;
-    use zeroize::Zeroize;
-
-    /// Windows Credential Manager caps `CRED_MAX_CREDENTIAL_BLOB_SIZE` at 2560 bytes.
-    /// We store secrets up to 1800 bytes directly in a single generic credential,
-    /// and transparently split larger secrets (such as RSA-4096 OpenSSH PEMs) across
-    /// indexed chunk credentials with a manifest at the primary account key.
-    const WINDOWS_DIRECT_LIMIT: usize = 1800;
-    const WINDOWS_CHUNK_SIZE: usize = 1536;
-    const CHUNK_MANIFEST_PREFIX: &[u8] = b"TBX_WINCRED_CHUNKS_V1:";
 
     /// [`SecureSecretStore`] backed by the native Windows Credential Manager.
     pub struct WindowsCredentialManagerStore {
@@ -179,61 +171,50 @@ mod windows_store {
             })?;
             Ok(Self { store })
         }
+    }
 
-        fn chunk_account(account: &str, index: usize) -> String {
-            format!("{account}::chunk::{index}")
+    /// Entries of one service. Secrets over the size limit are split by [`chunked`].
+    struct ServiceEntries<'a> {
+        store: &'a windows_native_keyring_store::Store,
+        service: &'a str,
+    }
+
+    impl ServiceEntries<'_> {
+        fn entry(&self, account: &str) -> Result<keyring_core::Entry, PlatformError> {
+            self.store
+                .build(self.service, account, None)
+                .map_err(map_keyring_error)
         }
+    }
 
-        fn parse_chunk_manifest(raw: &[u8]) -> Option<usize> {
-            let rest = raw.strip_prefix(CHUNK_MANIFEST_PREFIX)?;
-            let text = std::str::from_utf8(rest).ok()?;
-            let count: usize = text.trim().parse().ok()?;
-            if count == 0 || count > 64 {
-                return None;
+    impl RawEntries for ServiceEntries<'_> {
+        fn read(&self, account: &str) -> Result<Option<Vec<u8>>, PlatformError> {
+            match self.entry(account)?.get_secret() {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(keyring_core::Error::NoEntry) => Ok(None),
+                Err(err) => Err(map_keyring_error(err)),
             }
-            Some(count)
         }
 
-        fn delete_entry_if_present(
-            &self,
-            service: &str,
-            account: &str,
-        ) -> Result<(), PlatformError> {
-            let entry = self
-                .store
-                .build(service, account, None)
-                .map_err(map_keyring_error)?;
-            match entry.delete_credential() {
+        fn write(&self, account: &str, secret: &[u8]) -> Result<(), PlatformError> {
+            self.entry(account)?
+                .set_secret(secret)
+                .map_err(map_keyring_error)
+        }
+
+        fn delete(&self, account: &str) -> Result<(), PlatformError> {
+            match self.entry(account)?.delete_credential() {
                 Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
                 Err(err) => Err(map_keyring_error(err)),
             }
         }
+    }
 
-        fn cleanup_existing_chunks(
-            &self,
-            service: &str,
-            account: &str,
-        ) -> Result<(), PlatformError> {
-            let primary = self
-                .store
-                .build(service, account, None)
-                .map_err(map_keyring_error)?;
-            match primary.get_secret() {
-                Ok(mut existing) => {
-                    let count = Self::parse_chunk_manifest(&existing);
-                    existing.zeroize();
-                    if let Some(chunk_count) = count {
-                        for idx in 0..chunk_count {
-                            self.delete_entry_if_present(
-                                service,
-                                &Self::chunk_account(account, idx),
-                            )?;
-                        }
-                    }
-                    Ok(())
-                }
-                Err(keyring_core::Error::NoEntry) => Ok(()),
-                Err(err) => Err(map_keyring_error(err)),
+    impl WindowsCredentialManagerStore {
+        fn entries<'a>(&'a self, service: &'a str) -> ServiceEntries<'a> {
+            ServiceEntries {
+                store: &self.store,
+                service,
             }
         }
     }
@@ -250,66 +231,7 @@ mod windows_store {
             secret: &SecretBytes,
         ) -> Result<(), PlatformError> {
             validate_secret_locator(service, account)?;
-            // Clean up any stale chunks from an earlier write before replacing.
-            self.cleanup_existing_chunks(service, account)?;
-
-            let payload = secret.as_slice();
-            if payload.len() <= WINDOWS_DIRECT_LIMIT && !payload.starts_with(CHUNK_MANIFEST_PREFIX)
-            {
-                let entry = self
-                    .store
-                    .build(service, account, None)
-                    .map_err(map_keyring_error)?;
-                entry.set_secret(payload).map_err(map_keyring_error)?;
-                return Ok(());
-            }
-
-            let chunks: Vec<&[u8]> = payload.chunks(WINDOWS_CHUNK_SIZE).collect();
-            if chunks.len() > 64 {
-                return Err(PlatformError::SecretStore(
-                    "secret exceeds maximum supported Windows Credential Manager chunked size"
-                        .to_owned(),
-                ));
-            }
-
-            for (idx, chunk) in chunks.iter().enumerate() {
-                let chunk_acct = Self::chunk_account(account, idx);
-                let chunk_entry = self
-                    .store
-                    .build(service, &chunk_acct, None)
-                    .map_err(map_keyring_error)?;
-                if let Err(err) = chunk_entry.set_secret(chunk) {
-                    // Best-effort cleanup of already-written chunks on failure.
-                    for rollback_idx in 0..idx {
-                        let _ = self.delete_entry_if_present(
-                            service,
-                            &Self::chunk_account(account, rollback_idx),
-                        );
-                    }
-                    return Err(map_keyring_error(err));
-                }
-            }
-
-            let manifest = format!(
-                "{}{}",
-                std::str::from_utf8(CHUNK_MANIFEST_PREFIX).unwrap_or("TBX_WINCRED_CHUNKS_V1:"),
-                chunks.len()
-            );
-            let primary = self
-                .store
-                .build(service, account, None)
-                .map_err(map_keyring_error)?;
-            if let Err(err) = primary.set_secret(manifest.as_bytes()) {
-                for rollback_idx in 0..chunks.len() {
-                    let _ = self.delete_entry_if_present(
-                        service,
-                        &Self::chunk_account(account, rollback_idx),
-                    );
-                }
-                return Err(map_keyring_error(err));
-            }
-
-            Ok(())
+            chunked::store(&self.entries(service), account, secret.as_slice())
         }
 
         fn get_secret(
@@ -318,46 +240,12 @@ mod windows_store {
             account: &str,
         ) -> Result<Option<SecretBytes>, PlatformError> {
             validate_secret_locator(service, account)?;
-            let primary = self
-                .store
-                .build(service, account, None)
-                .map_err(map_keyring_error)?;
-            let raw = match primary.get_secret() {
-                Ok(bytes) => bytes,
-                Err(keyring_core::Error::NoEntry) => return Ok(None),
-                Err(err) => return Err(map_keyring_error(err)),
-            };
-
-            if let Some(chunk_count) = Self::parse_chunk_manifest(&raw) {
-                let mut reassembled = Vec::new();
-                for idx in 0..chunk_count {
-                    let chunk_acct = Self::chunk_account(account, idx);
-                    let chunk_entry = self
-                        .store
-                        .build(service, &chunk_acct, None)
-                        .map_err(map_keyring_error)?;
-                    let mut chunk = chunk_entry.get_secret().map_err(|err| {
-                        reassembled.zeroize();
-                        match err {
-                            keyring_core::Error::NoEntry => PlatformError::SecretStore(format!(
-                                "missing chunk {idx} of chunked Windows credential `{account}`"
-                            )),
-                            other => map_keyring_error(other),
-                        }
-                    })?;
-                    reassembled.extend_from_slice(&chunk);
-                    chunk.zeroize();
-                }
-                return Ok(Some(SecretBytes::new(reassembled)));
-            }
-
-            Ok(Some(SecretBytes::new(raw)))
+            chunked::load(&self.entries(service), account)
         }
 
         fn delete_secret(&self, service: &str, account: &str) -> Result<(), PlatformError> {
             validate_secret_locator(service, account)?;
-            self.cleanup_existing_chunks(service, account)?;
-            self.delete_entry_if_present(service, account)
+            chunked::delete(&self.entries(service), account)
         }
     }
 }

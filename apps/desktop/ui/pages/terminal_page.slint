@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "../components/click_area.slint";
 import { TabItem, TerminalRowItem } from "../models.slint";
 import { Icon } from "../components/icon.slint";
 import { IconButton } from "../components/icon_button.slint";
@@ -18,7 +19,9 @@ component TouchKeyButton inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border-subtle;
 
-    key-touch := TouchArea {
+    key-touch := ClickArea {
+        label: root.label;
+        ring-radius: Theme.radius-xs;
         mouse-cursor: pointer;
         clicked => { root.pressed(root.label); }
     }
@@ -57,7 +60,10 @@ component TermTab inherits Rectangle {
     border-top-right-radius: Theme.radius-md;
     background: root.active ? Theme.bg-terminal : (tab-touch.has-hover ? Theme.bg-hover : transparent);
 
-    tab-touch := TouchArea {
+    tab-touch := ClickArea {
+        accessible-role: tab;
+        accessible-item-selected: root.active;
+        label: root.label + ", " + root.subtitle;
         mouse-cursor: pointer;
         clicked => { root.selected(); }
     }
@@ -126,7 +132,9 @@ component TermTab inherits Rectangle {
             border-radius: Theme.radius-sm;
             background: close-touch.has-hover ? (root.active ? #ffffff1a : Theme.bg-active) : transparent;
 
-            close-touch := TouchArea {
+            close-touch := ClickArea {
+                label: "Close tab " + root.label;
+                ring-radius: Theme.radius-sm;
                 mouse-cursor: pointer;
                 clicked => { root.close(); }
             }
@@ -209,6 +217,10 @@ export component TerminalPage inherits VerticalLayout {
     callback cycle-font-family();
     callback font-size-delta(int);
     callback open-snippets();
+    callback focus-changed(bool);
+
+    // While a dialog is open the terminal must not take the focus from it.
+    in property <bool> dialog-open: false;
 
     // Local drag-selection anchor state
     property <bool> dragging-selection: false;
@@ -293,7 +305,8 @@ export component TerminalPage inherits VerticalLayout {
                             width: 32px;
                             height: 36px;
 
-                            add-touch := TouchArea {
+                            add-touch := ClickArea {
+                                label: "New terminal tab";
                                 mouse-cursor: pointer;
                                 clicked => { root.new-tab-clicked(); }
                             }
@@ -316,6 +329,7 @@ export component TerminalPage inherits VerticalLayout {
 
                     if !root.compact : IconButton {
                         icon: "type";
+                        label: "Change font";
                         small: true;
                         clicked => { root.cycle-font-family(); term-focus.focus(); }
                     }
@@ -329,18 +343,21 @@ export component TerminalPage inherits VerticalLayout {
 
                     if !root.compact : IconButton {
                         icon: "clipboard";
+                        label: "Paste";
                         small: true;
                         clicked => { root.paste-clicked(); term-focus.focus(); }
                     }
 
                     IconButton {
                         icon: "eraser";
+                        label: "Clear terminal";
                         small: true;
                         clicked => { root.clear-clicked(); term-focus.focus(); }
                     }
 
                     IconButton {
                         icon: "refresh";
+                        label: "Reconnect";
                         small: true;
                         clicked => { root.reconnect-clicked(); term-focus.focus(); }
                     }
@@ -383,6 +400,30 @@ export component TerminalPage inherits VerticalLayout {
             }
 
             term-focus := FocusScope {
+                property <bool> wanted: !root.dialog-open;
+                property <int> shown-tab: root.active-tab-index;
+
+                accessible-role: text-input;
+                accessible-label: "Terminal " + root.active-session-title + ", " + root.active-status-label;
+
+                // Typing goes to the session right after it is opened or a dialog is closed.
+                init => {
+                    if self.wanted {
+                        self.focus();
+                    }
+                }
+                changed wanted => {
+                    if self.wanted {
+                        self.focus();
+                    }
+                }
+                changed shown-tab => {
+                    if self.wanted {
+                        self.focus();
+                    }
+                }
+                changed has-focus => { root.focus-changed(self.has-focus); }
+
                 x: 0px;
                 y: 0px;
                 width: 100%;
@@ -570,7 +611,9 @@ export component TerminalPage inherits VerticalLayout {
                 border-width: 1px;
                 border-color: Theme.accent-border;
 
-                TouchArea {
+                ClickArea {
+                    label: "Jump to the latest output";
+                    ring-radius: Theme.radius-sm;
                     mouse-cursor: pointer;
                     clicked => {
                         root.terminal-scroll-bottom();
@@ -603,7 +646,9 @@ export component TerminalPage inherits VerticalLayout {
                 border-width: 1px;
                 border-color: Theme.border-terminal;
 
-                TouchArea {
+                ClickArea {
+                    label: "Type in the terminal";
+                    ring-radius: Theme.radius-xs;
                     mouse-cursor: pointer;
                     clicked => { term-focus.focus(); }
                 }
@@ -856,7 +901,8 @@ export component TerminalPage inherits VerticalLayout {
                         border-width: 1px;
                         border-color: font-touch.has-hover ? Theme.border-strong : Theme.border-subtle;
 
-                        font-touch := TouchArea {
+                        font-touch := ClickArea {
+                            label: "Terminal font: " + root.terminal-font-family;
                             mouse-cursor: pointer;
                             clicked => { root.cycle-font-family(); term-focus.focus(); }
                         }
@@ -875,6 +921,7 @@ export component TerminalPage inherits VerticalLayout {
 
                     IconButton {
                         icon: "minus";
+                        label: "Smaller font";
                         small: true;
                         y: 3px;
                         clicked => { root.font-size-delta(-1); term-focus.focus(); }
@@ -890,6 +937,7 @@ export component TerminalPage inherits VerticalLayout {
 
                     IconButton {
                         icon: "plus";
+                        label: "Larger font";
                         small: true;
                         y: 3px;
                         clicked => { root.font-size-delta(1); term-focus.focus(); }
@@ -932,7 +980,8 @@ export component TerminalPage inherits VerticalLayout {
                         border-width: 1px;
                         border-color: snip.risky ? Theme.status-error-border : Theme.border-subtle;
 
-                        snip-touch := TouchArea {
+                        snip-touch := ClickArea {
+                            label: (snip.risky ? "Copy " : "Run ") + snip.name;
                             mouse-cursor: pointer;
                             clicked => {
                                 if snip.risky {

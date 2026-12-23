@@ -9,6 +9,7 @@ pub mod mobile_input;
 pub mod mobile_lifecycle;
 pub mod server_manager;
 pub mod sftp_browser;
+pub mod shortcuts;
 pub mod snippets;
 pub mod ssh_config_import;
 pub mod terminal_session;
@@ -43,6 +44,7 @@ pub use sftp_browser::{
     SftpBrowserContext, SftpHostTarget, SftpListing, SftpSessionChoice, session_label,
     transfer_progress_text,
 };
+pub use shortcuts::{ChordKey, KeyChord, ShortcutAction, ShortcutError, ShortcutMap};
 pub use terminal_session::{
     InteractiveTerminalSession, TERMINAL_CMD_CHANNEL_CAPACITY, TerminalNotifyFn, TerminalSessionId,
     TerminalSessionManager, TerminalSessionStatus, TerminalTabSummary,

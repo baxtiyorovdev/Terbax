@@ -8,6 +8,7 @@ use crate::BackupError;
 use crate::format::ENTRY_SCHEMA_VERSION;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use storage::{
     AppSettings, AuthenticationMethod, ConnectionProfile, EnvironmentVariable, ForwardingKind,
     ForwardingRule, GroupId, HostId, KeyId, KnownHostRecord, PreferredAuthentication, Snippet,
@@ -22,6 +23,8 @@ const MAX_SHORT_TEXT: usize = 512;
 const MAX_LONG_TEXT: usize = 64 * 1024;
 /// Maximum number of tags per host.
 const MAX_TAGS: usize = 256;
+/// Maximum number of changed keyboard shortcuts.
+const MAX_SHORTCUTS: usize = 256;
 
 /// `hosts.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -209,6 +212,9 @@ pub(crate) struct SettingsRecord {
     pub confirm_before_close: bool,
     pub copy_on_select: bool,
     pub bell_enabled: bool,
+    /// Missing in archives from before shortcuts could be changed.
+    #[serde(default)]
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 /// Serialized trusted known-host fingerprint.
@@ -282,6 +288,7 @@ impl From<&AppSettings> for SettingsRecord {
             confirm_before_close: s.confirm_before_close,
             copy_on_select: s.copy_on_select,
             bell_enabled: s.bell_enabled,
+            shortcuts: s.shortcuts.clone(),
         }
     }
 }
@@ -489,6 +496,12 @@ impl KeyRecord {
 impl SettingsRecord {
     pub(crate) fn into_domain(self, entry: &str) -> Result<AppSettings, BackupError> {
         check_text(entry, "terminal_font", &self.terminal_font, MAX_SHORT_TEXT)?;
+        if self.shortcuts.len() > MAX_SHORTCUTS {
+            return Err(invalid(entry, "too many `shortcuts`".to_owned()));
+        }
+        for text in self.shortcuts.iter().flat_map(|(id, chord)| [id, chord]) {
+            check_text(entry, "shortcuts", text, MAX_ID_LEN)?;
+        }
         let theme =
             ThemePreference::parse(&self.theme).map_err(|err| invalid(entry, err.to_string()))?;
         let settings = AppSettings {
@@ -502,6 +515,7 @@ impl SettingsRecord {
             confirm_before_close: self.confirm_before_close,
             copy_on_select: self.copy_on_select,
             bell_enabled: self.bell_enabled,
+            shortcuts: self.shortcuts,
         };
         settings
             .validate()
@@ -572,8 +586,8 @@ impl ProfileRecord {
                 &rule.target_host,
                 MAX_SHORT_TEXT,
             )?;
-            let kind = ForwardingKind::parse(&rule.kind)
-                .map_err(|err| invalid(entry, err.to_string()))?;
+            let kind =
+                ForwardingKind::parse(&rule.kind).map_err(|err| invalid(entry, err.to_string()))?;
             forwarding_rules.push(ForwardingRule {
                 id: rule.id,
                 label: rule.label,

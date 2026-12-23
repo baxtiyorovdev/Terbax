@@ -17,10 +17,12 @@ export component SftpNameDialog inherits Modal {
     callback cancelled();
 
     max-dialog-width: 440px;
+    focus-content: true;
     closed => { root.cancelled(); }
 
     AppTextInput {
         label: root.field-label;
+        autofocus: root.open;
         text <=> root.value;
         placeholder: root.placeholder;
         helper: root.helper;

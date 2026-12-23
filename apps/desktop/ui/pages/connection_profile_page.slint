@@ -44,6 +44,7 @@ export global ProfileUi {
     in property <[ProfileHostItem]> hosts: [];
     in property <string> selected-host-id: "";
     in property <string> selected-host-name: "";
+    in-out property <bool> rule-form-open: false;
 
     // ---- Profile options ----
     in-out property <string> connect-timeout: "";
@@ -170,11 +171,12 @@ component TypeCard inherits Rectangle {
 
 export component ConnectionProfilePage inherits Rectangle {
     in property <bool> compact: false;
-    property <bool> rule-modal-open: false;
+    // The page is recreated on navigation; the form must not stay open behind it.
+    init => { ProfileUi.rule-form-open = false; }
 
     function open-rule(kind: int) {
         ProfileUi.rule-kind = kind;
-        root.rule-modal-open = true;
+        ProfileUi.rule-form-open = true;
     }
 
     HorizontalLayout {
@@ -464,6 +466,7 @@ export component ConnectionProfilePage inherits Rectangle {
 
                                     IconButton {
                                         icon: "trash";
+                            label: "Delete rule";
                                         small: true;
                                         danger: true;
                                         y: (parent.height - self.height) / 2;
@@ -739,6 +742,7 @@ export component ConnectionProfilePage inherits Rectangle {
 
                                     if idx > 0 : IconButton {
                                         icon: "arrow-up";
+                                    label: "Move jump host up";
                                         small: true;
                                         subtle: true;
                                         y: (parent.height - self.height) / 2;
@@ -747,6 +751,7 @@ export component ConnectionProfilePage inherits Rectangle {
 
                                     IconButton {
                                         icon: "close";
+                                    label: "Remove jump host";
                                         small: true;
                                         subtle: true;
                                         y: (parent.height - self.height) / 2;
@@ -806,13 +811,13 @@ export component ConnectionProfilePage inherits Rectangle {
     Modal {
         width: 100%;
         height: 100%;
-        open: root.rule-modal-open;
+        open: ProfileUi.rule-form-open;
         title: "New forwarding rule";
         subtitle: "Saved with " + ProfileUi.selected-host-name;
         icon: "forward";
         max-dialog-width: 560px;
         compact: root.compact;
-        closed => { root.rule-modal-open = false; }
+        closed => { ProfileUi.rule-form-open = false; }
 
         Segmented {
             options: ["Local  -L", "Remote  -R", "Dynamic  -D"];
@@ -901,7 +906,7 @@ export component ConnectionProfilePage inherits Rectangle {
                 label: "Cancel";
                 variant: "ghost";
                 size: "lg";
-                clicked => { root.rule-modal-open = false; }
+                clicked => { ProfileUi.rule-form-open = false; }
             }
             AppButton {
                 label: "Add rule";
@@ -910,7 +915,7 @@ export component ConnectionProfilePage inherits Rectangle {
                 clicked => {
                     ProfileUi.add-rule();
                     if ProfileUi.rule-error == "" {
-                        root.rule-modal-open = false;
+                        ProfileUi.rule-form-open = false;
                     }
                 }
             }

@@ -735,7 +735,65 @@ impl ClientHandlerError {
     }
 }
 
+/// Measures how long one handshake waits for the user to answer a host key prompt.
+///
+/// Comparing a fingerprint takes longer than a handshake, so that time does not count
+/// towards the connection timeout.
+#[derive(Debug, Default)]
+struct PromptTimer {
+    /// When the prompt opened and, once answered, how long it took.
+    prompt: StdRwLock<Option<(Instant, Option<Duration>)>>,
+}
+
+impl PromptTimer {
+    /// How long to sleep at least before checking an open prompt again.
+    const POLL: Duration = Duration::from_millis(250);
+
+    fn open(&self) {
+        if let Ok(mut prompt) = self.prompt.write() {
+            *prompt = Some((Instant::now(), None));
+        }
+    }
+
+    fn close(&self) {
+        if let Ok(mut prompt) = self.prompt.write()
+            && let Some((opened, waited @ None)) = prompt.as_mut()
+        {
+            *waited = Some(opened.elapsed());
+        }
+    }
+
+    /// Time spent waiting so far, and whether the prompt is still open.
+    fn waited(&self) -> (Duration, bool) {
+        match self.prompt.read().ok().and_then(|prompt| *prompt) {
+            Some((_, Some(waited))) => (waited, false),
+            Some((opened, None)) => (opened.elapsed(), true),
+            None => (Duration::ZERO, false),
+        }
+    }
+
+    /// Runs `future` until `deadline`, which moves by the time spent on the prompt.
+    async fn timeout_at<F: Future>(&self, deadline: Instant, future: F) -> Option<F::Output> {
+        let mut future = std::pin::pin!(future);
+        loop {
+            let (waited, open) = self.waited();
+            let mut until = deadline + waited;
+            if open {
+                until = until.max(Instant::now() + Self::POLL);
+            }
+            if let Ok(output) = timeout_at(until, &mut future).await {
+                return Some(output);
+            }
+            let (waited, open) = self.waited();
+            if !open && Instant::now() >= deadline + waited {
+                return None;
+            }
+        }
+    }
+}
+
 struct SshClientHandler {
+    prompt_timer: Arc<PromptTimer>,
     session_id: SessionId,
     host_id: Option<HostId>,
     hostname: String,
@@ -777,8 +835,9 @@ impl client::Handler for SshClientHandler {
         let events_tx = self.events_tx.clone();
         let state_tx = self.state_tx.clone();
         let host_id = self.host_id.clone();
+        let prompt_timer = Arc::clone(&self.prompt_timer);
 
-        let outcome = self
+        let result = self
             .verifier
             .verify(
                 &self.session_id,
@@ -787,6 +846,7 @@ impl client::Handler for SshClientHandler {
                 server_public_key,
                 &self.cancel,
                 |warning| {
+                    prompt_timer.open();
                     let _ = events_tx.send(SessionEvent::HostKeyWarning {
                         session_id: session_id.clone(),
                         warning: warning.clone(),
@@ -800,8 +860,9 @@ impl client::Handler for SshClientHandler {
                     });
                 },
             )
-            .await
-            .map_err(ClientHandlerError::Ssh)?;
+            .await;
+        self.prompt_timer.close();
+        let outcome = result.map_err(ClientHandlerError::Ssh)?;
 
         if let Ok(mut guard) = self.verified_host_key.write() {
             *guard = Some(outcome.host_info().clone());
@@ -1826,6 +1887,8 @@ impl SshSession {
             ..client::Config::default()
         };
         russh_config.preferred.compression = self.config.compression.algorithms();
+        let known = self.verifier.known_algorithms(&hop.hostname, hop.port)?;
+        prefer_known_host_keys(russh_config.preferred.key.to_mut(), &known);
         if russh_config.channel_buffer_size == 0 {
             russh_config.channel_buffer_size = DEFAULT_CHANNEL_BUFFER_SIZE;
         }
@@ -1846,7 +1909,9 @@ impl SshSession {
             )
         };
 
+        let prompt_timer = Arc::new(PromptTimer::default());
         let handler = SshClientHandler {
+            prompt_timer: Arc::clone(&prompt_timer),
             session_id: self.id.clone(),
             host_id: self.config.host_id.clone(),
             hostname: hop.hostname.clone(),
@@ -1867,17 +1932,17 @@ impl SshSession {
         let mut handle = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(SshError::Cancelled),
-            res = timeout_at(deadline, handshake_fut) => {
+            res = prompt_timer.timeout_at(deadline, handshake_fut) => {
                 match res {
-                    Ok(Ok(handle)) => handle,
-                    Ok(Err(handler_err)) => {
+                    Some(Ok(handle)) => handle,
+                    Some(Err(handler_err)) => {
                         return Err(handler_err.into_ssh_error(
                             &hop.hostname,
                             hop.port,
                             timeout_secs,
                         ));
                     }
-                    Err(_) => {
+                    None => {
                         return Err(SshError::Timeout {
                             operation: "SSH handshake",
                             timeout_secs,
@@ -1886,6 +1951,8 @@ impl SshSession {
                 }
             }
         };
+
+        let deadline = deadline + prompt_timer.waited().0;
 
         if !is_jump {
             self.set_state(ConnectionState::Authenticating);
@@ -2090,6 +2157,18 @@ impl SshSession {
             }
         }
     }
+}
+
+/// Moves the types of already trusted keys to the front, keeping the order otherwise.
+fn prefer_known_host_keys(preferred: &mut [Algorithm], known: &[String]) {
+    preferred.sort_by_key(|algorithm| {
+        // One RSA key serves every RSA signature type and is stored as `ssh-rsa`.
+        let key_type = match algorithm {
+            Algorithm::Rsa { .. } => "ssh-rsa",
+            other => other.as_str(),
+        };
+        !known.iter().any(|name| name == key_type)
+    });
 }
 
 /// Gracefully closes jump-host transports, innermost first.

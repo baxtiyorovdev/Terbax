@@ -10,7 +10,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use crypto::{CryptoError, KdfParams, SecretBytes, open_with_passphrase, seal_with_passphrase};
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Domain-separation context bound into AEAD associated data for portable key backups.
 const KEY_BACKUP_CONTEXT: &[u8] = b"terbax.ssh-key-backup.v1";
@@ -52,11 +52,15 @@ pub(crate) fn seal_key_backup(
         return Err(SshKeyError::PassphraseRequired);
     }
 
-    let mut json = serde_json::to_vec(payload).map_err(|err| {
+    // Reserved up front: growing the buffer would leave copies of the key in memory.
+    // An escaped character takes at most six bytes.
+    let pem_len = payload.private_key_pem.as_ref().map_or(0, String::len);
+    let size = (payload.label.len() + payload.public_key.len() + pem_len) * 6 + 256;
+    let mut json = Zeroizing::new(Vec::with_capacity(size));
+    serde_json::to_writer(&mut *json, payload).map_err(|err| {
         SshKeyError::InvalidFormat(format!("failed to serialize key backup payload: {err}"))
     })?;
     let sealed = seal_with_passphrase(backup_passphrase, &json, KEY_BACKUP_CONTEXT, kdf_params);
-    json.zeroize();
 
     let envelope = sealed?;
     let encoded = BASE64_STANDARD.encode(&envelope);

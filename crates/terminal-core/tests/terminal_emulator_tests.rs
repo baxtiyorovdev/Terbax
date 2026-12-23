@@ -422,6 +422,11 @@ fn keyboard_input_encoding_covers_shortcuts_arrows_and_bracketed_paste() {
         KeyInputEncoder::encode_paste("hello\x1b[201~world\n", true),
         b"\x1b[200~helloworld\r\x1b[201~"
     );
+    // Removing the inner marker would otherwise join the outer parts into a new one.
+    assert_eq!(
+        KeyInputEncoder::encode_paste("a\x1b[20\x1b[201~1~\nrm -rf x\n", true),
+        b"\x1b[200~a[201~\rrm -rf x\r\x1b[201~"
+    );
 }
 
 #[test]

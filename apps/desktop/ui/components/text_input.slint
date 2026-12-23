@@ -16,10 +16,23 @@ export component AppTextInput inherits VerticalLayout {
     callback edited(string);
     callback accepted(string);
 
+    // Takes the keyboard focus when set, e.g. `autofocus: root.open` in a dialog.
+    in property <bool> autofocus: false;
+    changed autofocus => { root.take-focus(); }
+    init => { root.take-focus(); }
+    function take-focus() {
+        if root.autofocus {
+            field.focus();
+            field.select-all();
+        }
+    }
+    forward-focus: field;
+
     spacing: 6px;
 
     if root.label != "" : Text {
         text: root.label;
+        accessible-role: none;
         color: Theme.text-secondary;
         font-size: Theme.font-md;
         font-weight: 400;
@@ -65,6 +78,7 @@ export component AppTextInput inherits VerticalLayout {
                     width: parent.width;
                     height: parent.height;
                     text: root.placeholder;
+                    accessible-role: none;
                     color: Theme.text-faint;
                     font-size: Theme.font-md;
                     font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
@@ -84,6 +98,9 @@ export component AppTextInput inherits VerticalLayout {
                     font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
                     vertical-alignment: center;
                     single-line: true;
+                    accessible-label: root.label != "" ? root.label : root.placeholder;
+                    accessible-description: root.error-text != "" ? root.error-text : root.helper;
+                    accessible-placeholder-text: root.placeholder;
                     read-only: root.read-only;
                     input-type: root.password ? InputType.password : InputType.text;
                     edited => {
@@ -99,6 +116,7 @@ export component AppTextInput inherits VerticalLayout {
 
     if root.error-text != "" : Text {
         text: root.error-text;
+        accessible-live-region: assertive;
         color: Theme.status-error;
         font-size: Theme.font-sm;
         wrap: word-wrap;

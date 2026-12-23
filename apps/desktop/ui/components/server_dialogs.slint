@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "click_area.slint";
 import { SshKeyItem } from "../models.slint";
 import { Modal } from "modal.slint";
 import { AppButton } from "button.slint";
@@ -219,6 +220,7 @@ export component AuthCredentialDialog inherits Modal {
             : "SSH Password Required");
     subtitle: root.server-name + " · " + root.endpoint;
     max-dialog-width: 480px;
+    focus-content: root.prompt-mode != 2;
 
     if root.error-message != "" : Rectangle {
         border-radius: Theme.radius-sm;
@@ -242,6 +244,7 @@ export component AuthCredentialDialog inherits Modal {
         spacing: Theme.space-sm;
 
         AppTextInput {
+            autofocus: root.open;
             label: "SSH Password";
             text <=> root.secret-input;
             placeholder: "Enter password for " + root.endpoint;
@@ -263,8 +266,12 @@ export component AuthCredentialDialog inherits Modal {
             border-radius: Theme.radius-sm;
             background: save-touch.has-hover ? Theme.bg-hover : transparent;
 
-            save-touch := TouchArea {
-                mouse-cursor: pointer;
+            save-touch := ClickArea {
+                accessible-role: checkbox;
+                accessible-checkable: true;
+                accessible-checked: root.save-password;
+                label: "Save password securely in OS credential store";
+                ring-radius: Theme.radius-sm;
                 clicked => { root.save-password = !root.save-password; }
             }
 
@@ -356,8 +363,12 @@ export component AuthCredentialDialog inherits Modal {
                 border-width: 1px;
                 border-color: root.selected-key-id == key.id ? Theme.accent-border : Theme.border-subtle;
 
-                TouchArea {
-                    mouse-cursor: pointer;
+                ClickArea {
+                    accessible-role: radio-button;
+                    accessible-checkable: true;
+                    accessible-checked: root.selected-key-id == key.id;
+                    label: key.name + ", " + key.algorithm;
+                    ring-radius: Theme.radius-sm;
                     clicked => { root.selected-key-id = key.id; }
                 }
 
@@ -446,8 +457,10 @@ export component GroupFormDialog inherits Modal {
     title: root.editing-group-id == "" ? "Create Server Group" : "Edit Server Group";
     subtitle: "Organize servers by environment, cluster, or team";
     max-dialog-width: 440px;
+    focus-content: true;
 
     AppTextInput {
+        autofocus: root.open;
         label: "Group Name";
         text <=> root.group-name;
         placeholder: "e.g. Production, Staging, Homelab";

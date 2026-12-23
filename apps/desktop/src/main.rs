@@ -12,8 +12,10 @@ mod advanced_adapter;
 mod backup_adapter;
 mod server_adapter;
 mod sftp_adapter;
+mod shortcuts;
 mod terminal_adapter;
 mod update_adapter;
+mod window_events;
 
 use app_core::format_unix_date;
 use app_core::{AppController, AppServices, AppSnapshot};
@@ -2108,6 +2110,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // SFTP file manager
     sftp_adapter::install(&window, Rc::clone(&controller));
 
+    // Keyboard shortcuts, then the window events that feed them and the drag & drop
+    let shortcuts = shortcuts::install(&window, Rc::clone(&controller));
+    window_events::install(&window, Rc::clone(&shortcuts));
+
     // Command snippets, connection profiles & port forwarding (Terminal section)
     advanced_adapter::install(
         &window,
@@ -2130,6 +2136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 win.set_terminal_font_size(i32::from(settings.terminal_font_size));
                 win.set_keepalive_enabled(settings.keepalive_interval_secs > 0);
                 win.set_copy_on_select(settings.copy_on_select);
+                shortcuts.load(win, &settings.shortcuts);
                 let _ = terminal_adapter.borrow_mut().set_scrollback_limit(
                     win,
                     &ctrl,
@@ -2453,6 +2460,8 @@ fn build_import_key_file_dialog(mode: i32, current_path: &str) -> rfd::AsyncFile
     }
 }
 
+/// Writes a new file. An existing one is never replaced: the path is typed by hand, and
+/// it could be the user's only copy of another key.
 fn write_exported_file(path: &Path, bytes: &[u8], sensitive: bool) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -2461,7 +2470,7 @@ fn write_exported_file(path: &Path, bytes: &[u8], sensitive: bool) -> Result<(),
     }
 
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     if sensitive {
         use std::os::unix::fs::OpenOptionsExt;
@@ -2470,9 +2479,13 @@ fn write_exported_file(path: &Path, bytes: &[u8], sensitive: bool) -> Result<(),
     #[cfg(not(unix))]
     let _ = sensitive;
 
-    let mut file = options
-        .open(path)
-        .map_err(|err| format!("failed to open `{}` for writing: {err}", path.display()))?;
+    let mut file = options.open(path).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("`{}` already exists; choose another name", path.display())
+        } else {
+            format!("failed to open `{}` for writing: {err}", path.display())
+        }
+    })?;
     file.write_all(bytes)
         .map_err(|err| format!("failed to write `{}`: {err}", path.display()))?;
     file.sync_all()
@@ -2510,6 +2523,26 @@ mod tests {
                 .expect_err("reject >1MiB file")
                 .contains("too large")
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exported_files_are_private_and_never_replace_others() {
+        let dir = env::temp_dir().join(format!("terbax_export_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("keys").join("id_ed25519");
+
+        write_exported_file(&path, b"first", true).expect("export");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).expect("metadata").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let err = write_exported_file(&path, b"second", true).expect_err("must not replace");
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(fs::read(&path).expect("read"), b"first");
 
         let _ = fs::remove_dir_all(&dir);
     }

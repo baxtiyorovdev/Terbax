@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "click_area.slint";
 import { Icon } from "icon.slint";
 
 // Terbax button. Variants: "primary" (yellow, one per view) | "secondary" (elevated)
@@ -12,7 +13,19 @@ export component AppButton inherits Rectangle {
     in property <string> size: "md";
     in property <bool> disabled: false;
     in property <bool> touch-friendly: false;
+    // Name for screen readers when the button shows only an icon.
+    in property <string> accessible-name: root.label;
+    // Takes the keyboard focus when set, e.g. `autofocus: root.open` in a dialog.
+    in property <bool> autofocus: false;
     callback clicked();
+
+    changed autofocus => { root.take-focus(); }
+    init => { root.take-focus(); }
+    function take-focus() {
+        if root.autofocus {
+            touch.focus();
+        }
+    }
 
     property <bool> is-primary: root.variant == "primary";
     property <bool> is-danger: root.variant == "danger";
@@ -41,8 +54,12 @@ export component AppButton inherits Rectangle {
         : root.is-outline ? (touch.has-hover ? Theme.bg-hover : transparent)
         : (touch.has-hover ? Theme.bg-button-secondary-hover : Theme.bg-button-secondary);
 
-    touch := TouchArea {
+    forward-focus: touch;
+
+    touch := ClickArea {
+        label: root.accessible-name;
         enabled: !root.disabled;
+        ring-gap: 3px;
         mouse-cursor: root.disabled ? default : pointer;
         clicked => {
             root.clicked();
@@ -65,6 +82,7 @@ export component AppButton inherits Rectangle {
 
         if root.icon == "" && root.glyph != "" : Text {
             text: root.glyph;
+            accessible-role: none;
             color: root.fg;
             font-size: root.size == "sm" ? Theme.font-xs : Theme.font-sm;
             font-weight: 700;
@@ -73,6 +91,7 @@ export component AppButton inherits Rectangle {
 
         Text {
             text: root.label;
+            accessible-role: none;
             color: root.fg;
             font-size: root.size == "sm" ? Theme.font-sm : Theme.font-md;
             font-weight: root.is-primary ? 600 : 500;

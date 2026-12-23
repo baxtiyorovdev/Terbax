@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "../components/click_area.slint";
 import { AppButton } from "../components/button.slint";
 import { Icon } from "../components/icon.slint";
 import { AppTextInput } from "../components/text_input.slint";
@@ -105,8 +106,11 @@ component Chip inherits Rectangle {
     border-width: 1px;
     border-color: root.active ? Theme.accent-border : Theme.border-subtle;
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
+    touch := ClickArea {
+        accessible-role: radio-button;
+        accessible-checkable: true;
+        accessible-checked: root.active;
+        label: root.label;
         clicked => { root.clicked(); }
     }
 
@@ -130,11 +134,14 @@ component CheckOption inherits Rectangle {
     min-height: 30px;
     opacity: root.enabled ? 1.0 : 0.5;
 
-    TouchArea {
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => {
-            if root.enabled { root.checked = !root.checked; }
-        }
+    ClickArea {
+        accessible-role: checkbox;
+        accessible-checkable: true;
+        accessible-checked: root.checked;
+        label: root.label;
+        enabled: root.enabled;
+        ring-radius: Theme.radius-xs;
+        clicked => { root.checked = !root.checked; }
     }
 
     HorizontalLayout {
@@ -191,8 +198,11 @@ component PickRow inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border-subtle;
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
+    touch := ClickArea {
+        accessible-role: checkbox;
+        accessible-checkable: true;
+        accessible-checked: root.item.selected;
+        label: root.item.title;
         clicked => { root.toggled(); }
     }
 
@@ -273,7 +283,9 @@ component PickRow inherits Rectangle {
             border-color: root.item.resolution == 1 ? Theme.status-error : Theme.border-subtle;
             background: res-touch.has-hover ? Theme.bg-hover : Theme.bg-input;
 
-            res-touch := TouchArea {
+            res-touch := ClickArea {
+                label: "If it already exists: " + (root.item.resolution == 1 ? "overwrite" : root.item.resolution == 2 ? "keep both" : "skip");
+                ring-radius: Theme.radius-xs;
                 mouse-cursor: pointer;
                 clicked => { root.resolution-clicked(); }
             }

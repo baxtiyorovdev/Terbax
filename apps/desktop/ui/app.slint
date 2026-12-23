@@ -22,6 +22,8 @@ import {
     SftpTargetItem,
     TransferItem,
 } from "models.slint";
+import { FocusRequest } from "components/click_area.slint";
+import { ShortcutsUi, ShortcutRow } from "components/shortcuts_ui.slint";
 import { Sidebar, MobileNavBar } from "components/sidebar.slint";
 import { SearchInput } from "components/search_input.slint";
 import { StatusIndicator } from "components/status_indicator.slint";
@@ -96,6 +98,8 @@ export {
     ActiveForwardRow,
     UpdateUi,
     UpdateStage,
+    ShortcutsUi,
+    ShortcutRow,
 }
 
 export component MainWindow inherits Window {
@@ -421,7 +425,7 @@ export component MainWindow inherits Window {
         : root.active-nav == "ports" ? ProfileUi.rules.length + (ProfileUi.rules.length == 1 ? " rule · " : " rules · ") + ProfileUi.forwards.length + (ProfileUi.forwards.length == 1 ? " active tunnel" : " active tunnels")
         : root.active-nav == "sftp" ? (SftpUi.connected ? "Local ↔ " + SftpUi.host-label : "Local ↔ remote")
         : root.active-nav == "backup" ? "Import / Export · .sshx"
-        : root.settings-tab == 1 ? "Terminal & SSH" : (root.settings-tab == 2 ? "About" : "General");
+        : root.settings-tab == 1 ? "Terminal & SSH" : (root.settings-tab == 2 ? "Shortcuts" : root.settings-tab == 3 ? "About" : "General");
 
     callback navigate(string);
     navigate(id) => {
@@ -448,6 +452,82 @@ export component MainWindow inherits Window {
         } else {
             root.select-section(5);
             root.settings-subview = 0;
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Keyboard shortcuts (key handling is in `shortcuts.rs`)
+    // ------------------------------------------------------------------------
+    out property <bool> dialog-open: root.key-modal-open || root.import-key-modal-open
+        || root.export-key-modal-open || root.unlock-vault-modal-open || root.group-modal-open
+        || root.connect-ssh-modal-open || root.auth-prompt-open || root.connection-failure-open
+        || root.host-key-modal-open || root.confirm-open || SftpUi.name-dialog-open
+        || SftpUi.confirm-open || UpdateUi.open || SnippetsUi.form-open || SnippetsUi.confirm-open
+        || (ProfileUi.rule-form-open && root.active-nav == "ports");
+    property <bool> terminal-focus-reported: false;
+    out property <bool> terminal-focused: root.terminal-focus-reported
+        && root.active-nav == "terminal" && root.terminal-tabs.length > 0;
+
+    // Stop waiting for a new shortcut when its editor is out of reach.
+    property <bool> shortcut-editor-shown: root.active-nav == "settings" && root.settings-tab == 2 && !root.dialog-open;
+    changed shortcut-editor-shown => {
+        if !root.shortcut-editor-shown {
+            ShortcutsUi.cancel-recording();
+        }
+    }
+
+    changed dialog-open => {
+        // The terminal takes the focus back by itself.
+        if !root.dialog-open && root.active-nav == "hosts" && root.hosts-subview == 1 {
+            FocusRequest.host-list = true;
+        }
+    }
+
+    function show-terminal-tab(step: int) {
+        if root.terminal-tabs.length == 0 {
+            return;
+        }
+        if root.active-nav != "terminal" {
+            root.navigate("terminal");
+        } else {
+            root.select-terminal-tab(Math.mod(root.active-terminal-tab + step + root.terminal-tabs.length, root.terminal-tabs.length));
+        }
+    }
+
+    public function run-shortcut(id: string) {
+        if id == "search" {
+            if root.is-compact && !(root.active-section-index == 0 && root.hosts-subview <= 1) {
+                root.navigate("hosts");
+            }
+            FocusRequest.search = true;
+        } else if id == "quick_connect" {
+            root.open-new-terminal-tab();
+        } else if id == "new_server" {
+            // Do not wipe a form that is being filled in.
+            if !(root.active-section-index == 0 && root.hosts-subview == 2) {
+                root.open-add-server("");
+            }
+        } else if id == "close_tab" {
+            if root.active-nav == "terminal" {
+                root.terminal-close-active();
+            }
+        } else if id == "next_tab" {
+            root.show-terminal-tab(1);
+        } else if id == "previous_tab" {
+            root.show-terminal-tab(-1);
+        } else if id == "show_hosts" {
+            root.navigate("hosts");
+            FocusRequest.host-list = true;
+        } else if id == "show_terminal" {
+            root.navigate("terminal");
+        } else if id == "show_sftp" {
+            root.navigate("sftp");
+        } else if id == "show_snippets" {
+            root.navigate("snippets");
+        } else if id == "show_keys" {
+            root.navigate("keys");
+        } else if id == "show_settings" {
+            root.navigate("settings");
         }
     }
 
@@ -540,7 +620,9 @@ export component MainWindow inherits Window {
                             width: root.is-rail ? 220px : 340px;
                             query <=> root.search-query;
                             placeholder: "Search hosts, keys, snippets";
-                            shortcut-hint: "Ctrl K";
+                            global: true;
+                            shortcut-hint: ShortcutsUi.search-hint;
+                            leave-to-results => { root.run-shortcut("show_hosts"); }
                             edited(q) => {
                                 if q != "" && root.active-nav != "hosts" {
                                     root.navigate("hosts");
@@ -551,6 +633,7 @@ export component MainWindow inherits Window {
 
                         AppButton {
                             label: root.is-compact ? "" : "Quick Connect";
+                            accessible-name: "Quick Connect";
                             icon: "bolt";
                             variant: "primary";
                             touch-friendly: root.is-compact;
@@ -559,6 +642,7 @@ export component MainWindow inherits Window {
 
                         if !root.is-compact : IconButton {
                             icon: "bell";
+                            label: "Connection status";
                             active: root.connecting-banner-active;
                             clicked => {
                                 root.show-toast(root.connecting-banner-active ? "Connecting to " + root.connecting-banner-server
@@ -602,6 +686,8 @@ export component MainWindow inherits Window {
                                 query <=> root.search-query;
                                 placeholder: "Search servers, IPs, tags...";
                                 touch-friendly: true;
+                                global: true;
+                                leave-to-results => { root.run-shortcut("show_hosts"); }
                                 edited(q) => {
                                     if q != "" {
                                         root.hosts-subview = 1;
@@ -688,6 +774,7 @@ export component MainWindow inherits Window {
                         session-count: root.active-session-count;
                         compact: root.is-compact;
                         query-changed(q) => { root.search-changed(q); }
+                        select-host(id) => { root.inspect-host(id); }
                         import-clicked => { root.navigate("backup"); }
                         new-group-clicked => { root.open-new-group(); }
                         open-sftp(id) => { root.navigate("sftp"); }
@@ -888,6 +975,8 @@ export component MainWindow inherits Window {
                         terminal-font-size: root.terminal-font-size;
                         copy-on-select: root.copy-on-select;
                         compact: root.is-compact;
+                        dialog-open: root.dialog-open;
+                        focus-changed(focused) => { root.terminal-focus-reported = focused; }
                         tab-selected(idx) => { root.select-terminal-tab(idx); }
                         tab-closed(idx) => { root.close-terminal-tab(idx); }
                         new-tab-clicked => { root.open-new-terminal-tab(); }

@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "../components/click_area.slint";
 import { AppButton } from "../components/button.slint";
 import { AppTextInput } from "../components/text_input.slint";
 import { AppMultilineInput } from "../components/multiline_input.slint";
@@ -83,7 +84,12 @@ component SnippetCard inherits Rectangle {
     border-color: root.selected ? Theme.accent-border : (card-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
     border-radius: Theme.radius-xl;
 
-    card-touch := TouchArea {
+    card-touch := ClickArea {
+        accessible-role: list-item;
+        accessible-item-selectable: true;
+        accessible-item-selected: root.selected;
+        label: root.item.name;
+        ring-radius: Theme.radius-xl;
         mouse-cursor: pointer;
         clicked => { root.select(); }
     }
@@ -118,12 +124,14 @@ component SnippetCard inherits Rectangle {
 
             IconButton {
                 icon: "copy";
+                label: "Copy " + root.item.name;
                 small: true;
                 clicked => { SnippetsUi.copy-clicked(root.item.id); }
             }
 
             IconButton {
                 icon: "play";
+                label: "Run " + root.item.name;
                 small: true;
                 accent-icon: true;
                 disabled: !root.can-run;
@@ -407,12 +415,12 @@ export component SnippetsPage inherits Rectangle {
                 Chip {
                     text: "All";
                     accent: SnippetsUi.category-filter == "";
-                    TouchArea { clicked => { SnippetsUi.category-filter = ""; SnippetsUi.filter-changed(); } }
+                    ClickArea { label: "All categories"; clicked => { SnippetsUi.category-filter = ""; SnippetsUi.filter-changed(); } }
                 }
                 for category in SnippetsUi.categories : Chip {
                     text: category;
                     accent: SnippetsUi.category-filter == category;
-                    TouchArea { clicked => { SnippetsUi.category-filter = category; SnippetsUi.filter-changed(); } }
+                    ClickArea { label: category; clicked => { SnippetsUi.category-filter = category; SnippetsUi.filter-changed(); } }
                 }
             }
 
