@@ -3,6 +3,7 @@
 use crate::auth::{AuthCredentials, AuthenticationProvider};
 use crate::error::SshError;
 use crate::forwarding::LocalBindRegistry;
+use crate::interactive::{InteractiveAuthHandler, RejectInteractiveAuth};
 use crate::known_hosts::{HostKeyPromptHandler, HostKeyVerifier};
 use crate::runtime::SharedRuntime;
 use crate::session::{
@@ -34,6 +35,7 @@ pub struct SshConnectionManager {
     sessions: Arc<StdRwLock<HashMap<SessionId, Arc<SshSession>>>>,
     events_tx: broadcast::Sender<SessionEvent>,
     next_session_seq: AtomicU64,
+    interactive_auth: Arc<dyn InteractiveAuthHandler>,
     local_binds: LocalBindRegistry,
 }
 
@@ -65,6 +67,7 @@ impl SshConnectionManager {
             sessions: Arc::new(StdRwLock::new(HashMap::new())),
             events_tx,
             next_session_seq: AtomicU64::new(1),
+            interactive_auth: Arc::new(RejectInteractiveAuth),
             local_binds: LocalBindRegistry::default(),
         }
     }
@@ -74,6 +77,22 @@ impl SshConnectionManager {
     pub fn with_key_store(mut self, key_store: Arc<dyn KeyStore>) -> Self {
         self.key_store = Some(key_store);
         self
+    }
+
+    /// Sets who answers the questions of servers during keyboard-interactive login.
+    #[must_use]
+    pub fn with_interactive_auth_handler(
+        mut self,
+        handler: Arc<dyn InteractiveAuthHandler>,
+    ) -> Self {
+        self.interactive_auth = handler;
+        self
+    }
+
+    /// Returns the handler for keyboard-interactive login.
+    #[must_use]
+    pub const fn interactive_auth_handler(&self) -> &Arc<dyn InteractiveAuthHandler> {
+        &self.interactive_auth
     }
 
     /// Returns a reference to the shared Tokio runtime used by all connections.
@@ -133,7 +152,7 @@ impl SshConnectionManager {
             )));
         }
         let session_id = self.allocate_session_id();
-        let session = Arc::new(SshSession::new(
+        let session = SshSession::new(
             session_id.clone(),
             config,
             auth_provider,
@@ -141,7 +160,9 @@ impl SshConnectionManager {
             self.events_tx.clone(),
             jump_auth,
             self.local_binds.clone(),
-        ));
+        )
+        .with_interactive_auth(Arc::clone(&self.interactive_auth));
+        let session = Arc::new(session);
 
         let mut guard = self
             .sessions

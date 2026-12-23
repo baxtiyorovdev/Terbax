@@ -8,7 +8,8 @@
 //!   changed-host-key MITM warnings (never auto-accepted), and trusted key removal.
 //! - [`AuthenticationProvider`]: Extensible credential resolution supporting passwords,
 //!   unencrypted keys, and passphrase-protected keys via [`ssh_keys::KeyStore`] or PEM,
-//!   while guaranteeing secrets are never exposed in errors or logs.
+//!   while guaranteeing secrets are never exposed in errors or logs. SSH agent keys and
+//!   keyboard-interactive questions ([`InteractiveAuthHandler`]) are supported as well.
 //! - [`SshSession`]: Individual session lifecycle (TCP, handshake, auth, exec, PTY,
 //!   interactive shell, cancellation, graceful disconnect, and reconnection).
 //! - [`SshConnectionManager`]: Multi-session coordinator implementing [`SshEngine`].
@@ -16,20 +17,24 @@
 //!   SOCKS5 port forwarding (loopback-only by default, with port conflict detection).
 //! - [`JumpHost`]: ProxyJump chains with host key verification and per-hop errors.
 
+mod agent;
 mod auth;
 mod cancel;
 mod error;
 mod forwarding;
+mod interactive;
 mod jump;
 mod known_hosts;
+mod login;
 mod manager;
 mod proxy;
 mod runtime;
 mod session;
 
+pub use agent::{AgentLocation, SshAgent};
 pub use auth::{
-    AuthCredentials, AuthTarget, AuthenticationProvider, KeyStoreAuthProvider,
-    PasswordAuthProvider, PrivateKeyAuthProvider, ResolvedAuth, UnsupportedAuthProvider,
+    AgentAuthProvider, AuthCredentials, AuthTarget, AuthenticationProvider, KeyStoreAuthProvider,
+    KeyboardInteractiveAuthProvider, PasswordAuthProvider, PrivateKeyAuthProvider, ResolvedAuth,
 };
 pub use cancel::CancellationToken;
 pub use error::{IoPhase, SshError};
@@ -37,6 +42,10 @@ pub use forwarding::{
     DEFAULT_FORWARD_BIND_ADDRESS, ForwardId, ForwardKind, ForwardSpec, ForwardState, ForwardStatus,
     MAX_CONNECTIONS_PER_FORWARD, SOCKS5_HANDSHAKE_TIMEOUT, check_local_port_available,
     parse_bind_address,
+};
+pub use interactive::{
+    ChannelInteractiveAuthHandler, InteractiveAuthHandler, InteractiveAuthQueue,
+    InteractiveAuthRequest, InteractivePrompt, PendingInteractiveAuth, RejectInteractiveAuth,
 };
 pub use jump::{JumpHost, MAX_JUMP_HOSTS, hop_label};
 pub use known_hosts::{
@@ -89,7 +98,7 @@ pub enum AuthMethod {
     Password(SecretBytes),
     /// Placeholder indicating interactive password entry is required before connecting.
     PasswordPrompt,
-    /// Authenticate via a platform SSH agent when available.
+    /// Authenticate with the keys of the SSH agent on this computer.
     Agent,
 }
 

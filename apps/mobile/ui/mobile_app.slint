@@ -31,6 +31,8 @@ import {
     ActiveForwardItem,
     ConfirmUi,
     ForwardRuleItem,
+    InteractiveAuthField,
+    InteractiveAuthUi,
     KeyHostItem,
     KeyUi,
     ProfileHostItem,
@@ -69,6 +71,8 @@ export {
     ActiveForwardItem,
     ConfirmUi,
     ForwardRuleItem,
+    InteractiveAuthField,
+    InteractiveAuthUi,
     KeyHostItem,
     KeyUi,
     ProfileHostItem,
@@ -329,6 +333,8 @@ export component MobileWindow inherits Window {
     public function go-back() -> bool {
         if (root.host-key-modal-open) {
             root.respond-host-key(false);
+        } else if (InteractiveAuthUi.open) {
+            InteractiveAuthUi.cancelled();
         } else if (root.auth-prompt-open) {
             root.cancel-auth-prompt();
         } else if (root.unlock-vault-open) {
@@ -1179,6 +1185,63 @@ export component MobileWindow inherits Window {
                 label: "Connect";
                 variant: "primary";
                 clicked => { root.submit-auth-prompt(); }
+            }
+        }
+    }
+
+    // Questions from the server, such as a one-time code
+    if InteractiveAuthUi.open : MobileSheet {
+        // Never a text of the server, which could pretend to be another sheet.
+        title: "Server asks for verification";
+        icon: "lock";
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.sheet-bottom;
+
+        Text {
+            text: InteractiveAuthUi.endpoint;
+            color: Theme.text-secondary;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        if InteractiveAuthUi.retry : MobileNotice {
+            text: "The server did not accept the answer. Try again.";
+            kind: 2;
+        }
+
+        if InteractiveAuthUi.message != "" : Text {
+            text: "Message from the server:\n" + InteractiveAuthUi.message;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        for field in InteractiveAuthUi.fields : MobileTextField {
+            property <int> request: InteractiveAuthUi.request;
+            changed request => { self.text = ""; }
+            label: field.label;
+            password: field.secret;
+            // Codes are not sentences: no capital letters or corrections.
+            mono: true;
+            edited(text) => { field.answer = text; }
+            accepted => { InteractiveAuthUi.submitted(); }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            MobileButton {
+                horizontal-stretch: 1;
+                label: "Cancel";
+                clicked => { InteractiveAuthUi.cancelled(); }
+            }
+
+            MobileButton {
+                horizontal-stretch: 2;
+                label: "Continue";
+                variant: "primary";
+                clicked => { InteractiveAuthUi.submitted(); }
             }
         }
     }

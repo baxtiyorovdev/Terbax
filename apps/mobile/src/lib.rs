@@ -8,6 +8,7 @@
 pub mod android_bridge;
 mod backup_adapter;
 pub mod device;
+mod interactive_auth;
 mod keys;
 mod profiles;
 pub mod runtime_events;
@@ -37,7 +38,9 @@ use runtime_events::{
 };
 use shell::{Shell, run_in_background, with_shell};
 use slint::{ComponentHandle, ModelRc, VecModel};
-use ssh_core::{AuthCredentials, ChannelHostKeyPromptHandler, SshSession};
+use ssh_core::{
+    AuthCredentials, ChannelHostKeyPromptHandler, ChannelInteractiveAuthHandler, SshSession,
+};
 use ssh_keys::{
     GenerateKeyRequest, ImportEncryptedBackupRequest, ImportKeyRequest, ImportPublicKeyRequest,
     KeyAlgorithm, KeyId as SshKeyId,
@@ -173,8 +176,10 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
     };
 
     let (host_key_handler, mut host_key_rx) = ChannelHostKeyPromptHandler::new(32);
+    let (interactive_handler, interactive_rx) = ChannelInteractiveAuthHandler::new(32);
     let services = services
         .with_host_key_prompt_handler(Arc::new(host_key_handler))
+        .with_interactive_auth_handler(Arc::new(interactive_handler))
         .with_document_picker(Arc::clone(&bundle.document_picker))
         .with_share_service(Arc::clone(&bundle.share_service));
 
@@ -206,8 +211,9 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
         reported_sessions: std::cell::Cell::new(0),
     });
 
-    // Route async SSH host-key verification prompts onto the Slint UI event loop.
+    // Route questions from SSH connections onto the Slint UI event loop.
     if let Some(ssh_manager) = controller.borrow().services().ssh_manager.clone() {
+        interactive_auth::install(&window, ssh_manager.runtime(), interactive_rx);
         let win_weak = window.as_weak();
         ssh_manager.runtime().spawn(async move {
             while let Some(prompt) = host_key_rx.recv().await {

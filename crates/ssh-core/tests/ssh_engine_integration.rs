@@ -722,19 +722,6 @@ async fn invalid_credentials_and_unsupported_authentication_errors() {
         SshError::UnsupportedAuthentication { .. }
     ));
 
-    // Agent auth -> UnsupportedAuthentication.
-    let err_agent = manager
-        .connect_with_credentials(
-            ConnectionConfig::new("127.0.0.1", pw_server.addr.port(), "alice"),
-            AuthCredentials::Agent,
-        )
-        .await
-        .expect_err("agent auth unsupported");
-    assert!(matches!(
-        err_agent,
-        SshError::UnsupportedAuthentication { .. }
-    ));
-
     pk_server.stop().await;
     pw_server.stop().await;
 }

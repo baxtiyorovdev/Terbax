@@ -10,6 +10,7 @@
 
 mod advanced_adapter;
 mod backup_adapter;
+mod interactive_auth;
 mod server_adapter;
 mod sftp_adapter;
 mod shortcuts;
@@ -30,7 +31,7 @@ use server_adapter::{
     unregister_ui_server_context,
 };
 use slint::{ComponentHandle, ModelRc, VecModel};
-use ssh_core::{AuthCredentials, ChannelHostKeyPromptHandler};
+use ssh_core::{AuthCredentials, ChannelHostKeyPromptHandler, ChannelInteractiveAuthHandler};
 use ssh_keys::{
     ExportEncryptedBackupRequest, ExportPrivateKeyRequest, GenerateKeyRequest,
     ImportEncryptedBackupRequest, ImportKeyRequest, ImportPublicKeyRequest, KeyAlgorithm,
@@ -107,7 +108,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let (host_key_handler, mut host_key_rx) = ChannelHostKeyPromptHandler::new(32);
-    let services = services.with_host_key_prompt_handler(Arc::new(host_key_handler));
+    let (interactive_handler, interactive_rx) = ChannelInteractiveAuthHandler::new(32);
+    let services = services
+        .with_host_key_prompt_handler(Arc::new(host_key_handler))
+        .with_interactive_auth_handler(Arc::new(interactive_handler));
 
     let controller = Rc::new(RefCell::new(AppController::new(services)));
     let key_ui_state = Rc::new(RefCell::new(KeyUiState::default()));
@@ -136,8 +140,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let terminal_notifier =
         DesktopTerminalAdapter::build_notifier(window.as_weak(), Rc::clone(&terminal_adapter));
 
-    // Bridge async SSH host-key verification prompts onto the Slint UI thread (zero polling).
+    // Bridge questions from SSH connections onto the Slint UI thread (zero polling).
     if let Some(ssh_manager) = controller.borrow().services().ssh_manager.clone() {
+        interactive_auth::install(&window, ssh_manager.runtime(), interactive_rx);
         let win_weak = window.as_weak();
         ssh_manager.runtime().spawn(async move {
             while let Some(prompt) = host_key_rx.recv().await {

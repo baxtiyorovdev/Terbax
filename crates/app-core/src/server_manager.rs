@@ -330,6 +330,14 @@ pub fn classify_ssh_error(err: &SshError) -> ConnectionErrorDetails {
                 .to_owned(),
             can_retry_credentials: true,
         },
+        SshError::Agent(detail) => ConnectionErrorDetails {
+            kind: ConnectionFailureKind::Authentication,
+            title: "SSH Agent Error".to_owned(),
+            message: format!("Could not log in with the SSH agent: {detail}."),
+            hint: "Check that the agent is running and unlocked, and that `ssh-add -l` lists your key."
+                .to_owned(),
+            can_retry_credentials: false,
+        },
         SshError::UnknownHostKey {
             host,
             algorithm,

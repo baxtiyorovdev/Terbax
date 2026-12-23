@@ -274,6 +274,27 @@ export global UpdateUi {
 }
 
 // Asks before something is deleted.
+// One question a server asks during login.
+export struct InteractiveAuthField {
+    label: string,
+    secret: bool,
+    answer: string,
+}
+
+// Questions from the server during login, such as a one-time code.
+export global InteractiveAuthUi {
+    in property <bool> open: false;
+    // Changes with every request, which clears the fields.
+    in property <int> request: 0;
+    in property <string> endpoint: "";
+    in property <string> message: "";
+    in property <bool> retry: false;
+    in property <[InteractiveAuthField]> fields: [];
+
+    callback submitted();
+    callback cancelled();
+}
+
 export global ConfirmUi {
     in-out property <bool> open: false;
     in-out property <string> title: "";

@@ -397,6 +397,13 @@ export component MobileHostsPage inherits VerticalLayout {
                 }
 
                 // Key picker when SSH Key auth selected
+                if root.form-auth-method == 3 : Text {
+                    text: "The server asks for a password or a one-time code when you connect. Nothing is saved.";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+
                 if root.form-auth-method == 1 : VerticalLayout {
                     spacing: 8px;
 

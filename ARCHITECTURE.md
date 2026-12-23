@@ -46,7 +46,7 @@ All workspace dependencies are strictly acyclic and declared once in the root `C
 | `crates/storage` | Domain records (`HostProfile`, `KnownHostRecord`, `AppSettings`, `Snippet`, `ConnectionProfile`), repository traits, SQLite and in-memory implementations | *(none)* |
 | `crates/terminal-core` | Headless VT grid/cursor types, events, input actions, and `TerminalEmulator` trait | *(none)* |
 | `crates/ssh-keys` | SSH key metadata, import/generate requests, and `KeyStore` trait | `crypto` |
-| `crates/ssh-core` | Async `russh` client sessions, host key verification, jump-host chains (`jump.rs`), and on-demand local/remote/SOCKS5 port forwarding (`forwarding.rs`) | `ssh-keys`, `terminal-core` |
+| `crates/ssh-core` | Async `russh` client sessions, host key verification, login (`login.rs`) with passwords, keys, the SSH agent (`agent.rs`) and questions from the server (`interactive.rs`), jump-host chains (`jump.rs`), and on-demand local/remote/SOCKS5 port forwarding (`forwarding.rs`) | `ssh-keys`, `terminal-core` |
 | `crates/sftp-core` | SFTP client over `ssh-core` subsystem channels (`russh-sftp`), validated `RemotePath`, entry metadata, streaming upload/download engine, and `SftpManager` (per-session channel cache + transfer queue) | `ssh-core` |
 | `crates/backup` | Offline `.sshx` backups: validated ZIP container, `TBX1`-encrypted payloads, export scopes with private-key consent, import preview/conflict planning, and atomic restore (`BackupService`, `BackupManager`, `RestoreStore`). Format spec: [docs/BACKUP_FORMAT.md](docs/BACKUP_FORMAT.md) | `crypto`, `platform`, `ssh-keys`, `storage` |
 | `crates/updater` | Desktop self-update: finds the latest GitHub release, verifies the signed checksums and installs the matching file per platform | *(none)* |

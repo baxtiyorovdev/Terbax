@@ -2,6 +2,7 @@
 //! passphrase-protected keys without exposing secrets in errors or logs.
 
 use crate::SshError;
+use crate::agent::{AgentLocation, SshAgent};
 use crypto::SecretBytes;
 use russh::keys::PrivateKey;
 use russh::keys::ssh_key::HashAlg;
@@ -41,6 +42,10 @@ pub enum ResolvedAuth {
         /// Public SHA-256 fingerprint for diagnostics/logging (never secret).
         fingerprint: String,
     },
+    /// Connected SSH agent whose keys are offered one after another.
+    Agent(SshAgent),
+    /// The server asks its questions during the exchange.
+    KeyboardInteractive,
 }
 
 impl fmt::Debug for ResolvedAuth {
@@ -51,6 +56,8 @@ impl fmt::Debug for ResolvedAuth {
                 .debug_struct("ResolvedAuth::PublicKey")
                 .field("fingerprint", fingerprint)
                 .finish(),
+            Self::Agent(agent) => f.debug_tuple("ResolvedAuth::Agent").field(agent).finish(),
+            Self::KeyboardInteractive => f.write_str("ResolvedAuth::KeyboardInteractive"),
         }
     }
 }
@@ -217,36 +224,52 @@ impl AuthenticationProvider for KeyStoreAuthProvider {
     }
 }
 
-/// [`AuthenticationProvider`] explicitly reporting an unsupported authentication strategy.
-#[derive(Debug, Clone)]
-pub struct UnsupportedAuthProvider {
-    method: &'static str,
+/// [`AuthenticationProvider`] using the keys held by an SSH agent on this computer.
+#[derive(Debug, Clone, Default)]
+pub struct AgentAuthProvider {
+    location: AgentLocation,
 }
 
-impl UnsupportedAuthProvider {
-    /// Creates a provider that returns [`SshError::UnsupportedAuthentication`] for `method`.
+impl AgentAuthProvider {
+    /// Creates a provider for the agent at `location`.
     #[must_use]
-    pub const fn new(method: &'static str) -> Self {
-        Self { method }
+    pub const fn new(location: AgentLocation) -> Self {
+        Self { location }
     }
 }
 
-impl AuthenticationProvider for UnsupportedAuthProvider {
+impl AuthenticationProvider for AgentAuthProvider {
     fn method_name(&self) -> &'static str {
-        self.method
+        "publickey"
     }
 
     fn resolve(
         &self,
         _target: &AuthTarget,
     ) -> Pin<Box<dyn Future<Output = Result<ResolvedAuth, SshError>> + Send + '_>> {
-        let method = self.method;
         Box::pin(async move {
-            Err(SshError::UnsupportedAuthentication {
-                requested: method.to_owned(),
-                available: Vec::new(),
-            })
+            SshAgent::connect(&self.location)
+                .await
+                .map(ResolvedAuth::Agent)
         })
+    }
+}
+
+/// [`AuthenticationProvider`] for keyboard-interactive login. The answers come from the
+/// [`crate::InteractiveAuthHandler`] of the connection manager once the server asks.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct KeyboardInteractiveAuthProvider;
+
+impl AuthenticationProvider for KeyboardInteractiveAuthProvider {
+    fn method_name(&self) -> &'static str {
+        "keyboard-interactive"
+    }
+
+    fn resolve(
+        &self,
+        _target: &AuthTarget,
+    ) -> Pin<Box<dyn Future<Output = Result<ResolvedAuth, SshError>> + Send + '_>> {
+        Box::pin(async { Ok(ResolvedAuth::KeyboardInteractive) })
     }
 }
 
@@ -269,9 +292,9 @@ pub enum AuthCredentials {
         /// Optional passphrase if the PEM key is encrypted.
         passphrase: Option<SecretBytes>,
     },
-    /// Platform SSH agent (not yet supported in this engine phase).
+    /// Keys held by the SSH agent of this computer.
     Agent,
-    /// Keyboard-interactive authentication (not yet supported in this engine phase).
+    /// Questions asked by the server, such as one-time codes.
     KeyboardInteractive,
 }
 
@@ -317,10 +340,8 @@ impl AuthCredentials {
             Self::PrivateKeyPem { pem, passphrase } => {
                 Ok(Arc::new(PrivateKeyAuthProvider::from_pem(pem, passphrase)))
             }
-            Self::Agent => Ok(Arc::new(UnsupportedAuthProvider::new("agent"))),
-            Self::KeyboardInteractive => Ok(Arc::new(UnsupportedAuthProvider::new(
-                "keyboard-interactive",
-            ))),
+            Self::Agent => Ok(Arc::new(AgentAuthProvider::default())),
+            Self::KeyboardInteractive => Ok(Arc::new(KeyboardInteractiveAuthProvider)),
         }
     }
 }

@@ -128,6 +128,10 @@ pub enum SshError {
     #[error("failed to load SSH private key: {0}")]
     KeyLoadFailed(String),
 
+    /// The SSH agent is missing, empty, or refused to sign.
+    #[error("SSH agent: {0}")]
+    Agent(String),
+
     /// Private key is encrypted and requires a passphrase to unlock.
     #[error("passphrase required to unlock encrypted SSH private key")]
     PassphraseRequired,
