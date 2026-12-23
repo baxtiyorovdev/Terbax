@@ -14,11 +14,11 @@
 
   // Used until GitHub answers, and when it does not (offline, or its hourly limit is reached).
   const FALLBACK = {
-    tag: 'v0.1.0-build.14', date: null,
+    tag: 'v0.1.2', date: null,
     sizes: {
-      'windows-x64.msi': 14966784, 'windows-arm64.msi': 13746176, 'windows-x64.zip': 19162170, 'windows-arm64.zip': 17736658,
-      'linux-x64.AppImage': 20048376, 'linux-arm64.AppImage': 19163656, 'linux-amd64.deb': 15918158, 'linux-arm64.deb': 15193770,
-      'linux-x64.tar.gz': 21289497, 'linux-arm64.tar.gz': 20238195, 'android.apk': 81776553,
+      'windows-x64.msi': 15900672, 'windows-arm64.msi': 14598144, 'windows-x64.zip': 20275380, 'windows-arm64.zip': 18796760,
+      'linux-x64.AppImage': 20986360, 'linux-arm64.AppImage': 20081160, 'linux-amd64.deb': 16719816, 'linux-arm64.deb': 15985006,
+      'linux-x64.tar.gz': 22341250, 'linux-arm64.tar.gz': 21236038, 'android.apk': 104231105,
     },
   };
 
