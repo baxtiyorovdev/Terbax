@@ -30,7 +30,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use storage::SqliteStorage;
-use terminal_core::{KeyModifiers, TerminalKey, TerminalKeyAction, TerminalSize};
+use terminal_core::{
+    KeyModifiers, MouseAction, MouseButton, MouseEvent, TerminalKey, TerminalKeyAction,
+    TerminalSize,
+};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
@@ -200,6 +203,12 @@ impl russh::server::Handler for TerminalTestHandler {
                             session.data(
                                 channel,
                                 CryptoVec::from_slice(b"FLOOD-DONE\r\nterbax@test:~$ "),
+                            )?;
+                        }
+                        "mouse" => {
+                            session.data(
+                                channel,
+                                CryptoVec::from_slice(b"\x1b[?1049h\x1b[?1000;1006hMOUSE-ON"),
                             )?;
                         }
                         "exit" => {
@@ -495,4 +504,81 @@ async fn interactive_ssh_pty_input_resize_large_output_and_disconnect_recovery()
     // Cleanly close tab
     manager.close_all();
     assert!(manager.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mouse_input_reaches_the_program_and_ends_with_the_connection() {
+    let server = start_terminal_server("terbax-secret-pass").await;
+    let controller = build_test_controller();
+    let mut manager = TerminalSessionManager::new(500);
+    let session = controller
+        .open_endpoint_terminal_tab(
+            &mut manager,
+            "Mouse".to_owned(),
+            server.addr.ip().to_string(),
+            server.addr.port(),
+            "dev".to_owned(),
+            AuthCredentials::Password(SecretBytes::from_string("terbax-secret-pass".to_owned())),
+            TerminalSize::new(80, 24).unwrap(),
+            None,
+        )
+        .expect("open terminal tab");
+    let prompt = |title: &str| {
+        session.status() == TerminalSessionStatus::Connected && session.summary().title == title
+    };
+    let received = |bytes: &[u8]| {
+        let telemetry = server.telemetry.lock().unwrap();
+        telemetry
+            .received_bytes
+            .windows(bytes.len())
+            .any(|window| window == bytes)
+    };
+    let click = MouseEvent {
+        action: MouseAction::Press(MouseButton::Left),
+        col: 9,
+        row: 4,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(wait_until(Duration::from_secs(5), || prompt("terbax-test-shell-1")).await);
+
+    // A plain shell gets neither clicks nor wheel steps.
+    assert!(!session.mouse_reporting());
+    assert!(!session.send_mouse(click));
+    session.scroll_at(3, 0, 0, KeyModifiers::NONE);
+
+    assert!(session.send_bytes(b"mouse\r".to_vec()));
+    assert!(wait_until(Duration::from_secs(3), || session.mouse_reporting()).await);
+    assert!(session.send_mouse(click));
+    session.scroll_at(-3, 9, 4, KeyModifiers::NONE);
+    assert!(
+        wait_until(Duration::from_secs(3), || received(
+            b"mouse\r\x1b[<0;10;5M\x1b[<65;10;5M"
+        ))
+        .await,
+        "the click and the wheel step did not arrive"
+    );
+
+    // Shift keeps the wheel for the local history.
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::NONE
+    };
+    session.scroll_at(3, 9, 4, shift);
+
+    // The connection ends without the program turning the mouse off.
+    session.disconnect();
+    assert!(wait_until(Duration::from_secs(5), || !session.status().is_connected()).await);
+    assert!(!session.mouse_reporting());
+    assert!(!session.send_mouse(click));
+
+    session.reconnect();
+    assert!(wait_until(Duration::from_secs(5), || prompt("terbax-test-shell-2")).await);
+    assert!(
+        !session.mouse_reporting(),
+        "the new shell must not get mouse reports"
+    );
+    assert!(!session.visible_text().contains("MOUSE-ON"));
+    assert!(!received(b"\x1b[<64"));
+
+    manager.close_all();
 }

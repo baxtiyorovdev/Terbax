@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
 use std::time::Duration;
 use storage::HostId;
 use terminal_core::{
-    DEFAULT_SCROLLBACK_LIMIT, KeyModifiers, RenderUpdate, TerminalEmulator, TerminalEvent,
-    TerminalKey, TerminalKeyAction, TerminalSize, VtTerminal,
+    DEFAULT_SCROLLBACK_LIMIT, KeyModifiers, MouseEvent, RenderUpdate, TerminalEmulator,
+    TerminalEvent, TerminalKey, TerminalKeyAction, TerminalSize, VtTerminal,
 };
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout_at};
@@ -407,6 +407,53 @@ impl InteractiveTerminalSession {
         self.trigger_notify();
     }
 
+    /// Returns `true` if clicks and movement go to the remote program instead of selecting text.
+    #[must_use]
+    pub fn mouse_reporting(&self) -> bool {
+        self.status() == TerminalSessionStatus::Connected
+            && self
+                .terminal
+                .lock()
+                .is_ok_and(|term| term.mouse_reporting())
+    }
+
+    /// Sends a pointer event to the remote program if it asked for such events.
+    pub fn send_mouse(&self, event: MouseEvent) -> bool {
+        if self.status() != TerminalSessionStatus::Connected {
+            return false;
+        }
+        let report = self
+            .terminal
+            .lock()
+            .ok()
+            .and_then(|mut term| term.encode_mouse(event));
+        report.is_some_and(|bytes| self.send_bytes(bytes))
+    }
+
+    /// Scrolls by `lines` (positive is up) with the pointer at the cell `(col, row)`.
+    ///
+    /// Programs that use the mouse get wheel reports, other full-screen programs get arrow keys,
+    /// and everything else scrolls the local history. `Shift` always scrolls the local history.
+    pub fn scroll_at(&self, lines: i32, col: u16, row: u16, modifiers: KeyModifiers) {
+        if !modifiers.shift && self.status() == TerminalSessionStatus::Connected {
+            let input = self
+                .terminal
+                .lock()
+                .ok()
+                .and_then(|term| term.encode_scroll(lines, col, row, modifiers));
+            if let Some(bytes) = input {
+                self.send_bytes(bytes);
+                return;
+            }
+        }
+        let count = usize::try_from(lines.unsigned_abs()).unwrap_or(usize::MAX);
+        if lines > 0 {
+            self.scroll_up(count);
+        } else if lines < 0 {
+            self.scroll_down(count);
+        }
+    }
+
     /// Snaps the viewport back to live output (`scroll_offset = 0`).
     pub fn scroll_to_bottom(&self) {
         if let Ok(mut term) = self.terminal.lock() {
@@ -686,6 +733,11 @@ async fn connect_and_open_shell(
                 }
             }
         }
+    }
+
+    if is_reconnect && let Ok(mut term) = ctx.terminal.lock() {
+        // The program that set these modes is gone, and the new shell does not expect them.
+        term.reset_modes();
     }
 
     let pty = PtyConfig::for_connection(ctx.ssh_session.config(), ctx.current_size());

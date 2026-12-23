@@ -4,6 +4,7 @@
 //! Strictly separated from ANSI byte parsing, screen buffer storage, and UI rendering.
 
 use crate::color::CellStyle;
+use crate::mouse::{MouseEncoding, MouseTracking};
 use crate::{CursorPosition, TerminalEvent, TerminalSize};
 
 /// Visual cursor rendering shape.
@@ -37,6 +38,12 @@ pub struct TerminalModes {
     pub alternate_screen: bool,
     /// Bracketed paste mode (`?2004`).
     pub bracketed_paste: bool,
+    /// Pointer events the remote program asked for (`?9` / `?1000` / `?1002` / `?1003`).
+    pub mouse_tracking: MouseTracking,
+    /// Format of the mouse reports (`?1006` / `?1015`).
+    pub mouse_encoding: MouseEncoding,
+    /// The wheel sends arrow keys in the alternate screen (`?1007`, default `true`).
+    pub alternate_scroll: bool,
 }
 
 impl Default for TerminalModes {
@@ -50,6 +57,9 @@ impl Default for TerminalModes {
             linefeed_newline_mode: false,
             alternate_screen: false,
             bracketed_paste: false,
+            mouse_tracking: MouseTracking::Off,
+            mouse_encoding: MouseEncoding::Legacy,
+            alternate_scroll: true,
         }
     }
 }
@@ -146,6 +156,8 @@ pub struct TerminalState {
     pub last_printed_char: Option<char>,
     /// Active user text selection, if any.
     pub selection: Option<TerminalSelection>,
+    /// Viewport `(column, row)` of the last mouse event sent to the remote program.
+    pub last_mouse_cell: Option<(u16, u16)>,
     /// Pending semantic events collected during the current parse batch.
     pub pending_events: Vec<TerminalEvent>,
 }
@@ -169,6 +181,7 @@ impl TerminalState {
             title: None,
             last_printed_char: None,
             selection: None,
+            last_mouse_cell: None,
             pending_events: Vec::new(),
         };
         state.reset_tab_stops();

@@ -57,7 +57,7 @@ use terminal_adapter::{
     MobileTerminalAdapter, SOFT_INPUT_SENTINEL, dispatch_ui_host_key_prompt,
     register_ui_terminal_adapter, unregister_ui_terminal_adapter,
 };
-use terminal_core::KeyModifiers;
+use terminal_core::{KeyModifiers, MouseAction, MouseButton, MouseEvent};
 
 #[allow(missing_debug_implementations)]
 pub(crate) mod ui {
@@ -985,16 +985,35 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
     {
         let win_weak = window.as_weak();
         let terminal_adapter = Rc::clone(&terminal_adapter);
-        window.on_terminal_scrolled(move |delta| {
+        window.on_terminal_scrolled(move |lines, col, row| {
             if let Some(win) = win_weak.upgrade() {
                 let mut adapter = terminal_adapter.borrow_mut();
                 if let Some(active) = adapter.manager.active_session() {
-                    if delta > 0 {
-                        active.scroll_up(delta as usize);
-                    } else if delta < 0 {
-                        active.scroll_down(delta.unsigned_abs() as usize);
-                    }
+                    active.scroll_at(
+                        lines,
+                        col.max(0) as u16,
+                        row.max(0) as u16,
+                        KeyModifiers::default(),
+                    );
                     adapter.sync_ui(&win, false);
+                }
+            }
+        });
+    }
+    {
+        let terminal_adapter = Rc::clone(&terminal_adapter);
+        window.on_terminal_tapped(move |col, row| {
+            if let Some(active) = terminal_adapter.borrow().manager.active_session() {
+                for action in [
+                    MouseAction::Press(MouseButton::Left),
+                    MouseAction::Release(MouseButton::Left),
+                ] {
+                    active.send_mouse(MouseEvent {
+                        action,
+                        col: col.max(0) as u16,
+                        row: row.max(0) as u16,
+                        modifiers: KeyModifiers::default(),
+                    });
                 }
             }
         });

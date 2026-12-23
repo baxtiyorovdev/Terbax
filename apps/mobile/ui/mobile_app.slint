@@ -189,6 +189,7 @@ export component MobileWindow inherits Window {
     in property <int> terminal-scroll-offset: 0;
     in property <int> terminal-scrollback-len: 0;
     in property <bool> terminal-has-selection: false;
+    in property <bool> terminal-mouse-reporting: false;
     in-out property <bool> terminal-selection-mode: false;
     in property <int> terminal-ctrl-state: 0;
     in property <int> terminal-alt-state: 0;
@@ -287,7 +288,8 @@ export component MobileWindow inherits Window {
     callback soft-input-edited(string, string);
     callback hardware-key-pressed(string, bool, bool, bool, bool);
     callback terminal-resized(int, int);
-    callback terminal-scrolled(int);
+    callback terminal-scrolled(int, int, int);
+    callback terminal-tapped(int, int);
     callback terminal-scroll-bottom();
     callback terminal-selection-changed(int, int, int, int);
     callback terminal-selection-cleared();
@@ -517,6 +519,7 @@ export component MobileWindow inherits Window {
                     scroll-offset: root.terminal-scroll-offset;
                     scrollback-len: root.terminal-scrollback-len;
                     has-selection: root.terminal-has-selection;
+                    mouse-reporting: root.terminal-mouse-reporting;
                     selection-mode <=> root.terminal-selection-mode;
                     ctrl-state: root.terminal-ctrl-state;
                     alt-state: root.terminal-alt-state;
@@ -533,7 +536,8 @@ export component MobileWindow inherits Window {
                     soft-input-edited(text, preedit) => { root.soft-input-edited(text, preedit); }
                     hardware-key-pressed(t, c, a, s, m) => { root.hardware-key-pressed(t, c, a, s, m); }
                     terminal-resized(c, r) => { root.terminal-resized(c, r); }
-                    terminal-scrolled(d) => { root.terminal-scrolled(d); }
+                    terminal-scrolled(lines, col, row) => { root.terminal-scrolled(lines, col, row); }
+                    terminal-tapped(col, row) => { root.terminal-tapped(col, row); }
                     terminal-scroll-bottom => { root.terminal-scroll-bottom(); }
                     terminal-selection-changed(sc, sr, ec, er) => { root.terminal-selection-changed(sc, sr, ec, er); }
                     terminal-selection-cleared => { root.terminal-selection-cleared(); }
