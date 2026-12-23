@@ -11,7 +11,7 @@ use crate::input::{KeyInputEncoder, KeyModifiers, TerminalKey, TerminalKeyAction
 use crate::mouse::{MouseAction, MouseEvent, MouseTracking, encode_mouse, encode_scroll};
 use crate::parser::AnsiParser;
 use crate::renderer::{RenderUpdate, TerminalRenderer};
-use crate::state::{GridPoint, TerminalModes, TerminalSelection, TerminalState};
+use crate::state::{Charsets, GridPoint, TerminalModes, TerminalSelection, TerminalState};
 use crate::{CursorPosition, TerminalEmulator, TerminalError, TerminalEvent, TerminalSize};
 
 /// Concrete interactive VT100 / xterm-256color terminal emulator.
@@ -230,6 +230,7 @@ impl VtTerminal {
         self.state.scroll_top = 0;
         self.state.scroll_bottom = self.state.size.rows.saturating_sub(1);
         self.state.modes = TerminalModes::default();
+        self.state.charsets = Charsets::default();
         self.state.last_mouse_cell = None;
         self.buffer.mark_all_dirty();
     }
