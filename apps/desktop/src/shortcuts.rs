@@ -238,11 +238,8 @@ mod tests {
             action_in_context(&map, search, plain),
             Some(ShortcutAction::Search)
         );
-        // Ctrl+K belongs to the shell, Cmd+K does not.
-        assert_eq!(
-            action_in_context(&map, search, terminal).is_some(),
-            cfg!(target_os = "macos")
-        );
+        // Ctrl+K belongs to the shell.
+        assert_eq!(action_in_context(&map, search, terminal), None);
         assert_eq!(
             action_in_context(&map, next_tab, terminal),
             Some(ShortcutAction::NextTab)

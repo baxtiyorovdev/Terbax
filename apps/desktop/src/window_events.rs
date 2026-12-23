@@ -79,14 +79,9 @@ fn shortcut_pressed(
 
 /// The chord of a key press, independent of the keyboard layout where possible.
 fn chord(logical: &Key, physical: PhysicalKey, held: ModifiersState) -> Option<KeyChord> {
-    let (primary, secondary) = if cfg!(target_os = "macos") {
-        (held.super_key(), held.control_key())
-    } else {
-        (held.control_key(), held.super_key())
-    };
     Some(KeyChord {
-        primary,
-        secondary,
+        primary: held.control_key(),
+        secondary: held.super_key(),
         alt: held.alt_key(),
         shift: held.shift_key(),
         key: chord_key(logical, physical)?,
@@ -103,7 +98,7 @@ fn chord_key(logical: &Key, physical: PhysicalKey) -> Option<ChordKey> {
             Some(c) if c.is_ascii_digit() => Some(ChordKey::Digit(c as u8 - b'0')),
             _ => physical_key(physical),
         },
-        // Option+letter on macOS and dead keys have no usable character.
+        // Dead keys have no usable character.
         _ => physical_key(physical),
     }
 }
@@ -204,11 +199,9 @@ fn physical_letter(code: KeyCode) -> Option<char> {
 /// The Latin letter to deliver instead of a letter of another alphabet when it is part
 /// of a command, so that e.g. `Ctrl+C` interrupts a program on the Russian layout too.
 fn latin_replacement(logical: &Key, physical: PhysicalKey, held: ModifiersState) -> Option<char> {
-    let ctrl_or_cmd = held.control_key() || held.super_key();
-    let meta = held.alt_key() && !cfg!(target_os = "macos");
     // Windows reports AltGr as Ctrl+Alt, and AltGr types letters such as the Ukrainian ґ.
     let alt_gr = held.control_key() && held.alt_key();
-    if alt_gr || !(ctrl_or_cmd || meta) {
+    if alt_gr || !(held.control_key() || held.alt_key()) {
         return None;
     }
     let Key::Character(text) = logical else {
@@ -262,12 +255,7 @@ mod tests {
     fn modifiers_become_part_of_the_chord() {
         let held = CTRL | ModifiersState::SHIFT;
         let pressed = chord(&typed("T"), PhysicalKey::Code(KeyCode::KeyT), held).unwrap();
-        let expected = if cfg!(target_os = "macos") {
-            "Mod2+Shift+T"
-        } else {
-            "Mod+Shift+T"
-        };
-        assert_eq!(pressed.to_storage(), expected);
+        assert_eq!(pressed.to_storage(), "Mod+Shift+T");
     }
 
     #[test]

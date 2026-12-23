@@ -1,7 +1,7 @@
 //! Keyboard shortcuts of the desktop app: actions, key chords, defaults and overrides.
 //!
-//! Chords are stored with a platform-neutral primary modifier (`Mod` is `Cmd` on macOS
-//! and `Ctrl` elsewhere), so saved shortcuts and backups work on every system.
+//! Chords are stored with platform-neutral modifier names (`Mod` is `Ctrl`), so saved
+//! shortcuts and backups do not depend on the system.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -84,22 +84,11 @@ impl ShortcutAction {
         }
     }
 
-    fn default_chord(self, mac: bool) -> KeyChord {
+    fn default_chord(self) -> KeyChord {
         let primary = |key| KeyChord::new(key).with_primary();
-        // `Ctrl+T` and `Ctrl+W` belong to the shell, so other systems add Shift.
-        let tab_command = |key| {
-            if mac {
-                primary(key)
-            } else {
-                primary(key).with_shift()
-            }
-        };
-        // `Cmd+Tab` switches apps on macOS; tabs use `Ctrl+Tab` there too.
-        let tab_switch = if mac {
-            KeyChord::new(ChordKey::Tab).with_secondary()
-        } else {
-            primary(ChordKey::Tab)
-        };
+        // `Ctrl+T` and `Ctrl+W` belong to the shell.
+        let tab_command = |key| primary(key).with_shift();
+        let tab_switch = primary(ChordKey::Tab);
         match self {
             Self::Search => primary(ChordKey::Letter('K')),
             Self::QuickConnect => tab_command(ChordKey::Letter('T')),
@@ -195,9 +184,9 @@ impl fmt::Display for ChordKey {
 /// A key with its modifiers, e.g. `Ctrl+Shift+T`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyChord {
-    /// `Cmd` on macOS, `Ctrl` elsewhere.
+    /// `Ctrl`.
     pub primary: bool,
-    /// `Ctrl` on macOS, the Windows or Super key elsewhere.
+    /// The Windows or Super key.
     pub secondary: bool,
     pub alt: bool,
     pub shift: bool,
@@ -280,15 +269,7 @@ impl KeyChord {
     /// The form shown to the user on this system.
     #[must_use]
     pub fn display(self) -> String {
-        self.display_on(cfg!(target_os = "macos"))
-    }
-
-    fn display_on(self, mac: bool) -> String {
-        if mac {
-            self.write(["Cmd", "Ctrl", "Option", "Shift"])
-        } else {
-            self.write(["Ctrl", "Super", "Alt", "Shift"])
-        }
+        self.write(["Ctrl", "Super", "Alt", "Shift"])
     }
 
     /// Whether the chord goes to the remote shell while the terminal has the focus.
@@ -297,19 +278,10 @@ impl KeyChord {
     /// keys, so the app must not take them away.
     #[must_use]
     pub fn belongs_to_shell(self) -> bool {
-        self.belongs_to_shell_on(cfg!(target_os = "macos"))
-    }
-
-    fn belongs_to_shell_on(self, mac: bool) -> bool {
-        let (ctrl, command) = if mac {
-            (self.secondary, self.primary)
-        } else {
-            (self.primary, self.secondary)
-        };
-        if command {
+        if self.secondary {
             return false;
         }
-        if !ctrl {
+        if !self.primary {
             return true;
         }
         let control_code = matches!(
@@ -346,7 +318,7 @@ impl KeyChord {
 /// Why a chord was not assigned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ShortcutError {
-    #[error("Add Ctrl, Alt or Cmd, or use a function key")]
+    #[error("Add Ctrl or Alt, or use a function key")]
     NeedsModifier,
     #[error("This combination is used for editing text or by the terminal")]
     Reserved,
@@ -358,24 +330,19 @@ pub enum ShortcutError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShortcutMap {
     chords: BTreeMap<ShortcutAction, KeyChord>,
-    mac: bool,
 }
 
 impl Default for ShortcutMap {
     fn default() -> Self {
-        Self::defaults_on(cfg!(target_os = "macos"))
+        let chords = ShortcutAction::ALL
+            .into_iter()
+            .map(|action| (action, action.default_chord()))
+            .collect();
+        Self { chords }
     }
 }
 
 impl ShortcutMap {
-    fn defaults_on(mac: bool) -> Self {
-        let chords = ShortcutAction::ALL
-            .into_iter()
-            .map(|action| (action, action.default_chord(mac)))
-            .collect();
-        Self { chords, mac }
-    }
-
     /// Applies stored overrides (`action id -> chord`, empty for "no shortcut").
     ///
     /// Entries that are unknown, not assignable or in conflict are skipped, because they
@@ -431,7 +398,7 @@ impl ShortcutMap {
     /// Whether the action has a shortcut other than its default.
     #[must_use]
     pub fn is_changed(&self, action: ShortcutAction) -> bool {
-        self.chord(action) != Some(action.default_chord(self.mac))
+        self.chord(action) != Some(action.default_chord())
     }
 
     /// The action to run for a pressed chord.
@@ -461,7 +428,7 @@ impl ShortcutMap {
 
     /// Restores the default, unless another action uses that chord now.
     pub fn reset(&mut self, action: ShortcutAction) -> bool {
-        self.assign(action, action.default_chord(self.mac)).is_ok()
+        self.assign(action, action.default_chord()).is_ok()
     }
 }
 
@@ -478,25 +445,23 @@ mod tests {
 
     #[test]
     fn defaults_are_unique_assignable_and_reach_the_app_from_the_terminal() {
-        for mac in [false, true] {
-            let map = ShortcutMap::defaults_on(mac);
-            for action in ShortcutAction::ALL {
-                let chord = map.chord(action).unwrap();
-                assert_eq!(map.action_for(chord), Some(action));
-                assert_eq!(chord.check_assignable(), Ok(()), "{action:?}");
-                assert_eq!(ShortcutAction::from_id(action.id()), Some(action));
-                assert!(!map.is_changed(action));
-            }
-            // Working with tabs must be possible without leaving the terminal.
-            for action in [
-                ShortcutAction::QuickConnect,
-                ShortcutAction::CloseTab,
-                ShortcutAction::NextTab,
-                ShortcutAction::PreviousTab,
-                ShortcutAction::ShowHosts,
-            ] {
-                assert!(!map.chord(action).unwrap().belongs_to_shell_on(mac));
-            }
+        let map = ShortcutMap::default();
+        for action in ShortcutAction::ALL {
+            let chord = map.chord(action).unwrap();
+            assert_eq!(map.action_for(chord), Some(action));
+            assert_eq!(chord.check_assignable(), Ok(()), "{action:?}");
+            assert_eq!(ShortcutAction::from_id(action.id()), Some(action));
+            assert!(!map.is_changed(action));
+        }
+        // Working with tabs must be possible without leaving the terminal.
+        for action in [
+            ShortcutAction::QuickConnect,
+            ShortcutAction::CloseTab,
+            ShortcutAction::NextTab,
+            ShortcutAction::PreviousTab,
+            ShortcutAction::ShowHosts,
+        ] {
+            assert!(!map.chord(action).unwrap().belongs_to_shell());
         }
     }
 
@@ -518,27 +483,22 @@ mod tests {
             assert_eq!(KeyChord::parse(text), None, "{text}");
         }
         let chord = KeyChord::parse("Mod+Alt+K").unwrap();
-        assert_eq!(chord.display_on(false), "Ctrl+Alt+K");
-        assert_eq!(chord.display_on(true), "Cmd+Option+K");
+        assert_eq!(chord.display(), "Ctrl+Alt+K");
     }
 
     #[test]
     fn the_shell_keeps_its_own_keys() {
-        let on = |text, mac| KeyChord::parse(text).unwrap().belongs_to_shell_on(mac);
-        assert!(on("Mod+K", false), "Ctrl+K kills the line");
-        assert!(on("Alt+B", false));
-        assert!(on("F10", false));
-        assert!(!on("Mod+Shift+K", false));
-        assert!(!on("Mod+Tab", false));
-
-        assert!(!on("Mod+K", true), "Cmd+K is not sent to the shell");
-        assert!(on("Mod2+K", true));
-        assert!(on("Alt+B", true));
+        let on = |text| KeyChord::parse(text).unwrap().belongs_to_shell();
+        assert!(on("Mod+K"), "Ctrl+K kills the line");
+        assert!(on("Alt+B"));
+        assert!(on("F10"));
+        assert!(!on("Mod+Shift+K"));
+        assert!(!on("Mod+Tab"));
     }
 
     #[test]
     fn assigning_reports_conflicts_and_reserved_chords() {
-        let mut map = ShortcutMap::defaults_on(false);
+        let mut map = ShortcutMap::default();
         let parse = |text| KeyChord::parse(text).unwrap();
         assert_eq!(
             map.assign(ShortcutAction::Search, parse("Mod+N")),
@@ -567,7 +527,7 @@ mod tests {
     #[test]
     fn stored_overrides_can_swap_chords_and_ignore_bad_entries() {
         let stored = overrides(&[("search", "Mod+N"), ("new_server", "Mod+K")]);
-        let map = ShortcutMap::defaults_on(false).with_overrides(&stored);
+        let map = ShortcutMap::default().with_overrides(&stored);
         assert_eq!(map.overrides(), stored);
 
         let bad = overrides(&[
@@ -575,7 +535,7 @@ mod tests {
             ("close_tab", "nonsense"),
             ("from_the_future", "Mod+J"),
         ]);
-        let map = ShortcutMap::defaults_on(false).with_overrides(&bad);
-        assert_eq!(map, ShortcutMap::defaults_on(false));
+        let map = ShortcutMap::default().with_overrides(&bad);
+        assert_eq!(map, ShortcutMap::default());
     }
 }
