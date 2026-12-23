@@ -173,3 +173,5 @@ See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
 
 Created by [baxtiyorov.dev](https://baxtiyorov.dev).
+
+[![As seen on Open Source Alternatives](https://www.opensourcealternatives.to/badge-osa.svg)](https://www.opensourcealternatives.to)
