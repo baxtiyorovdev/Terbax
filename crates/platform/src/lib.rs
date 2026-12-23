@@ -1,4 +1,4 @@
-//! Platform abstraction layer for Desktop (Windows, macOS, Linux) and Android.
+//! Platform abstraction layer for Desktop (Windows, Linux) and Android.
 //!
 //! All OS-specific concerns (data directories, system keychain / secure enclave,
 //! clipboard access, runtime target metadata) live behind traits here so core
@@ -28,8 +28,6 @@ pub use secret_store::{
 pub use secret_store::AndroidKeystoreStore;
 #[cfg(target_os = "linux")]
 pub use secret_store::LinuxSecretServiceStore;
-#[cfg(target_os = "macos")]
-pub use secret_store::MacOsKeychainStore;
 #[cfg(target_os = "windows")]
 pub use secret_store::WindowsCredentialManagerStore;
 
@@ -85,8 +83,6 @@ pub enum PlatformError {
 pub enum PlatformKind {
     /// Desktop Windows (`windows`).
     DesktopWindows,
-    /// Desktop macOS (`macos`).
-    DesktopMacOs,
     /// Desktop Linux (`linux`).
     DesktopLinux,
     /// Mobile Android (`android`).
@@ -101,8 +97,6 @@ impl PlatformKind {
     pub const fn current() -> Self {
         if cfg!(target_os = "windows") {
             Self::DesktopWindows
-        } else if cfg!(target_os = "macos") {
-            Self::DesktopMacOs
         } else if cfg!(target_os = "linux") {
             Self::DesktopLinux
         } else if cfg!(target_os = "android") {
@@ -117,7 +111,6 @@ impl PlatformKind {
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::DesktopWindows => "Windows Desktop",
-            Self::DesktopMacOs => "macOS Desktop",
             Self::DesktopLinux => "Linux Desktop",
             Self::Android => "Android",
             Self::Other => "Unknown Platform",
@@ -158,11 +151,11 @@ pub trait ClipboardService: Send + Sync {
 }
 
 /// Desktop OS clipboard adapter backed by `arboard`.
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DesktopClipboard;
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 impl ClipboardService for DesktopClipboard {
     fn read_text(&self) -> Result<Option<String>, PlatformError> {
         let mut clipboard =
@@ -242,20 +235,6 @@ impl PlatformPaths for DesktopPlatformPaths {
                 config_dir: roaming.join(app_id).join("config"),
                 data_dir: local.join(app_id).join("data"),
                 cache_dir: local.join(app_id).join("cache"),
-            })
-        } else if cfg!(target_os = "macos") {
-            let home = env::var_os("HOME")
-                .map(PathBuf::from)
-                .ok_or(PlatformError::DirectoryUnavailable("HOME"))?;
-            let app_support = home
-                .join("Library")
-                .join("Application Support")
-                .join(app_id);
-
-            Ok(AppDirectories {
-                config_dir: app_support.join("config"),
-                data_dir: app_support.join("data"),
-                cache_dir: home.join("Library").join("Caches").join(app_id),
             })
         } else {
             let home = env::var_os("HOME")

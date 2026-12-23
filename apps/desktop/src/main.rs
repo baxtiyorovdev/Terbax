@@ -119,7 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )));
 
     let window = MainWindow::new()?;
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(unix)]
     {
         // Match `terbax.desktop` / `StartupWMClass=terbax` so Wayland and X11
         // docks/taskbars resolve the Terbax application icon reliably.
@@ -2448,22 +2448,16 @@ fn build_import_key_file_dialog(mode: i32, current_path: &str) -> rfd::AsyncFile
     }
 
     // Private SSH keys commonly have no file extension (e.g. `id_ed25519`, `id_rsa`), so keep
-    // mode 0 unfiltered. On macOS, `rfd` merges filters into a flat allowed-types list where `*`
-    // is not a wildcard, so only attach extension filters on non-macOS targets.
-    #[cfg(not(target_os = "macos"))]
-    {
-        dialog = match mode {
-            1 => dialog
-                .add_filter("SSH Public Keys (*.pub)", &["pub"])
-                .add_filter("All Files", &["*"]),
-            2 => dialog
-                .add_filter("Terbax Key Backups (*.tbxkey)", &["tbxkey"])
-                .add_filter("All Files", &["*"]),
-            _ => dialog,
-        };
+    // mode 0 unfiltered.
+    match mode {
+        1 => dialog
+            .add_filter("SSH Public Keys (*.pub)", &["pub"])
+            .add_filter("All Files", &["*"]),
+        2 => dialog
+            .add_filter("Terbax Key Backups (*.tbxkey)", &["tbxkey"])
+            .add_filter("All Files", &["*"]),
+        _ => dialog,
     }
-
-    dialog
 }
 
 /// Writes a new file. An existing one is never replaced: the path is typed by hand, and

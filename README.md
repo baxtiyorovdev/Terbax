@@ -24,12 +24,11 @@ Get the file for your system from the [**latest release**](https://github.com/ba
 | System | Requires | Choose the file ending in |
 | --- | --- | --- |
 | **Windows** | Windows 10 or 11 | `windows-x64.msi`, or `windows-arm64.msi` on ARM. Portable: `.zip` |
-| **macOS** | macOS 12+ | `macos-arm64.dmg` for Apple silicon, `macos-x64.dmg` for Intel |
 | **Ubuntu, Debian** | glibc 2.35+ | `linux-amd64.deb` or `linux-arm64.deb` |
 | **Other Linux** | glibc 2.35+ | `linux-x64.AppImage` or `linux-arm64.AppImage`. Also `.tar.gz` |
 | **Android** | Android 8.0+ | `android.apk` |
 
-On Windows, macOS and Linux, Terbax looks for a new version when it starts and offers to install
+On Windows and Linux, Terbax looks for a new version when it starts and offers to install
 it. You can also check in **Settings → About**.
 
 ### First launch
@@ -39,17 +38,6 @@ it. You can also check in **Settings → About**.
 
 The installer is signed with the project's own certificate, which Windows does not know yet.
 Choose **More info**, then **Run anyway**.
-</details>
-
-<details>
-<summary><b>macOS</b>: the app is blocked</summary>
-
-Terbax is not notarised by Apple. After moving it to Applications, open
-**System Settings → Privacy & Security** and choose **Open Anyway**, or run:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/Terbax.app
-```
 </details>
 
 <details>
@@ -110,8 +98,8 @@ new versions install from the app. See the [Android guide](docs/MOBILE.md).
 
 ## Security
 
-- **Private keys never go into the database.** They are kept in Windows Credential Manager, the macOS
-  Keychain, Secret Service on Linux, or Android Keystore.
+- **Private keys never go into the database.** They are kept in Windows Credential Manager,
+  Secret Service on Linux, or Android Keystore.
 - **There is no plaintext fallback.** Without a system store, Terbax asks you to create a vault encrypted with
   XChaCha20-Poly1305 and Argon2id.
 - **Server keys are checked.** You see the fingerprint on first connection, and a changed key blocks it.
@@ -127,7 +115,6 @@ You need [Rust](https://rustup.rs/) 1.95 or later and the system tools for your 
 | System | Install |
 | --- | --- |
 | Windows | Visual Studio Build Tools with *Desktop development with C++* |
-| macOS | `xcode-select --install` |
 | Debian, Ubuntu | `sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libfontconfig1-dev libgl-dev` |
 
 ```sh
@@ -187,3 +174,5 @@ See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
 
 Created by [baxtiyorov.dev](https://baxtiyorov.dev).
+
+[![As seen on Open Source Alternatives](https://www.opensourcealternatives.to/badge-osa.svg)](https://www.opensourcealternatives.to)

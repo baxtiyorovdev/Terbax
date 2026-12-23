@@ -54,9 +54,9 @@ This roadmap outlines the phased evolution of Terbax from its Rust + Slint works
 
 ## Phase 6 — Polish, Packaging & Security Hardening
 
-- [x] Native desktop installers/packages and code signing (Windows MSI/ZIP + Authenticode, macOS DMG/tar.gz, Linux AppImage/deb/tar.gz + GPG).
+- [x] Native desktop installers/packages and code signing (Windows MSI/ZIP + Authenticode, Linux AppImage/deb/tar.gz + GPG).
 - [x] Keyboard shortcuts for the desktop app, customizable in Settings → Shortcuts and included in backups.
 - [x] Accessibility of the desktop app: full keyboard control with a visible focus, names and roles for screen readers, and text contrast of at least 4.5:1.
 - [x] Internal security review of vault handling, known-host validation, and memory zeroization ([SECURITY.md](SECURITY.md)).
 - [ ] Independent security review.
-- [ ] Accessibility check with real screen readers (NVDA, VoiceOver, Orca), and accessibility of the Android app.
+- [ ] Accessibility check with real screen readers (NVDA, Orca), and accessibility of the Android app.

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Generates a self-signed Windows Authenticode code-signing certificate (.pfx + .cer)
-# using OpenSSL on Linux or macOS.
+# using OpenSSL on Linux.
 
 SUBJECT="${TERBAX_WIN_CERT_SUBJECT:-/CN=Terbax/O=Terbax/C=US}"
 VALID_DAYS="${TERBAX_WIN_CERT_DAYS:-1095}"

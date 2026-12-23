@@ -24,12 +24,11 @@
 | Система | Требования | Файл, имя которого заканчивается на |
 | --- | --- | --- |
 | **Windows** | Windows 10 или 11 | `windows-x64.msi`, для ARM `windows-arm64.msi`. Без установки: `.zip` |
-| **macOS** | macOS 12+ | `macos-arm64.dmg` для Apple silicon, `macos-x64.dmg` для Intel |
 | **Ubuntu, Debian** | glibc 2.35+ | `linux-amd64.deb` или `linux-arm64.deb` |
 | **Другой Linux** | glibc 2.35+ | `linux-x64.AppImage` или `linux-arm64.AppImage`. Есть и `.tar.gz` |
 | **Android** | Android 8.0+ | `android.apk` |
 
-На Windows, macOS и Linux Terbax при запуске ищет новую версию и предлагает её установить.
+На Windows и Linux Terbax при запуске ищет новую версию и предлагает её установить.
 Проверить можно и вручную: **Settings → About**.
 
 ### Первый запуск
@@ -39,17 +38,6 @@
 
 Установщик подписан собственным сертификатом проекта, Windows его пока не знает.
 Нажмите **Подробнее**, затем **Выполнить в любом случае**.
-</details>
-
-<details>
-<summary><b>macOS</b>: приложение заблокировано</summary>
-
-Terbax не проходил нотаризацию Apple. Перенесите его в «Программы», затем откройте
-**Системные настройки → Конфиденциальность и безопасность** и нажмите **Всё равно открыть** или выполните:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/Terbax.app
-```
 </details>
 
 <details>
@@ -110,8 +98,8 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 
 ## Безопасность
 
-- **Приватные ключи не попадают в базу данных.** Они лежат в Диспетчере учётных данных Windows, Связке ключей
-  macOS, Secret Service в Linux или Android Keystore.
+- **Приватные ключи не попадают в базу данных.** Они лежат в Диспетчере учётных данных Windows,
+  Secret Service в Linux или Android Keystore.
 - **Открытым текстом секреты не сохраняются.** Если системного хранилища нет, Terbax просит создать своё,
   зашифрованное XChaCha20-Poly1305 с Argon2id.
 - **Ключи серверов проверяются.** При первом подключении виден отпечаток, а изменившийся ключ блокирует соединение.
@@ -127,7 +115,6 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 | Система | Что установить |
 | --- | --- |
 | Windows | Visual Studio Build Tools с компонентом *Desktop development with C++* |
-| macOS | `xcode-select --install` |
 | Debian, Ubuntu | `sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libfontconfig1-dev libgl-dev` |
 
 ```sh
