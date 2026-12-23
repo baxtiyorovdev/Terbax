@@ -12,12 +12,14 @@ export component ConfirmationDialog inherits Modal {
     callback cancelled();
 
     max-dialog-width: 420px;
+    focus-content: true;
     closed => {
         root.cancelled();
     }
 
     Text {
         text: root.message;
+        accessible-live-region: assertive;
         color: Theme.text-secondary;
         font-size: Theme.font-md;
         wrap: word-wrap;
@@ -30,6 +32,8 @@ export component ConfirmationDialog inherits Modal {
 
         AppButton {
             label: root.cancel-label;
+            // The safe choice, so that a stray Enter destroys nothing.
+            autofocus: root.open;
             variant: "secondary";
             touch-friendly: root.compact;
             clicked => {

@@ -3,6 +3,7 @@ import { IconButton } from "icon_button.slint";
 import { Icon } from "icon.slint";
 
 // Lightweight modal overlay container with header, body slot (@children), and mobile adaptation.
+// While open it keeps the keyboard focus inside and closes on Escape.
 export component Modal inherits Rectangle {
     in property <bool> open: false;
     in property <string> title: "";
@@ -10,7 +11,15 @@ export component Modal inherits Rectangle {
     in property <length> max-dialog-width: 480px;
     in property <bool> compact: false;
     in property <string> icon: "";
+    // Set when a control inside uses `autofocus`; otherwise the dialog itself is focused.
+    in property <bool> focus-content: false;
     callback closed();
+
+    changed open => {
+        if root.open && !root.focus-content {
+            scope.focus();
+        }
+    }
 
     visible: root.open;
     background: Theme.bg-overlay;
@@ -22,7 +31,10 @@ export component Modal inherits Rectangle {
         }
     }
 
-    Rectangle {
+    card := Rectangle {
+        accessible-role: groupbox;
+        accessible-label: root.title;
+        accessible-description: root.subtitle;
         width: root.compact ? Math.max(280px, root.width - 24px) : Math.min(root.max-dialog-width, root.width - 48px);
         height: Math.min(card-layout.preferred-height, root.height - 24px);
         x: (root.width - self.width) / 2;
@@ -36,79 +48,113 @@ export component Modal inherits Rectangle {
         drop-shadow-color: Theme.shadow-modal;
 
         // Absorb clicks inside the dialog surface
-        TouchArea {}
+        TouchArea {
+            clicked => { scope.focus(); }
+        }
 
-        card-layout := VerticalLayout {
-            spacing: 0px;
+        scope := FocusScope {
+            enabled: root.open;
+            focus-on-click: false;
 
-            // Modal header
-            HorizontalLayout {
-                padding-left: 20px;
-                padding-right: 16px;
-                padding-top: 18px;
-                padding-bottom: 18px;
-                spacing: 12px;
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.closed();
+                    return accept;
+                }
+                // Shift+Tab on the first stop would leave the dialog.
+                if event.text == Key.Backtab && self.has-focus {
+                    return accept;
+                }
+                reject
+            }
 
-                if root.icon != "" : Rectangle {
-                    width: 34px;
-                    height: 34px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: Theme.radius-md;
-                    background: Theme.accent;
+            card-layout := VerticalLayout {
+                spacing: 0px;
 
-                    Icon {
-                        x: 9px;
-                        y: 9px;
-                        name: root.icon;
-                        size: 16px;
-                        stroke: 2;
-                        color: Theme.text-on-accent;
+                // Modal header
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 16px;
+                    padding-top: 18px;
+                    padding-bottom: 18px;
+                    spacing: 12px;
+
+                    if root.icon != "" : Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: Theme.radius-md;
+                        background: Theme.accent;
+
+                        Icon {
+                            x: 9px;
+                            y: 9px;
+                            name: root.icon;
+                            size: 16px;
+                            stroke: 2;
+                            color: Theme.text-on-accent;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        alignment: center;
+
+                        Text {
+                            text: root.title;
+                            color: Theme.text-primary;
+                            font-size: 17px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+
+                        if root.subtitle != "" : Text {
+                            text: root.subtitle;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            overflow: elide;
+                        }
+                    }
+
+                    IconButton {
+                        icon: "close";
+                        y: (parent.height - self.height) / 2;
+                        subtle: true;
+                        touch-friendly: root.compact;
+                        clicked => {
+                            root.closed();
+                        }
                     }
                 }
 
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border-subtle;
+                }
+
+                // Body slot
                 VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    alignment: center;
+                    padding: 20px;
+                    spacing: 14px;
 
-                    Text {
-                        text: root.title;
-                        color: Theme.text-primary;
-                        font-size: 17px;
-                        font-weight: 600;
-                        overflow: elide;
-                    }
-
-                    if root.subtitle != "" : Text {
-                        text: root.subtitle;
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-sm;
-                        overflow: elide;
-                    }
+                    @children
                 }
 
-                IconButton {
-                    icon: "close";
-                    y: (parent.height - self.height) / 2;
-                    subtle: true;
-                    touch-friendly: root.compact;
-                    clicked => {
-                        root.closed();
+                // Tab after the last control starts over instead of leaving the dialog.
+                Rectangle {
+                    height: 0px;
+
+                    FocusScope {
+                        enabled: root.open;
+                        focus-on-click: false;
+                        changed has-focus => {
+                            if self.has-focus {
+                                scope.focus();
+                            }
+                        }
                     }
                 }
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.border-subtle;
-            }
-
-            // Body slot
-            VerticalLayout {
-                padding: 20px;
-                spacing: 14px;
-
-                @children
             }
         }
     }

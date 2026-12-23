@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea, FocusRequest } from "click_area.slint";
 import { Icon } from "icon.slint";
 
 // Search field with magnifier icon, clear control and optional keyboard shortcut chip.
@@ -10,6 +11,29 @@ export component SearchInput inherits Rectangle {
     in property <bool> tall: false;
     callback edited(string);
     callback cleared();
+    // Enter or Down: continue in the results.
+    callback leave-to-results();
+
+    // The app-wide search, which the search shortcut focuses.
+    in property <bool> global: false;
+    property <bool> focus-wanted: root.global && FocusRequest.search;
+    changed focus-wanted => { root.take-focus(); }
+    init => { root.take-focus(); }
+    function take-focus() {
+        if root.focus-wanted {
+            FocusRequest.search = false;
+            search-field.focus();
+            search-field.select-all();
+        }
+    }
+
+    forward-focus: search-field;
+
+    function clear() {
+        root.query = "";
+        root.edited("");
+        root.cleared();
+    }
 
     height: root.touch-friendly ? Theme.touch-target-min : (root.tall ? Theme.control-height-lg : Theme.control-height-md);
     border-radius: Theme.radius-md;
@@ -39,6 +63,7 @@ export component SearchInput inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 text: root.placeholder;
+                accessible-role: none;
                 color: Theme.text-secondary;
                 font-size: Theme.font-md;
                 vertical-alignment: center;
@@ -56,6 +81,20 @@ export component SearchInput inherits Rectangle {
                 font-size: Theme.font-md;
                 vertical-alignment: center;
                 single-line: true;
+                accessible-label: root.global ? "Search" : root.placeholder;
+                accessible-placeholder-text: root.placeholder;
+                accepted => { root.leave-to-results(); }
+                key-pressed(event) => {
+                    if event.text == Key.DownArrow {
+                        root.leave-to-results();
+                        return accept;
+                    }
+                    if event.text == Key.Escape && root.query != "" {
+                        root.clear();
+                        return accept;
+                    }
+                    reject
+                }
                 edited => {
                     root.edited(self.text);
                 }
@@ -69,13 +108,10 @@ export component SearchInput inherits Rectangle {
             border-radius: Theme.radius-xs;
             background: clear-touch.has-hover ? Theme.bg-hover : transparent;
 
-            clear-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.query = "";
-                    root.edited("");
-                    root.cleared();
-                }
+            clear-touch := ClickArea {
+                label: "Clear search";
+                ring-radius: Theme.radius-xs;
+                clicked => { root.clear(); }
             }
 
             Icon {

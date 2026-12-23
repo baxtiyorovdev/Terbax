@@ -1,9 +1,17 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "click_area.slint";
 import { Icon } from "icon.slint";
 
 // Square icon button for toolbars, headers, cards (34px desktop, 40px touch).
 // `icon` takes an icon-set name; `glyph` remains as a text fallback.
 export component IconButton inherits Rectangle {
+    // Name for screen readers. Set it when the icon alone does not say what is affected.
+    in property <string> label: root.icon == "close" ? "Close"
+        : root.icon == "trash" ? "Delete"
+        : root.icon == "edit" ? "Edit"
+        : root.icon == "copy" ? "Copy"
+        : root.icon == "refresh" ? "Refresh"
+        : root.icon;
     in property <string> glyph: "";
     in property <string> icon: "";
     in property <bool> active: false;
@@ -32,7 +40,10 @@ export component IconButton inherits Rectangle {
         : touch.has-hover ? Theme.bg-hover
         : (root.subtle ? transparent : Theme.bg-surface);
 
-    touch := TouchArea {
+    forward-focus: touch;
+
+    touch := ClickArea {
+        label: root.label;
         enabled: !root.disabled;
         mouse-cursor: root.disabled ? default : pointer;
         clicked => {
@@ -51,6 +62,7 @@ export component IconButton inherits Rectangle {
 
     if root.icon == "" : Text {
         text: root.glyph;
+        accessible-role: none;
         color: root.fg;
         font-size: Theme.font-sm;
         font-weight: 700;

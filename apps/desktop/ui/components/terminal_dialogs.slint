@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "click_area.slint";
 import { SshKeyItem } from "../models.slint";
 import { Modal } from "modal.slint";
 import { AppButton } from "button.slint";
@@ -41,6 +42,7 @@ export component ConnectSshDialog inherits Modal {
     subtitle: root.sftp-mode ? "Open SFTP without saving a host" : "Connect without saving a host";
     icon: root.sftp-mode ? "sftp" : "bolt";
     max-dialog-width: 500px;
+    focus-content: true;
 
     HorizontalLayout {
         spacing: 10px;
@@ -48,6 +50,7 @@ export component ConnectSshDialog inherits Modal {
         AppTextInput {
             horizontal-stretch: 3;
             label: "Hostname";
+            autofocus: root.open;
             text <=> root.hostname;
             placeholder: "10.0.0.15 or server.example.com";
             monospace: true;
@@ -159,8 +162,11 @@ export component ConnectSshDialog inherits Modal {
             border-width: 1px;
             border-color: root.selected-key-id == key.id ? Theme.accent-border : (key-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
 
-            key-touch := TouchArea {
-                mouse-cursor: pointer;
+            key-touch := ClickArea {
+                accessible-role: radio-button;
+                accessible-checkable: true;
+                accessible-checked: root.selected-key-id == key.id;
+                label: key.name + ", " + key.algorithm;
                 clicked => { root.selected-key-id = key.id; }
             }
 

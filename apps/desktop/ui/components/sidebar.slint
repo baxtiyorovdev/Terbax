@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "click_area.slint";
 import { ActiveSessionItem } from "../models.slint";
 import { Icon, LogoMark, LogoLockup } from "icon.slint";
 
@@ -17,8 +18,11 @@ component SidebarItem inherits Rectangle {
     border-radius: Theme.radius-md;
     background: root.active ? Theme.bg-elevated : (touch.has-hover ? Theme.bg-sidebar-hover : transparent);
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
+    touch := ClickArea {
+        accessible-role: list-item;
+        accessible-item-selectable: true;
+        accessible-item-selected: root.active;
+        label: root.count >= 0 ? root.label + ", " + root.count : root.label;
         clicked => {
             root.activated();
         }
@@ -39,6 +43,7 @@ component SidebarItem inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             text: root.label;
+            accessible-role: none;
             color: root.active ? Theme.text-primary : Theme.text-secondary;
             font-size: Theme.font-md;
             font-weight: 500;
@@ -61,6 +66,7 @@ component SidebarItem inherits Rectangle {
 
                 Text {
                     text: root.count;
+                    accessible-role: none;
                     color: Theme.text-secondary;
                     font-size: Theme.font-2xs;
                     horizontal-alignment: center;
@@ -105,6 +111,8 @@ export component Sidebar inherits Rectangle {
     callback open-session(int);
     callback vault-clicked();
 
+    accessible-role: navigation;
+    accessible-label: "Main navigation";
     width: root.compact-rail ? 64px : Theme.sidebar-width;
     background: Theme.bg-sidebar;
 
@@ -282,8 +290,8 @@ export component Sidebar inherits Rectangle {
                 border-radius: Theme.radius-md;
                 background: session-touch.has-hover ? Theme.bg-sidebar-hover : transparent;
 
-                session-touch := TouchArea {
-                    mouse-cursor: pointer;
+                session-touch := ClickArea {
+                    label: "Open session " + session.title + (session.status == 1 ? ", connected" : session.status == 2 ? ", connecting" : session.status == 3 ? ", error" : ", disconnected");
                     clicked => {
                         root.open-session(session.tab-index);
                     }
@@ -333,8 +341,9 @@ export component Sidebar inherits Rectangle {
             border-width: 1px;
             border-color: Theme.border-subtle;
 
-            vault-touch := TouchArea {
-                mouse-cursor: pointer;
+            vault-touch := ClickArea {
+                label: "Local vault, " + root.vault-label;
+                ring-radius: 10px;
                 clicked => {
                     root.vault-clicked();
                 }
@@ -401,8 +410,10 @@ component MobileTab inherits Rectangle {
     in property <bool> active;
     callback activated();
 
-    TouchArea {
-        mouse-cursor: pointer;
+    ClickArea {
+        accessible-role: tab;
+        accessible-item-selected: root.active;
+        label: root.label;
         clicked => {
             root.activated();
         }
@@ -427,6 +438,7 @@ component MobileTab inherits Rectangle {
 
         Text {
             text: root.label;
+            accessible-role: none;
             color: root.active ? Theme.accent-text : Theme.text-secondary;
             font-size: 10px;
             font-weight: 500;

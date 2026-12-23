@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "click_area.slint";
 import { Icon } from "icon.slint";
 
 // Shared building blocks from Brand 03 — Components.
@@ -178,9 +179,12 @@ export component CountBadge inherits Text {
 
 // Toggle switch: 34x20 pill, yellow when on with dark knob.
 export component Toggle inherits Rectangle {
+    in property <string> label;
     in-out property <bool> checked: false;
     in property <bool> enabled: true;
     callback toggled(bool);
+
+    forward-focus: toggle-touch;
 
     width: 34px;
     height: 20px;
@@ -198,9 +202,14 @@ export component Toggle inherits Rectangle {
         animate x { duration: 120ms; easing: ease-out; }
     }
 
-    TouchArea {
+    toggle-touch := ClickArea {
+        accessible-role: switch;
+        accessible-checkable: true;
+        accessible-checked: root.checked;
+        label: root.label;
         enabled: root.enabled;
-        mouse-cursor: pointer;
+        ring-radius: 10px;
+        ring-gap: 3px;
         clicked => {
             root.checked = !root.checked;
             root.toggled(root.checked);
@@ -218,6 +227,7 @@ export component ToggleLabel inherits HorizontalLayout {
 
     Toggle {
         y: (parent.height - self.height) / 2;
+        label: root.label;
         checked <=> root.checked;
         toggled(v) => { root.toggled(v); }
     }
@@ -288,6 +298,42 @@ export component Segmented inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border-subtle;
 
+    function choose(index: int) {
+        if index >= 0 && index < root.options.length && index != root.selected {
+            root.selected = index;
+            root.changed(index);
+        }
+    }
+
+    // One Tab stop for the group; the arrow keys choose.
+    forward-focus: group-focus;
+    accessible-role: radio-group;
+
+    group-focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow || event.text == Key.UpArrow {
+                root.choose(root.selected - 1);
+                return accept;
+            }
+            if event.text == Key.RightArrow || event.text == Key.DownArrow {
+                root.choose(root.selected + 1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    if group-focus.has-focus : Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: Theme.radius-md + 3px;
+        border-width: 2px;
+        border-color: Theme.border-focus;
+    }
+
     HorizontalLayout {
         padding: 3px;
         spacing: 2px;
@@ -298,8 +344,12 @@ export component Segmented inherits Rectangle {
             border-radius: Theme.radius-sm;
             background: i == root.selected ? (root.accent ? Theme.accent : Theme.bg-segmented-active) : (seg-touch.has-hover ? Theme.bg-segmented-hover : transparent);
 
-            seg-touch := TouchArea {
-                mouse-cursor: pointer;
+            seg-touch := ClickArea {
+                accessible-role: radio-button;
+                accessible-checkable: true;
+                accessible-checked: i == root.selected;
+                label: opt;
+                tab-stop: false;
                 clicked => {
                     root.selected = i;
                     root.changed(i);
@@ -308,6 +358,7 @@ export component Segmented inherits Rectangle {
 
             seg-text := Text {
                 text: opt;
+                accessible-role: none;
                 color: i == root.selected ? (root.accent ? Theme.text-on-accent : Theme.text-primary) : Theme.text-secondary;
                 font-size: Theme.font-sm;
                 font-weight: i == root.selected ? 600 : 400;
@@ -320,6 +371,8 @@ export component Segmented inherits Rectangle {
 
 // Select-like display box with chevron (opens a menu or cycles a value).
 export component SelectBox inherits Rectangle {
+    // What is being chosen; `text` is the current value.
+    in property <string> label;
     in property <string> text;
     in property <string> icon: "";
     in property <bool> mono: false;
@@ -332,8 +385,8 @@ export component SelectBox inherits Rectangle {
     border-width: 1px;
     border-color: select-touch.has-hover ? Theme.border-strong : Theme.border-subtle;
 
-    select-touch := TouchArea {
-        mouse-cursor: pointer;
+    select-touch := ClickArea {
+        label: root.label + ": " + root.text;
         clicked => { root.clicked(); }
     }
 
@@ -370,6 +423,7 @@ export component SelectBox inherits Rectangle {
 
 // Checkbox square (yellow when checked).
 export component CheckBox inherits Rectangle {
+    in property <string> label;
     in-out property <bool> checked: false;
     callback toggled(bool);
     width: 16px;
@@ -388,8 +442,13 @@ export component CheckBox inherits Rectangle {
         color: Theme.text-on-accent;
     }
 
-    TouchArea {
-        mouse-cursor: pointer;
+    ClickArea {
+        accessible-role: checkbox;
+        accessible-checkable: true;
+        accessible-checked: root.checked;
+        label: root.label;
+        ring-radius: Theme.radius-xs;
+        ring-gap: 3px;
         clicked => {
             root.checked = !root.checked;
             root.toggled(root.checked);
@@ -426,8 +485,12 @@ export component LinkText inherits Text {
     font-weight: 500;
     vertical-alignment: center;
 
-    link-touch := TouchArea {
-        mouse-cursor: pointer;
+    accessible-role: none;
+
+    link-touch := ClickArea {
+        label: root.text;
+        ring-radius: Theme.radius-xs;
+        ring-gap: 2px;
         clicked => { root.clicked(); }
     }
 }
@@ -506,8 +569,11 @@ export component SideListItem inherits Rectangle {
     border-radius: Theme.radius-md;
     background: root.active ? Theme.bg-elevated : (side-touch.has-hover ? Theme.bg-sidebar-hover : transparent);
 
-    side-touch := TouchArea {
-        mouse-cursor: pointer;
+    side-touch := ClickArea {
+        accessible-role: list-item;
+        accessible-item-selectable: true;
+        accessible-item-selected: root.active;
+        label: root.count == "" ? root.label : root.label + ", " + root.count;
         clicked => { root.clicked(); }
     }
 
@@ -535,6 +601,7 @@ export component SideListItem inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             text: root.label;
+            accessible-role: none;
             color: root.active ? Theme.text-primary : Theme.text-secondary;
             font-size: Theme.font-md;
             font-weight: root.active ? 600 : 400;
@@ -544,6 +611,7 @@ export component SideListItem inherits Rectangle {
 
         if root.count != "" : Text {
             text: root.count;
+            accessible-role: none;
             color: Theme.text-secondary;
             font-size: Theme.font-sm;
             vertical-alignment: center;

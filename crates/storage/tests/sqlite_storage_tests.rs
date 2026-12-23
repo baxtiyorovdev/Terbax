@@ -138,6 +138,7 @@ fn host_group_key_and_settings_crud_roundtrip() {
         confirm_before_close: false,
         copy_on_select: true,
         bell_enabled: true,
+        shortcuts: [("search".to_owned(), "F3".to_owned())].into(),
     };
     db.save_settings(&custom).expect("save settings");
     assert_eq!(db.load_settings().expect("reload settings"), custom);
@@ -589,6 +590,17 @@ fn database_reopening_persists_all_entities() {
             ..AppSettings::default()
         };
         db.save_settings(&settings).expect("save settings");
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&db_path), 0o600);
+        // Databases created by older versions are fixed when opened.
+        std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(SqliteStorage::open(&db_path).unwrap());
+        assert_eq!(mode(&db_path), 0o600);
     }
 
     // Reopen from disk and verify everything persisted.

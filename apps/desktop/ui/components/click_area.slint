@@ -1,0 +1,143 @@
+import { Theme } from "../theme.slint";
+
+// Where the keyboard focus should go next. A page that is only being created cannot be
+// addressed directly, so the request waits here until its target exists.
+export global FocusRequest {
+    in-out property <bool> search: false;
+    in-out property <bool> host-list: false;
+}
+
+// Tab stop of a control: Enter or Space activates it and a ring shows the focus.
+// Mouse clicks do not move the focus, so toolbar buttons never take it from the terminal.
+export component FocusArea inherits FocusScope {
+    in property <length> ring-radius: Theme.radius-md;
+    // Distance between the control and the ring; 0 keeps it inside clipped rows.
+    in property <length> ring-gap: 0px;
+    in property <color> ring-color: Theme.border-focus;
+    callback activated();
+
+    focus-on-click: false;
+
+    key-pressed(event) => {
+        if (event.text == "\n" || event.text == " ")
+            && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+            if !event.repeat {
+                root.activated();
+            }
+            return accept;
+        }
+        reject
+    }
+
+    if root.has-focus : Rectangle {
+        x: -root.ring-gap;
+        y: -root.ring-gap;
+        width: root.width + 2 * root.ring-gap;
+        height: root.height + 2 * root.ring-gap;
+        border-radius: root.ring-radius + root.ring-gap;
+        border-width: 2px;
+        border-color: root.ring-color;
+    }
+}
+
+// Clickable surface that also works from the keyboard and with screen readers.
+// Use it instead of TouchArea for anything the user can activate.
+export component ClickArea inherits TouchArea {
+    // Name announced by screen readers.
+    in property <string> label;
+    // Whether Tab stops here. Off for rows of lists with their own arrow key handling.
+    in property <bool> tab-stop: true;
+    in property <length> ring-radius: Theme.radius-md;
+    in property <length> ring-gap: 0px;
+    in property <color> ring-color: Theme.border-focus;
+    out property <bool> has-focus: focus-area.has-focus;
+
+    mouse-cursor: pointer;
+    forward-focus: focus-area;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    focus-area := FocusArea {
+        enabled: root.enabled && root.tab-stop;
+        ring-radius: root.ring-radius;
+        ring-gap: root.ring-gap;
+        ring-color: root.ring-color;
+        activated => { root.clicked(); }
+    }
+}
+
+// Keyboard control of a list: one Tab stop, arrows move the selection, Enter opens it.
+// Place it over the rows; it draws the focus ring and lets the mouse through.
+export component ListFocus inherits FocusScope {
+    in property <string> label;
+    in property <int> count;
+    // Selected row, or -1.
+    in property <int> current: -1;
+    // Read out when the selection moves.
+    in property <string> current-label: "";
+    in property <bool> show-ring: true;
+    in property <length> ring-radius: Theme.radius-xl;
+    callback go-to(int);
+    callback activated();
+    callback other-key(KeyEvent) -> EventResult;
+
+    focus-on-click: false;
+    accessible-role: list;
+    accessible-label: root.current-label == "" ? root.label : root.label + ", " + root.current-label;
+
+    function step(index: int) {
+        if root.count > 0 {
+            root.go-to(clamp(index, 0, root.count - 1));
+        }
+    }
+
+    key-pressed(event) => {
+        if event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
+            return reject;
+        }
+        if event.text == Key.DownArrow {
+            root.step(root.current + 1);
+            return accept;
+        }
+        if event.text == Key.UpArrow {
+            root.step(root.current - 1);
+            return accept;
+        }
+        if event.text == Key.PageDown {
+            root.step(root.current + 10);
+            return accept;
+        }
+        if event.text == Key.PageUp {
+            root.step(root.current - 10);
+            return accept;
+        }
+        if event.text == Key.Home {
+            root.step(0);
+            return accept;
+        }
+        if event.text == Key.End {
+            root.step(root.count - 1);
+            return accept;
+        }
+        if event.text == Key.Return {
+            if root.current >= 0 && !event.repeat {
+                root.activated();
+            }
+            return accept;
+        }
+        return root.other-key(event);
+    }
+
+    if root.has-focus && root.show-ring : Rectangle {
+        border-radius: root.ring-radius;
+        border-width: 2px;
+        border-color: Theme.border-focus;
+    }
+}

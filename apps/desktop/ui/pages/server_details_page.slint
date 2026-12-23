@@ -70,6 +70,7 @@ export component ServerDetailsPage inherits Flickable {
 
                 IconButton {
                     icon: "star";
+                label: root.host.favorite ? "Remove from favorites" : "Add to favorites";
                     accent-icon: root.host.favorite;
                     active: root.host.favorite;
                     touch-friendly: root.compact;

@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "../components/click_area.slint";
 import { HostItem, GroupItem, ActiveSessionItem, SshKeyItem } from "../models.slint";
 import { AppButton } from "../components/button.slint";
 import { Icon } from "../components/icon.slint";
@@ -19,7 +20,9 @@ component StatCard inherits Card {
     preferred-width: 10px;
     background: stat-touch.has-hover ? Theme.bg-row-hover : Theme.bg-surface;
 
-    stat-touch := TouchArea {
+    stat-touch := ClickArea {
+        label: root.label + ": " + root.value + ", " + root.caption-accent + root.caption;
+        ring-radius: Theme.radius-xl;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -81,6 +84,7 @@ component StatCard inherits Card {
 }
 
 component SmallConnectButton inherits Rectangle {
+    in property <string> host;
     callback clicked();
     width: 72px;
     height: 28px;
@@ -89,7 +93,8 @@ component SmallConnectButton inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border-subtle;
 
-    btn-touch := TouchArea {
+    btn-touch := ClickArea {
+        label: "Connect to " + root.host;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -191,7 +196,8 @@ component RecentCard inherits Card {
 
                 Divider { y: 0px; }
 
-                row-touch := TouchArea {
+                row-touch := ClickArea {
+                    label: "Details of " + host.name;
                     mouse-cursor: pointer;
                     clicked => { root.inspect-host(host.id); }
                     double-clicked => { root.connect-host(host.id); }
@@ -250,6 +256,7 @@ component RecentCard inherits Card {
                         }
 
                         if host.status != 1 && host.status != 2 : SmallConnectButton {
+                            host: host.name;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.connect-host(host.id); }
                         }
@@ -314,7 +321,9 @@ component FavoritesCard inherits Card {
                 border-width: 1px;
                 border-color: Theme.border-subtle;
 
-                fav-touch := TouchArea {
+                fav-touch := ClickArea {
+                    label: "Connect to " + fav.name;
+                    ring-radius: Theme.radius-lg;
                     mouse-cursor: pointer;
                     clicked => { root.connect-host(fav.id); }
                 }
@@ -333,7 +342,9 @@ component FavoritesCard inherits Card {
                             filled: true;
                             color: Theme.star-active;
                         }
-                        TouchArea {
+                        ClickArea {
+                            label: "Remove " + fav.name + " from favorites";
+                            ring-radius: Theme.radius-xs;
                             mouse-cursor: pointer;
                             clicked => { root.toggle-favorite(fav.id); }
                         }
@@ -416,7 +427,8 @@ component SessionsCard inherits Card {
                 border-width: 1px;
                 border-color: Theme.border-subtle;
 
-                sess-touch := TouchArea {
+                sess-touch := ClickArea {
+                    label: "Open session " + sess.title;
                     mouse-cursor: pointer;
                     clicked => { root.focus-session(sess.tab-index); }
                 }
@@ -616,7 +628,8 @@ export component DashboardPage inherits Flickable {
                     border-width: 1px;
                     border-color: qc-touch.has-hover ? Theme.border-strong : Theme.border-subtle;
 
-                    qc-touch := TouchArea {
+                    qc-touch := ClickArea {
+                        label: "Quick Connect";
                         mouse-cursor: text;
                         clicked => { root.quick-connect(); }
                     }

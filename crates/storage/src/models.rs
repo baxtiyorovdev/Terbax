@@ -1,6 +1,7 @@
 //! Domain models, query/sort parameters, and validation rules for local storage.
 
 use crate::StorageError;
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Returns the current UTC Unix timestamp in seconds.
@@ -440,6 +441,9 @@ pub struct AppSettings {
     pub copy_on_select: bool,
     /// Whether terminal bell alerts are enabled.
     pub bell_enabled: bool,
+    /// Changed keyboard shortcuts of the desktop app (action id to chord, empty for
+    /// "no shortcut"). The meaning is defined in `app-core`.
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 impl Default for AppSettings {
@@ -455,6 +459,7 @@ impl Default for AppSettings {
             confirm_before_close: true,
             copy_on_select: false,
             bell_enabled: false,
+            shortcuts: BTreeMap::new(),
         }
     }
 }

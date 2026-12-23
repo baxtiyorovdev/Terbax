@@ -1,0 +1,111 @@
+import { Theme } from "../theme.slint";
+import { AppButton } from "button.slint";
+import { ClickArea } from "click_area.slint";
+
+export struct ShortcutRow {
+    id: string,
+    label: string,
+    // Empty when the action has no shortcut.
+    keys: string,
+    changed: bool,
+}
+
+// Bridge between Settings and `shortcuts.rs`, which owns the shortcuts.
+export global ShortcutsUi {
+    in property <[ShortcutRow]> rows;
+    // Shown inside the search field.
+    in property <string> search-hint;
+    // Id of the action waiting for a key press, or "".
+    in-out property <string> recording: "";
+    // Last problem and the action it belongs to.
+    in-out property <string> error-id: "";
+    in-out property <string> error-text: "";
+    callback record(string);
+    callback cancel-recording();
+    callback clear(string);
+    callback reset(string);
+    callback reset-all();
+}
+
+export component ShortcutRowView inherits Rectangle {
+    in property <ShortcutRow> item;
+    property <bool> recording: ShortcutsUi.recording == root.item.id;
+    property <bool> failed: ShortcutsUi.error-id == root.item.id && ShortcutsUi.error-text != "";
+
+    height: row-layout.preferred-height;
+
+    Rectangle {
+        y: 0px;
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+
+    row-layout := HorizontalLayout {
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 8px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.item.label;
+                color: Theme.text-primary;
+                font-size: Theme.font-md;
+                overflow: elide;
+            }
+
+            if root.failed : Text {
+                text: ShortcutsUi.error-text;
+                color: Theme.status-error;
+                font-size: Theme.font-sm;
+                accessible-live-region: assertive;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.item.changed && !root.recording : AppButton {
+            y: (parent.height - self.height) / 2;
+            label: "Reset";
+            size: "sm";
+            variant: "ghost";
+            clicked => { ShortcutsUi.reset(root.item.id); }
+        }
+
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 170px;
+            height: 30px;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-input;
+            border-width: 1px;
+            border-color: root.recording ? Theme.border-focus
+                : key-touch.has-hover ? Theme.border-strong : Theme.border-subtle;
+
+            key-touch := ClickArea {
+                label: root.recording ? "Press the new shortcut for " + root.item.label + ". Escape cancels, Backspace removes it"
+                    : "Change shortcut for " + root.item.label + ", now " + (root.item.keys == "" ? "none" : root.item.keys);
+                clicked => {
+                    if root.recording {
+                        ShortcutsUi.cancel-recording();
+                    } else {
+                        ShortcutsUi.record(root.item.id);
+                    }
+                }
+            }
+
+            Text {
+                text: root.recording ? "Press keys…" : root.item.keys == "" ? "None" : root.item.keys;
+                accessible-role: none;
+                color: root.recording ? Theme.accent-text
+                    : root.item.keys == "" ? Theme.text-secondary : Theme.text-primary;
+                font-family: root.recording || root.item.keys == "" ? "" : Theme.font-mono;
+                font-size: Theme.font-sm;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

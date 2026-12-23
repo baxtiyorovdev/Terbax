@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { HostItem, GroupItem } from "../models.slint";
+import { ClickArea, ListFocus, FocusRequest } from "../components/click_area.slint";
 import { AppButton } from "../components/button.slint";
 import { IconButton } from "../components/icon_button.slint";
 import { Icon } from "../components/icon.slint";
@@ -20,8 +21,16 @@ component MenuItem inherits Rectangle {
     border-radius: Theme.radius-sm;
     background: item-touch.has-hover ? Theme.bg-elevated : transparent;
 
-    item-touch := TouchArea {
-        mouse-cursor: pointer;
+    in property <bool> autofocus: false;
+    init => {
+        if root.autofocus {
+            item-touch.focus();
+        }
+    }
+
+    item-touch := ClickArea {
+        label: root.label;
+        ring-radius: Theme.radius-sm;
         clicked => { root.activated(); }
     }
 
@@ -73,6 +82,7 @@ component MenuDivider inherits Rectangle {
 
 component RowButton inherits Rectangle {
     in property <string> label;
+    in property <string> accessible-name: root.label;
     in property <bool> primary: false;
     callback clicked();
 
@@ -83,12 +93,15 @@ component RowButton inherits Rectangle {
     border-width: root.primary ? 0px : 1px;
     border-color: Theme.border-subtle;
 
-    btn-touch := TouchArea {
-        mouse-cursor: pointer;
+    // The list has its own keys, so buttons in rows are no separate Tab stops.
+    btn-touch := ClickArea {
+        label: root.accessible-name;
+        tab-stop: false;
         clicked => { root.clicked(); }
     }
 
     btn-text := Text {
+        accessible-role: none;
         text: root.label;
         color: root.primary ? Theme.text-on-accent : Theme.text-primary;
         font-size: Theme.font-md;
@@ -128,6 +141,8 @@ export component ServerListPage inherits Rectangle {
     callback open-forwarding(string);
     callback connect-host(string);
     callback inspect-host(string);
+    // Selects a host without leaving the list.
+    callback select-host(string);
     callback edit-host(string);
     callback duplicate-host(string);
     callback delete-host(string);
@@ -143,6 +158,35 @@ export component ServerListPage inherits Rectangle {
     property <bool> wide: root.width >= 1120px;
 
     background: Theme.bg-base;
+
+    // Row the arrow keys start from; valid only while it still shows the selected host.
+    property <int> cursor: -1;
+    property <int> current-row: root.cursor >= 0 && root.cursor < root.hosts.length
+        && root.hosts[root.cursor].id == root.selected-host-id ? root.cursor : -1;
+
+    property <bool> focus-wanted: FocusRequest.host-list;
+    changed focus-wanted => { root.take-focus(); }
+    init => { root.take-focus(); }
+    function take-focus() {
+        if root.focus-wanted {
+            FocusRequest.host-list = false;
+            root.focus-list();
+        }
+    }
+
+    function focus-list() {
+        list-focus.focus();
+        if root.current-row < 0 && root.hosts.length > 0 {
+            root.go-to-row(0);
+        }
+    }
+
+    function go-to-row(index: int) {
+        root.cursor = index;
+        root.select-host(root.hosts[index].id);
+        // Header row, then 49px per host.
+        page.reveal(table-card.y + 34px + index * 49px, 49px);
+    }
 
     HorizontalLayout {
         spacing: 0px;
@@ -222,8 +266,8 @@ export component ServerListPage inherits Rectangle {
                     border-radius: Theme.radius-md;
                     background: ng-touch.has-hover ? Theme.bg-sidebar-hover : transparent;
 
-                    ng-touch := TouchArea {
-                        mouse-cursor: pointer;
+                    ng-touch := ClickArea {
+                        label: "New group";
                         clicked => { root.new-group-clicked(); }
                     }
 
@@ -240,6 +284,7 @@ export component ServerListPage inherits Rectangle {
 
                         Text {
                             text: "New group";
+                            accessible-role: none;
                             color: Theme.text-secondary;
                             font-size: Theme.font-md;
                             vertical-alignment: center;
@@ -250,9 +295,17 @@ export component ServerListPage inherits Rectangle {
         }
 
         // Main hosts area
-        Flickable {
+        page := Flickable {
             horizontal-stretch: 1;
             content-height: main.preferred-height;
+
+            function reveal(top: length, height: length) {
+                if top + self.content-y < 0px {
+                    self.content-y = -top;
+                } else if top + height + self.content-y > self.height {
+                    self.content-y = self.height - top - height;
+                }
+            }
 
             main := VerticalLayout {
                 width: parent.width;
@@ -272,6 +325,7 @@ export component ServerListPage inherits Rectangle {
                         query <=> root.query;
                         placeholder: "Filter by name, IP or user";
                         edited(q) => { root.query-changed(q); }
+                        leave-to-results => { root.focus-list(); }
                     }
 
                     if !root.compact : Segmented {
@@ -291,8 +345,8 @@ export component ServerListPage inherits Rectangle {
                         border-width: 1px;
                         border-color: Theme.border-subtle;
 
-                        sort-touch := TouchArea {
-                            mouse-cursor: pointer;
+                        sort-touch := ClickArea {
+                            label: "Sort: " + root.sort-label;
                             clicked => {
                                 root.sort-mode = root.sort-mode == 0 ? 2 : root.sort-mode == 2 ? 4 : root.sort-mode == 4 ? 5 : root.sort-mode == 5 ? 1 : 0;
                                 root.sort-changed(root.sort-mode);
@@ -306,6 +360,7 @@ export component ServerListPage inherits Rectangle {
 
                             Text {
                                 text: "Sort: " + root.sort-label;
+                                accessible-role: none;
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-md;
                                 vertical-alignment: center;
@@ -402,7 +457,17 @@ export component ServerListPage inherits Rectangle {
                             }
                         }
 
-                        for host in root.hosts : Rectangle {
+                        for host[row] in root.hosts : Rectangle {
+                            // Follow the selection when it comes from elsewhere or the order changes.
+                            property <bool> is-current: host.id == root.selected-host-id;
+                            changed is-current => { self.track(); }
+                            init => { self.track(); }
+                            function track() {
+                                if self.is-current {
+                                    root.cursor = row;
+                                }
+                            }
+
                             height: 49px;
                             background: host.id == root.selected-host-id ? Theme.bg-row-selected : (row-touch.has-hover ? Theme.bg-row-hover : transparent);
 
@@ -413,6 +478,9 @@ export component ServerListPage inherits Rectangle {
                                 clicked => { root.inspect-host(host.id); }
                                 double-clicked => { root.connect-host(host.id); }
                                 pointer-event(ev) => {
+                                    if ev.kind == PointerEventKind.down {
+                                        list-focus.focus();
+                                    }
                                     if ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up {
                                         menu.show();
                                     }
@@ -505,6 +573,7 @@ export component ServerListPage inherits Rectangle {
                                     RowButton {
                                         y: (parent.height - self.height) / 2;
                                         label: host.status == 1 ? "Open" : "Connect";
+                                        accessible-name: self.label + " " + host.name;
                                         primary: host.status == 1 || row-touch.has-hover || host.id == root.selected-host-id;
                                         clicked => { root.connect-host(host.id); }
                                     }
@@ -519,8 +588,9 @@ export component ServerListPage inherits Rectangle {
                                         background: more-touch.has-hover ? Theme.bg-elevated : transparent;
                                         visible: row-touch.has-hover || more-touch.has-hover || host.id == root.selected-host-id;
 
-                                        more-touch := TouchArea {
-                                            mouse-cursor: pointer;
+                                        more-touch := ClickArea {
+                                            label: "Actions for " + host.name;
+                                            tab-stop: false;
                                             clicked => { menu.show(); }
                                         }
 
@@ -558,6 +628,7 @@ export component ServerListPage inherits Rectangle {
                                             label: "Connect";
                                             icon: "terminal";
                                             shortcut: "Enter";
+                                            autofocus: true;
                                             activated => { root.connect-host(host.id); }
                                         }
                                         MenuItem {
@@ -585,6 +656,7 @@ export component ServerListPage inherits Rectangle {
                                         MenuItem {
                                             label: "Details";
                                             icon: "info";
+                                            shortcut: "Space";
                                             activated => { root.inspect-host(host.id); }
                                         }
                                         MenuItem {
@@ -605,6 +677,34 @@ export component ServerListPage inherits Rectangle {
                             }
                         }
                     }
+
+                    // Above the rows, so that they do not cover the focus ring.
+                    list-focus := ListFocus {
+                        label: "Hosts";
+                        count: root.hosts.length;
+                        current: root.current-row;
+                        current-label: self.current >= 0 ? root.hosts[self.current].name : "";
+                        go-to(index) => { root.go-to-row(index); }
+                        activated => { root.connect-host(root.selected-host-id); }
+                        other-key(event) => {
+                            if self.current < 0 || event.repeat {
+                                return reject;
+                            }
+                            if event.text == "e" || event.text == "E" {
+                                root.edit-host(root.selected-host-id);
+                                return accept;
+                            }
+                            if event.text == Key.Delete || event.text == Key.Backspace {
+                                root.delete-host(root.selected-host-id);
+                                return accept;
+                            }
+                            if event.text == " " {
+                                root.inspect-host(root.selected-host-id);
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
                 }
 
                 // Footer
@@ -617,7 +717,7 @@ export component ServerListPage inherits Rectangle {
                     }
 
                     if !root.compact : Text {
-                        text: "Double-click a row to connect · Right-click for actions";
+                        text: "Double-click a row to connect · Right-click for actions · Arrow keys to move";
                         color: Theme.text-secondary;
                         font-size: Theme.font-sm;
                     }

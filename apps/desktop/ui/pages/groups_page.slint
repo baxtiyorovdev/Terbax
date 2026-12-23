@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea } from "../components/click_area.slint";
 import { GroupItem, HostItem } from "../models.slint";
 import { AppButton } from "../components/button.slint";
 import { IconButton } from "../components/icon_button.slint";
@@ -17,7 +18,8 @@ component HostPill inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border-subtle;
 
-    pill-touch := TouchArea {
+    pill-touch := ClickArea {
+        label: "Open " + root.host.name;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -61,7 +63,9 @@ component GroupCard inherits Card {
     highlighted: root.selected;
     background: card-touch.has-hover && !root.selected ? Theme.bg-row-hover : Theme.bg-surface;
 
-    card-touch := TouchArea {
+    card-touch := ClickArea {
+        label: "Group " + root.group.name;
+        ring-radius: Theme.radius-xl;
         mouse-cursor: pointer;
         clicked => { root.select(); }
     }
@@ -121,6 +125,7 @@ component GroupCard inherits Card {
             if !root.selected : IconButton {
                 y: (parent.height - self.height) / 2 - 4px;
                 icon: "more";
+                label: "Edit group " + root.group.name;
                 small: true;
                 clicked => { root.edit(); }
             }
@@ -147,7 +152,8 @@ component GroupCard inherits Card {
                 border-color: add-touch.has-hover ? Theme.border-strong : Theme.border-subtle;
                 background: add-touch.has-hover ? Theme.bg-input : transparent;
 
-                add-touch := TouchArea {
+                add-touch := ClickArea {
+                    label: "Add a server to " + root.group.name;
                     mouse-cursor: pointer;
                     clicked => { root.add-server(); }
                 }
@@ -188,7 +194,9 @@ component CreateGroupCard inherits Rectangle {
     border-color: create-touch.has-hover ? Theme.border-strong : Theme.border-subtle;
     background: create-touch.has-hover ? Theme.bg-sidebar-hover : transparent;
 
-    create-touch := TouchArea {
+    create-touch := ClickArea {
+        label: "Create group";
+        ring-radius: Theme.radius-xl;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }

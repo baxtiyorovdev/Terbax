@@ -1,8 +1,10 @@
 import { AboutSlint } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
+import { ClickArea } from "../components/click_area.slint";
 import { AppButton } from "../components/button.slint";
 import { IconButton } from "../components/icon_button.slint";
 import { UpdateUi } from "../components/update_dialog.slint";
+import { ShortcutsUi, ShortcutRowView } from "../components/shortcuts_ui.slint";
 import { LogoLockup } from "../components/icon.slint";
 import { Card, Toggle, SettingRow, Segmented, SelectBox, SideListItem, Chip, KeyValueRow } from "../components/ui_kit.slint";
 
@@ -48,7 +50,12 @@ component ThemeTile inherits Rectangle {
     border-width: root.active ? 2px : 1px;
     border-color: root.active ? Theme.accent-border : (tile-touch.has-hover ? Theme.border-strong : Theme.border-subtle);
 
-    tile-touch := TouchArea {
+    tile-touch := ClickArea {
+        accessible-role: radio-button;
+        accessible-checkable: true;
+        accessible-checked: root.active;
+        label: root.label + " theme";
+        ring-radius: Theme.radius-lg;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -96,12 +103,11 @@ export component SettingsPage inherits Rectangle {
 
     in-out property <bool> keepalive-enabled: true;
     in-out property <bool> copy-on-select: false;
-    in-out property <bool> compact-density: true;
     in-out property <string> terminal-font-family: "JetBrains Mono";
     in-out property <int> font-size-pt: 13;
     in-out property <int> scrollback-limit: 5000;
 
-    // 0 General, 1 Terminal & SSH, 2 About
+    // 0 General, 1 Terminal & SSH, 2 Shortcuts, 3 About
     in-out property <int> tab: 0;
     property <bool> two-col: !root.compact && root.width >= 1060px;
 
@@ -149,8 +155,9 @@ export component SettingsPage inherits Rectangle {
 
                 SideListItem { label: "General"; active: root.tab == 0; clicked => { root.tab = 0; } }
                 SideListItem { label: "Terminal & SSH"; active: root.tab == 1; clicked => { root.tab = 1; } }
+                SideListItem { label: "Shortcuts"; active: root.tab == 2; clicked => { root.tab = 2; } }
                 SideListItem { label: "Backup"; clicked => { root.open-import-export(); } }
-                SideListItem { label: "About"; active: root.tab == 2; clicked => { root.tab = 2; } }
+                SideListItem { label: "About"; active: root.tab == 3; clicked => { root.tab = 3; } }
             }
         }
 
@@ -166,7 +173,7 @@ export component SettingsPage inherits Rectangle {
                 alignment: start;
 
                 if root.compact : Segmented {
-                    options: ["General", "Terminal", "About"];
+                    options: ["General", "Terminal", "Shortcuts", "About"];
                     selected <=> root.tab;
                     stretch: true;
                 }
@@ -225,20 +232,6 @@ export component SettingsPage inherits Rectangle {
                                 }
                             }
 
-                            SettingRow {
-                                title: "Interface density";
-                                caption: "Row height in lists and tables";
-
-                                Segmented {
-                                    y: (parent.height - self.height) / 2;
-                                    options: ["Compact", "Comfortable"];
-                                    selected: root.compact-density ? 0 : 1;
-                                    changed(i) => {
-                                        root.compact-density = i == 0;
-                                        root.setting-notified(i == 0 ? "Compact density enabled" : "Comfortable density enabled");
-                                    }
-                                }
-                            }
                         }
 
                         SettingsCard {
@@ -327,6 +320,7 @@ export component SettingsPage inherits Rectangle {
                                 title: "Font";
 
                                 SelectBox {
+                                    label: "Terminal font";
                                     width: 180px;
                                     y: (parent.height - self.height) / 2;
                                     compact: true;
@@ -353,6 +347,7 @@ export component SettingsPage inherits Rectangle {
 
                                         IconButton {
                                             icon: "minus";
+                                        label: "Smaller font";
                                             small: true;
                                             subtle: true;
                                             clicked => {
@@ -374,6 +369,7 @@ export component SettingsPage inherits Rectangle {
 
                                         IconButton {
                                             icon: "plus";
+                                        label: "Larger font";
                                             small: true;
                                             subtle: true;
                                             clicked => {
@@ -426,6 +422,7 @@ export component SettingsPage inherits Rectangle {
 
                                 Toggle {
                                     y: (parent.height - self.height) / 2;
+                                    label: "Copy on select";
                                     checked <=> root.copy-on-select;
                                     toggled(val) => { root.copy-on-select-changed(val); }
                                 }
@@ -517,6 +514,7 @@ export component SettingsPage inherits Rectangle {
 
                                 Toggle {
                                     y: (parent.height - self.height) / 2;
+                                    label: "Keepalive";
                                     checked <=> root.keepalive-enabled;
                                     toggled(val) => { root.keepalive-changed(val); }
                                 }
@@ -566,6 +564,7 @@ export component SettingsPage inherits Rectangle {
 
                         Toggle {
                             y: (parent.height - self.height) / 2;
+                            label: "Keepalive";
                             checked <=> root.keepalive-enabled;
                             toggled(val) => { root.keepalive-changed(val); }
                         }
@@ -583,8 +582,38 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
 
-                // ---------------- About ----------------
+                // ---------------- Shortcuts ----------------
                 if root.tab == 2 : SettingsCard {
+                    title: "Keyboard shortcuts";
+
+                    VerticalLayout {
+                        padding-bottom: 14px;
+
+                        Text {
+                            text: "Select a shortcut and press the new keys. Esc cancels, Backspace removes the shortcut. In a terminal, Ctrl+letter and Alt+key always go to the remote shell.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-md;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    for item in ShortcutsUi.rows : ShortcutRowView { item: item; }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        padding-top: 12px;
+                        padding-bottom: 10px;
+
+                        AppButton {
+                            label: "Restore defaults";
+                            size: "sm";
+                            clicked => { ShortcutsUi.reset-all(); }
+                        }
+                    }
+                }
+
+                // ---------------- About ----------------
+                if root.tab == 3 : SettingsCard {
                     title: "About Terbax";
 
                     VerticalLayout {

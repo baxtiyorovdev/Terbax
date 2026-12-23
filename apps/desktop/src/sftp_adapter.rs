@@ -14,7 +14,6 @@ use sftp_core::{
     TransferDirection, TransferNotifyFn, TransferProgress, TransferState, format_octal_permissions,
     format_size, list_local_dir, parse_octal_permissions,
 };
-use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use ssh_core::{ConnectionState, SharedRuntime, SshSession};
 use std::cell::RefCell;
@@ -1184,7 +1183,7 @@ fn handle_drop_remote_to_local(
     request_download_to(window, ctx, remote_entry, local_dir);
 }
 
-fn handle_os_drag_hover(window: &MainWindow, path: &Path) {
+pub(crate) fn handle_os_drag_hover(window: &MainWindow, path: &Path) {
     if window.get_active_section_index() != 4 {
         return;
     }
@@ -1201,7 +1200,7 @@ fn handle_os_drag_hover(window: &MainWindow, path: &Path) {
     ui.set_os_drag_hover(true);
 }
 
-fn handle_os_drag_leave(window: &MainWindow) {
+pub(crate) fn handle_os_drag_leave(window: &MainWindow) {
     let ui = window.global::<SftpUi>();
     if ui.get_os_drag_hover() {
         ui.set_os_drag_hover(false);
@@ -1209,7 +1208,7 @@ fn handle_os_drag_leave(window: &MainWindow) {
     }
 }
 
-fn handle_os_file_dropped(window: &MainWindow, path: PathBuf) {
+pub(crate) fn handle_os_file_dropped(window: &MainWindow, path: PathBuf) {
     handle_os_drag_leave(window);
     if window.get_active_section_index() != 4 {
         return;
@@ -1795,34 +1794,6 @@ pub fn install(window: &MainWindow, controller: Rc<RefCell<AppController>>) {
         }
         render_transfers(&win, &ctx.controller.borrow());
     });
-
-    // OS-level drag-and-drop (files & folders dragged from system file manager)
-    {
-        let weak = window.as_weak();
-        window
-            .window()
-            .on_winit_window_event(move |_slint_win, event| {
-                match event {
-                    WindowEvent::HoveredFile(path) => {
-                        if let Some(win) = weak.upgrade() {
-                            handle_os_drag_hover(&win, path);
-                        }
-                    }
-                    WindowEvent::HoveredFileCancelled => {
-                        if let Some(win) = weak.upgrade() {
-                            handle_os_drag_leave(&win);
-                        }
-                    }
-                    WindowEvent::DroppedFile(path) => {
-                        if let Some(win) = weak.upgrade() {
-                            handle_os_file_dropped(&win, path.clone());
-                        }
-                    }
-                    _ => {}
-                }
-                EventResult::Propagate
-            });
-    }
 
     with_ctx(|ctx| {
         render_session(window, &ctx.state.borrow());

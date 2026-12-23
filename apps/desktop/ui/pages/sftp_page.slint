@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { ClickArea, ListFocus } from "../components/click_area.slint";
 import { SftpEntry, SftpCrumb, SftpTargetItem, TransferItem } from "../models.slint";
 import { AppButton } from "../components/button.slint";
 import { AppTextInput } from "../components/text_input.slint";
@@ -170,6 +171,8 @@ component FilePane inherits Rectangle {
     in property <string> dragging-entry-name: "";
 
     property <bool> editing-path: false;
+    // Row the arrow keys start from; valid only while it still shows the selected entry.
+    property <int> cursor: -1;
     property <length> row-height: root.compact ? 48px : 37px;
     property <bool> show-permissions: !root.compact && root.width >= 430px;
     property <bool> show-modified: !root.compact && root.width >= 340px;
@@ -301,6 +304,8 @@ component FilePane inherits Rectangle {
             }
 
             AppTextInput {
+                vertical-stretch: 0;
+                max-height: self.preferred-height;
                 label: "ProxyCommand override (optional)";
                 text <=> SftpUi.proxy-command;
                 placeholder: "Leave blank to use each server's saved ProxyCommand";
@@ -330,7 +335,8 @@ component FilePane inherits Rectangle {
                         border-radius: Theme.radius-md;
                         background: target-touch.has-hover ? Theme.bg-elevated : transparent;
 
-                        target-touch := TouchArea {
+                        target-touch := ClickArea {
+                            label: "Connect to " + target.label;
                             mouse-cursor: pointer;
                             clicked => { SftpUi.connect-target(target.kind, target.id); }
                         }
@@ -426,7 +432,9 @@ component FilePane inherits Rectangle {
                                 overflow: elide;
                             }
 
-                            crumb-touch := TouchArea {
+                            crumb-touch := ClickArea {
+                                label: "Go to " + crumb.path;
+                                ring-radius: Theme.radius-xs;
                                 mouse-cursor: pointer;
                                 clicked => { root.navigate(crumb.path); }
                             }
@@ -491,8 +499,8 @@ component FilePane inherits Rectangle {
                 vertical-alignment: center;
             }
 
-            IconButton { icon: "arrow-up"; subtle: true; small: true; y: 3px; touch-friendly: root.compact; clicked => { root.up(); } }
-            IconButton { icon: "home"; subtle: true; small: true; y: 3px; touch-friendly: root.compact; clicked => { root.home(); } }
+            IconButton { icon: "arrow-up"; label: "Parent folder"; subtle: true; small: true; y: 3px; touch-friendly: root.compact; clicked => { root.up(); } }
+            IconButton { icon: "home"; label: "Home folder"; subtle: true; small: true; y: 3px; touch-friendly: root.compact; clicked => { root.home(); } }
         }
 
         Rectangle { height: 1px; background: Theme.border-subtle; }
@@ -544,6 +552,14 @@ component FilePane inherits Rectangle {
             }
             init => {
                 root.drop-target-folder = "";
+            }
+
+            function reveal(top: length) {
+                if top + self.content-y < 0px {
+                    self.content-y = -top;
+                } else if top + root.row-height + self.content-y > self.height {
+                    self.content-y = self.height - top - root.row-height;
+                }
             }
 
             vertical-stretch: 1;
@@ -605,8 +621,10 @@ component FilePane inherits Rectangle {
                                 if root.compact && entry.is-dir {
                                     root.activate(entry.name);
                                 } else {
+                                    root.cursor = idx;
                                     root.selected = entry.name;
                                     root.select(entry.name);
+                                    list-focus.focus();
                                 }
                             }
                         }
@@ -737,6 +755,32 @@ component FilePane inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+
+        // Keys of the file list. It takes no space; the pane shows the focus ring.
+        list-focus := ListFocus {
+            height: 0px;
+            show-ring: false;
+            enabled: !root.show-targets;
+            label: root.title;
+            count: root.entries.length;
+            current: root.cursor >= 0 && root.cursor < root.entries.length
+                && root.entries[root.cursor].name == root.selected ? root.cursor : -1;
+            current-label: self.current >= 0 ? root.entries[self.current].name : "";
+            go-to(index) => {
+                root.cursor = index;
+                root.selected = root.entries[index].name;
+                root.select(root.selected);
+                rows-flick.reveal(index * root.row-height);
+            }
+            activated => { root.activate(root.selected); }
+            other-key(event) => {
+                if event.text == Key.Backspace {
+                    root.up();
+                    return accept;
+                }
+                reject
             }
         }
 

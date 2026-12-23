@@ -254,7 +254,8 @@ for port 22, `[hostname]:port` otherwise.
     "keepalive_interval_secs": 30,
     "confirm_before_close": true,
     "copy_on_select": false,
-    "bell_enabled": false
+    "bell_enabled": false,
+    "shortcuts": { "search": "Mod+Shift+K", "new_server": "" }
   }
 }
 ```
