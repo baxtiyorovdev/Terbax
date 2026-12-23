@@ -690,6 +690,9 @@ async fn connect_and_open_shell(
 
     let pty = PtyConfig::for_connection(ctx.ssh_session.config(), ctx.current_size());
     let shell = ctx.ssh_session.open_interactive_shell(pty).await?;
+    if is_reconnect && let Ok(mut term) = ctx.terminal.lock() {
+        term.reset_charsets();
+    }
     Ok(shell.split())
 }
 

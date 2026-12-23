@@ -4,6 +4,7 @@
 //! - Cursor positioning, saved cursor, scroll margins, and cursor visibility (DECTCEM)
 //! - Terminal resizing (shrinking/expanding height & width, alternate screen reconciliation)
 //! - Bounded scrollback buffer (default 5,000 lines, eviction, runtime reconfiguration, history viewing)
+//! - G0/G1 character sets with DEC Special Graphics line drawing, SO/SI, save/restore, and reset
 //! - Keyboard input encoding (Ctrl+C, Ctrl+D, Tab, Arrows, Home/End, Backspace, Enter, Escape, paste)
 //! - Large output throughput, bounded memory, and incremental dirty-row rendering
 
@@ -473,4 +474,89 @@ fn large_output_remains_fast_bounded_and_renders_only_viewport_rows() {
         elapsed.as_secs() < 5,
         "large output processing took too long: {elapsed:?}"
     );
+}
+
+fn row_text(term: &VtTerminal, row: u16) -> String {
+    term.buffer().grid_row(row).unwrap().plain_text_trimmed()
+}
+
+#[test]
+fn charset_g0_dec_special_graphics_draws_lines() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(40, 5).unwrap());
+
+    // Fed 1 byte at a time: a designation may be split across SSH packets.
+    for chunk in b"qx\x1b(0lqkxmjtu\x1b(Bqx".chunks(1) {
+        term.process_bytes(chunk).unwrap();
+    }
+    assert_eq!(row_text(&term, 0), "qx┌─┐│└┘├┤qx");
+
+    // The whole translated range, and its untouched neighbours.
+    let all: Vec<u8> = (0x60..=0x7E).collect();
+    term.process_bytes(b"\r\n\x1b(0").unwrap();
+    term.process_bytes(&all).unwrap();
+    term.process_bytes("\r\nAZ09^_ é─".as_bytes()).unwrap();
+    assert_eq!(row_text(&term, 1), "◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
+    assert_eq!(row_text(&term, 2), "AZ09^_ é─");
+
+    // REP repeats the displayed symbol, also after switching back to ASCII.
+    term.process_bytes(b"\r\nq\x1b[3b\x1b(B\x1b[2bq").unwrap();
+    assert_eq!(row_text(&term, 3), "──────q");
+
+    // Any other text set also leaves graphics mode; unrelated escapes do not.
+    term.process_bytes(b"\r\n\x1b(0q\x1b#3\x1b*Bq\x1b(Aq")
+        .unwrap();
+    assert_eq!(row_text(&term, 4), "──q");
+}
+
+#[test]
+fn charset_g1_is_selected_with_so_and_si() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(40, 5).unwrap());
+
+    // Designating G1 has no effect until SO; SI returns to G0.
+    term.process_bytes(b"\x1b)0q\x0elqk\x0fq").unwrap();
+    assert_eq!(row_text(&term, 0), "q┌─┐q");
+
+    // Designating the inactive G0 does not affect G1 output, and G1 can go back to ASCII.
+    term.process_bytes(b"\r\n\x0e\x1b(0\x1b)Bq\x0fq\x1b(Bq")
+        .unwrap();
+    assert_eq!(row_text(&term, 1), "q─q");
+}
+
+#[test]
+fn charset_is_saved_and_restored_with_cursor_and_alternate_screen() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(40, 5).unwrap());
+
+    // DECSC/DECRC keep both designations and the active slot.
+    term.process_bytes(b"\x1b)0\x0e\x1b7\x1b)B\x1b(0\x0f\x1b8q\x0fq")
+        .unwrap();
+    assert_eq!(row_text(&term, 0), "─q");
+
+    // ?1049: graphics left on by the fullscreen app do not leak into the primary screen.
+    term.process_bytes(b"\r\n\x1b[?1049h\x1b(0q").unwrap();
+    assert_eq!(row_text(&term, 0), "─");
+    term.process_bytes(b"\x1b[?1049lq").unwrap();
+    assert_eq!(row_text(&term, 1), "q");
+
+    // ?1049: graphics active before the switch come back after it.
+    term.process_bytes(b"\r\n\x1b(0\x1b[?1049h\x1b(Bq\x1b[?1049lq")
+        .unwrap();
+    assert_eq!(row_text(&term, 2), "─");
+}
+
+#[test]
+fn charset_is_reset_by_ris_and_for_a_new_shell() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(40, 5).unwrap());
+
+    term.process_bytes(b"\x1b(0\x1b)0\x0e\x1bcq\x0eq").unwrap();
+    assert_eq!(row_text(&term, 0), "qq");
+
+    // Shell cut off inside a fullscreen app, with graphics in every saved state.
+    term.process_bytes(b"\x1bc\x1b(0\x1b)0q\x1b[?1049h\x0e\x1b7q")
+        .unwrap();
+    term.reset_charsets();
+    assert_eq!(row_text(&term, 0), "─", "screen contents are kept");
+    term.process_bytes(b"q\x0eq\x0f\r\n\x1b8q").unwrap();
+    assert_eq!(row_text(&term, 0), "qqq");
+    term.process_bytes(b"\x1b[?1049lq").unwrap();
+    assert_eq!(row_text(&term, 0), "─q");
 }

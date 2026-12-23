@@ -7,7 +7,7 @@
 use crate::TerminalEvent;
 use crate::buffer::{ClearLineMode, ClearScreenMode, ScreenBuffer};
 use crate::color::{Cell, CellFlags, NamedColor, RgbColor, TerminalColor};
-use crate::state::{CursorStyle, TerminalState};
+use crate::state::{Charset, CharsetSlot, CursorStyle, TerminalState};
 use std::fmt;
 use unicode_width::UnicodeWidthChar;
 use vte::{Params, Parser, Perform};
@@ -281,6 +281,7 @@ impl TerminalPerformer<'_> {
                             style: self.state.pen,
                             wrap_pending: self.state.wrap_pending,
                             origin_mode: self.state.modes.origin_mode,
+                            charsets: self.state.charsets,
                         });
                         self.state.modes.alternate_screen = true;
                         self.buffer.enter_alternate_screen(true);
@@ -302,6 +303,7 @@ impl TerminalPerformer<'_> {
                         self.state.pen = saved.style;
                         self.state.wrap_pending = saved.wrap_pending;
                         self.state.modes.origin_mode = saved.origin_mode;
+                        self.state.charsets = saved.charsets;
                     }
                 }
                 self.buffer.mark_cursor_dirty();
@@ -398,7 +400,8 @@ fn csi_param_allow_zero(params: &Params, index: usize, default: u16) -> u16 {
 
 impl Perform for TerminalPerformer<'_> {
     fn print(&mut self, c: char) {
-        self.put_char(c);
+        // Translate here rather than in `put_char`: REP passes it an already translated char.
+        self.put_char(self.state.charsets.map(c));
     }
 
     fn execute(&mut self, byte: u8) {
@@ -435,6 +438,10 @@ impl Perform for TerminalPerformer<'_> {
                 self.buffer.mark_cursor_dirty();
                 self.state.push_event(TerminalEvent::Damaged);
             }
+            // SO (Shift Out): print through G1
+            0x0E => self.state.charsets.active = CharsetSlot::G1,
+            // SI (Shift In): print through G0
+            0x0F => self.state.charsets.active = CharsetSlot::G0,
             _ => {}
         }
     }
@@ -771,7 +778,23 @@ impl Perform for TerminalPerformer<'_> {
     }
 
     fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
-        if ignore || !intermediates.is_empty() {
+        if ignore {
+            return;
+        }
+        // SCS: Designate G0 (`ESC (`) or G1 (`ESC )`)
+        let slot = match intermediates {
+            [] => None,
+            [b'('] => Some(CharsetSlot::G0),
+            [b')'] => Some(CharsetSlot::G1),
+            _ => return,
+        };
+        if let Some(slot) = slot {
+            let charset = match byte {
+                b'0' => Charset::DecSpecialGraphics,
+                // The other sets are text; ASCII is the closest one we have.
+                _ => Charset::Ascii,
+            };
+            self.state.charsets.designate(slot, charset);
             return;
         }
         match byte {

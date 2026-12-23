@@ -27,7 +27,8 @@ pub use input::{KeyInputEncoder, KeyModifiers, TerminalKey, TerminalKeyAction};
 pub use parser::AnsiParser;
 pub use renderer::{CursorRenderState, RenderUpdate, RenderedRow, RenderedSpan, TerminalRenderer};
 pub use state::{
-    CursorStyle, GridPoint, SavedCursor, TerminalModes, TerminalSelection, TerminalState,
+    Charset, CharsetSlot, CharsetState, CursorStyle, GridPoint, SavedCursor, TerminalModes,
+    TerminalSelection, TerminalState,
 };
 
 use thiserror::Error;

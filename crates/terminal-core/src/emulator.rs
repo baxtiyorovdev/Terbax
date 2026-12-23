@@ -124,6 +124,14 @@ impl VtTerminal {
         self.buffer.mark_all_dirty();
     }
 
+    /// Resets the G0/G1 character sets to ASCII and keeps the screen contents.
+    ///
+    /// Call this when a new shell takes over the terminal (e.g. after a reconnect): the
+    /// previous one may have been cut off while drawing with DEC Special Graphics.
+    pub fn reset_charsets(&mut self) {
+        self.state.reset_charsets();
+    }
+
     /// Starts or updates a text selection using viewport `(col, row)` coordinates.
     pub fn set_viewport_selection(
         &mut self,

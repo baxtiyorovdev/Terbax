@@ -18,6 +18,100 @@ pub enum CursorStyle {
     Bar,
 }
 
+/// Character set that can be designated into G0 or G1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Charset {
+    /// US ASCII (`B`, default): characters are printed unchanged.
+    #[default]
+    Ascii,
+    /// DEC Special Graphics (`0`): `0x60..=0x7E` print as line-drawing symbols.
+    DecSpecialGraphics,
+}
+
+impl Charset {
+    /// Translates a received character to the Unicode character it displays as.
+    #[must_use]
+    pub const fn map(self, ch: char) -> char {
+        match self {
+            Self::Ascii => ch,
+            Self::DecSpecialGraphics => match ch {
+                '`' => '◆',
+                'a' => '▒',
+                'b' => '␉',
+                'c' => '␌',
+                'd' => '␍',
+                'e' => '␊',
+                'f' => '°',
+                'g' => '±',
+                'h' => '␤',
+                'i' => '␋',
+                'j' => '┘',
+                'k' => '┐',
+                'l' => '┌',
+                'm' => '└',
+                'n' => '┼',
+                'o' => '⎺',
+                'p' => '⎻',
+                'q' => '─',
+                'r' => '⎼',
+                's' => '⎽',
+                't' => '├',
+                'u' => '┤',
+                'v' => '┴',
+                'w' => '┬',
+                'x' => '│',
+                'y' => '≤',
+                'z' => '≥',
+                '{' => 'π',
+                '|' => '≠',
+                '}' => '£',
+                '~' => '·',
+                _ => ch,
+            },
+        }
+    }
+}
+
+/// Selects one of the two designated character set slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CharsetSlot {
+    /// G0, designated by `ESC (` and activated by SI (`0x0F`).
+    #[default]
+    G0,
+    /// G1, designated by `ESC )` and activated by SO (`0x0E`).
+    G1,
+}
+
+/// Designated G0/G1 character sets and the slot used for printing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CharsetState {
+    /// Character set designated into G0.
+    pub g0: Charset,
+    /// Character set designated into G1.
+    pub g1: Charset,
+    /// Slot that printed characters are translated through.
+    pub active: CharsetSlot,
+}
+
+impl CharsetState {
+    /// Designates `charset` into `slot` without changing the active slot.
+    pub const fn designate(&mut self, slot: CharsetSlot, charset: Charset) {
+        match slot {
+            CharsetSlot::G0 => self.g0 = charset,
+            CharsetSlot::G1 => self.g1 = charset,
+        }
+    }
+
+    /// Translates `ch` through the character set in the active slot.
+    #[must_use]
+    pub const fn map(&self, ch: char) -> char {
+        match self.active {
+            CharsetSlot::G0 => self.g0.map(ch),
+            CharsetSlot::G1 => self.g1.map(ch),
+        }
+    }
+}
+
 /// DEC private and ANSI terminal mode flags.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalModes {
@@ -65,6 +159,8 @@ pub struct SavedCursor {
     pub wrap_pending: bool,
     /// Saved origin mode flag.
     pub origin_mode: bool,
+    /// Saved G0/G1 character sets and active slot.
+    pub charsets: CharsetState,
 }
 
 /// A point inside the terminal history+viewport grid.
@@ -128,6 +224,8 @@ pub struct TerminalState {
     pub wrap_pending: bool,
     /// Active SGR pen attributes applied to printed characters.
     pub pen: CellStyle,
+    /// G0/G1 character sets applied to printed characters.
+    pub charsets: CharsetState,
     /// Top row of active scrolling region (0-indexed, inclusive).
     pub scroll_top: u16,
     /// Bottom row of active scrolling region (0-indexed, inclusive).
@@ -160,6 +258,7 @@ impl TerminalState {
             cursor_style: CursorStyle::Block,
             wrap_pending: false,
             pen: CellStyle::default(),
+            charsets: CharsetState::default(),
             scroll_top: 0,
             scroll_bottom: size.rows.saturating_sub(1),
             modes: TerminalModes::default(),
@@ -191,6 +290,18 @@ impl TerminalState {
         *self = Self::new(size);
     }
 
+    /// Resets the G0/G1 character sets to ASCII, including the ones held by saved
+    /// cursors, so that a later restore cannot bring an old designation back.
+    pub fn reset_charsets(&mut self) {
+        self.charsets = CharsetState::default();
+        for saved in [&mut self.saved_cursor, &mut self.saved_primary_cursor]
+            .into_iter()
+            .flatten()
+        {
+            saved.charsets = CharsetState::default();
+        }
+    }
+
     /// Updates viewport dimensions, clamping cursor, scroll region, and tab stops.
     pub fn resize(&mut self, new_size: TerminalSize) {
         let old_cols = usize::from(self.size.cols);
@@ -217,17 +328,19 @@ impl TerminalState {
         self.selection = None;
     }
 
-    /// Saves current cursor position and pen attributes (DECSC / CSI s).
+    /// Saves current cursor position, pen attributes, and character sets (DECSC / CSI s).
     pub fn save_cursor(&mut self) {
         self.saved_cursor = Some(SavedCursor {
             position: self.cursor,
             style: self.pen,
             wrap_pending: self.wrap_pending,
             origin_mode: self.modes.origin_mode,
+            charsets: self.charsets,
         });
     }
 
-    /// Restores previously saved cursor position and pen attributes (DECRC / CSI u).
+    /// Restores previously saved cursor position, pen attributes, and character sets
+    /// (DECRC / CSI u).
     pub fn restore_cursor(&mut self) {
         if let Some(saved) = self.saved_cursor {
             self.cursor.col = saved.position.col.min(self.size.cols.saturating_sub(1));
@@ -235,6 +348,7 @@ impl TerminalState {
             self.pen = saved.style;
             self.wrap_pending = saved.wrap_pending;
             self.modes.origin_mode = saved.origin_mode;
+            self.charsets = saved.charsets;
         }
     }
 
