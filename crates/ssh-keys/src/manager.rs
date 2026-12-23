@@ -404,21 +404,22 @@ impl KeyStore for SshKeyManager {
         self.secret_store
             .set_secret(SSH_KEY_SECRET_SERVICE, &account, &updated_pem)?;
 
-        let storage_id = StorageKeyId(meta.id.0.clone());
-        let mut record = self
-            .metadata_repo
-            .get_key(&storage_id)?
-            .ok_or(SshKeyError::NotFound(meta.id.0))?;
-        record.passphrase_protected = now_protected;
-
-        match self.metadata_repo.update_key(record) {
+        let updated = (|| {
+            let mut record = self
+                .metadata_repo
+                .get_key(&StorageKeyId(meta.id.0.clone()))?
+                .ok_or(SshKeyError::NotFound(meta.id.0))?;
+            record.passphrase_protected = now_protected;
+            Ok(self.metadata_repo.update_key(record)?)
+        })();
+        match updated {
             Ok(saved) => Ok(Self::from_storage_metadata(saved)),
-            Err(db_err) => {
+            Err(err) => {
                 // Roll back secret store to the previous PEM on DB failure.
                 let _ = self
                     .secret_store
                     .set_secret(SSH_KEY_SECRET_SERVICE, &account, &stored_pem);
-                Err(SshKeyError::Storage(db_err))
+                Err(err)
             }
         }
     }

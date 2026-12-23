@@ -13,7 +13,7 @@
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use core::fmt;
 use thiserror::Error;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -330,22 +330,23 @@ pub trait VaultCipher: Send + Sync {
 pub struct XChaCha20Poly1305Cipher;
 
 impl XChaCha20Poly1305Cipher {
+    /// Borrows the key instead of copying it; the cipher zeroizes its own copy on drop.
+    fn cipher(key: &SecretBytes) -> Result<XChaCha20Poly1305, CryptoError> {
+        XChaCha20Poly1305::new_from_slice(key.as_slice()).map_err(|_| {
+            CryptoError::InvalidKeyLength {
+                expected: SYMMETRIC_KEY_LEN,
+                actual: key.len(),
+            }
+        })
+    }
+
     fn encrypt_with_nonce(
         key: &SecretBytes,
         nonce_bytes: &[u8; XCHACHA_NONCE_LEN],
         plaintext: &[u8],
         associated_data: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        let mut key_bytes: [u8; SYMMETRIC_KEY_LEN] =
-            key.as_slice()
-                .try_into()
-                .map_err(|_| CryptoError::InvalidKeyLength {
-                    expected: SYMMETRIC_KEY_LEN,
-                    actual: key.len(),
-                })?;
-        let key_arr = Key::from(key_bytes);
-        key_bytes.zeroize();
-        let cipher = XChaCha20Poly1305::new(&key_arr);
+        let cipher = Self::cipher(key)?;
         let nonce = XNonce::from(*nonce_bytes);
         cipher
             .encrypt(
@@ -364,16 +365,7 @@ impl XChaCha20Poly1305Cipher {
         ciphertext_with_tag: &[u8],
         associated_data: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        let mut key_bytes: [u8; SYMMETRIC_KEY_LEN] =
-            key.as_slice()
-                .try_into()
-                .map_err(|_| CryptoError::InvalidKeyLength {
-                    expected: SYMMETRIC_KEY_LEN,
-                    actual: key.len(),
-                })?;
-        let key_arr = Key::from(key_bytes);
-        key_bytes.zeroize();
-        let cipher = XChaCha20Poly1305::new(&key_arr);
+        let cipher = Self::cipher(key)?;
         let nonce = XNonce::from(*nonce_bytes);
         cipher
             .decrypt(

@@ -61,7 +61,14 @@ pub(crate) fn write_container(
     manifest_bytes: &[u8],
     entries: &[OutEntry],
 ) -> Result<Vec<u8>, BackupError> {
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    // Reserved up front: growing the buffer would leave copies of private keys in memory.
+    // Headers take under 256 bytes per entry besides its path, which is stored twice.
+    let size: usize = entries
+        .iter()
+        .map(|entry| entry.bytes.len() + entry.path.len() * 2 + 256)
+        .sum();
+    let buffer = Vec::with_capacity(size + manifest_bytes.len() + 1024);
+    let mut zip = ZipWriter::new(Cursor::new(buffer));
     zip.start_file(MIMETYPE_ENTRY, zip_options(false))
         .map_err(zip_write_err)?;
     zip.write_all(MIMETYPE.as_bytes()).map_err(zip_write_err)?;

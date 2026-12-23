@@ -24,7 +24,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Domain-separation context bound as AEAD associated data for encrypted secret vault files.
 const VAULT_ENVELOPE_CONTEXT: &[u8] = b"terbax.encrypted-secret-store.v1";
@@ -36,6 +36,12 @@ const VAULT_PAYLOAD_VERSION: u32 = 1;
 struct VaultPayload {
     version: u32,
     entries: BTreeMap<String, String>,
+}
+
+impl Drop for VaultPayload {
+    fn drop(&mut self) {
+        self.entries.values_mut().for_each(Zeroize::zeroize);
+    }
 }
 
 struct UnlockedVaultState {
@@ -170,13 +176,13 @@ impl EncryptedFileSecretStore {
         }
 
         let mut entries = BTreeMap::new();
-        for (key, encoded) in payload.entries {
-            let decoded = BASE64_STANDARD.decode(&encoded).map_err(|err| {
+        for (key, encoded) in &payload.entries {
+            let decoded = BASE64_STANDARD.decode(encoded).map_err(|err| {
                 PlatformError::SecretStore(format!(
                     "corrupted secret encoding in encrypted vault: {err}"
                 ))
             })?;
-            entries.insert(key, SecretBytes::new(decoded));
+            entries.insert(key.clone(), SecretBytes::new(decoded));
         }
 
         let mut guard = self
@@ -230,7 +236,12 @@ impl EncryptedFileSecretStore {
             version: VAULT_PAYLOAD_VERSION,
             entries: encoded_entries,
         };
-        let mut plaintext = serde_json::to_vec(&payload).map_err(|err| {
+        // Reserved up front: growing the buffer would leave copies of secrets in memory.
+        // An escaped character takes at most six bytes.
+        let entry_size = |(key, value): (&String, &String)| key.len() * 6 + value.len() + 8;
+        let size: usize = payload.entries.iter().map(entry_size).sum();
+        let mut plaintext = Zeroizing::new(Vec::with_capacity(size + 64));
+        serde_json::to_writer(&mut *plaintext, &payload).map_err(|err| {
             PlatformError::SecretStore(format!("failed to serialize encrypted vault: {err}"))
         })?;
 
@@ -240,7 +251,6 @@ impl EncryptedFileSecretStore {
             VAULT_ENVELOPE_CONTEXT,
             self.kdf_params,
         );
-        plaintext.zeroize();
         let envelope = sealed.map_err(|err| {
             PlatformError::SecretStore(format!("failed to encrypt secret vault: {err}"))
         })?;
@@ -376,6 +386,15 @@ fn write_file_atomically(target: &Path, bytes: &[u8]) -> Result<(), PlatformErro
             "failed to commit encrypted vault `{}`: {err}",
             target.display()
         )));
+    }
+
+    // Without this the rename itself could be lost in a power failure. The vault is
+    // already in place, so a file system that cannot sync directories is not an error.
+    #[cfg(unix)]
+    if let Some(parent) = target.parent()
+        && let Ok(dir) = fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
     }
 
     Ok(())
