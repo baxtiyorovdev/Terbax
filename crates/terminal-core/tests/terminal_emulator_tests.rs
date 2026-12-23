@@ -10,9 +10,9 @@
 use std::time::Instant;
 use terminal_core::{
     CellFlags, ColorPalette, CursorPosition, CursorStyle, DEFAULT_SCROLLBACK_LIMIT,
-    KeyInputEncoder, KeyModifiers, NamedColor, RgbColor, TerminalColor, TerminalEmulator,
-    TerminalError, TerminalEvent, TerminalKey, TerminalKeyAction, TerminalModes, TerminalSize,
-    VtTerminal,
+    KeyInputEncoder, KeyModifiers, MouseAction, MouseButton, MouseEvent, NamedColor, RgbColor,
+    TerminalColor, TerminalEmulator, TerminalError, TerminalEvent, TerminalKey, TerminalKeyAction,
+    TerminalModes, TerminalSize, VtTerminal,
 };
 
 #[test]
@@ -473,4 +473,194 @@ fn large_output_remains_fast_bounded_and_renders_only_viewport_rows() {
         elapsed.as_secs() < 5,
         "large output processing took too long: {elapsed:?}"
     );
+}
+
+fn mouse(action: MouseAction, col: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        action,
+        col,
+        row,
+        modifiers: KeyModifiers::default(),
+    }
+}
+
+fn report(term: &mut VtTerminal, action: MouseAction, col: u16, row: u16) -> Option<String> {
+    term.encode_mouse(mouse(action, col, row))
+        .map(|bytes| String::from_utf8(bytes).unwrap())
+}
+
+#[test]
+fn mouse_events_stay_local_until_the_program_asks_for_them() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(80, 24).unwrap());
+    let press = MouseAction::Press(MouseButton::Left);
+
+    assert!(!term.mouse_reporting());
+    assert_eq!(report(&mut term, press, 0, 0), None);
+
+    // Setting several modes in one sequence is how vim and htop do it.
+    term.process_bytes(b"\x1b[?1006;1000h").unwrap();
+    assert!(term.mouse_reporting());
+    assert_eq!(
+        report(&mut term, press, 0, 0).as_deref(),
+        Some("\x1b[<0;1;1M")
+    );
+
+    term.process_bytes(b"\x1b[?1006;1000l").unwrap();
+    assert!(!term.mouse_reporting());
+    assert_eq!(report(&mut term, press, 0, 0), None);
+
+    // A full reset ends the reporting too.
+    term.process_bytes(b"\x1b[?1003h\x1bc").unwrap();
+    assert!(!term.mouse_reporting());
+}
+
+#[test]
+fn sgr_mouse_reports_name_the_button_the_release_and_the_modifiers() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(300, 24).unwrap());
+    term.process_bytes(b"\x1b[?1000h\x1b[?1006h").unwrap();
+
+    let press = report(&mut term, MouseAction::Press(MouseButton::Right), 249, 9);
+    assert_eq!(press.as_deref(), Some("\x1b[<2;250;10M"));
+    let release = report(&mut term, MouseAction::Release(MouseButton::Right), 249, 9);
+    assert_eq!(release.as_deref(), Some("\x1b[<2;250;10m"));
+
+    let mut event = mouse(MouseAction::Press(MouseButton::Middle), 1, 2);
+    event.modifiers.ctrl = true;
+    event.modifiers.alt = true;
+    assert_eq!(
+        term.encode_mouse(event).as_deref(),
+        Some(&b"\x1b[<25;2;3M"[..])
+    );
+
+    // Cells outside the screen are moved to its edge.
+    let outside = report(&mut term, MouseAction::Press(MouseButton::Left), 999, 999);
+    assert_eq!(outside.as_deref(), Some("\x1b[<0;300;24M"));
+}
+
+#[test]
+fn older_mouse_formats_are_supported() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(300, 24).unwrap());
+    let press = MouseAction::Press(MouseButton::Left);
+    let release = MouseAction::Release(MouseButton::Left);
+
+    term.process_bytes(b"\x1b[?1000h").unwrap();
+    assert_eq!(
+        report(&mut term, press, 0, 1).as_deref(),
+        Some("\x1b[M !\"")
+    );
+    assert_eq!(
+        report(&mut term, release, 0, 1).as_deref(),
+        Some("\x1b[M#!\"")
+    );
+    // Column 223 is the last one that fits into a byte.
+    assert_eq!(
+        term.encode_mouse(mouse(press, 222, 0)).as_deref(),
+        Some(&b"\x1b[M \xff!"[..])
+    );
+    assert_eq!(term.encode_mouse(mouse(press, 223, 0)), None);
+
+    term.process_bytes(b"\x1b[?1015h").unwrap();
+    assert_eq!(
+        report(&mut term, press, 223, 0).as_deref(),
+        Some("\x1b[32;224;1M")
+    );
+    assert_eq!(
+        report(&mut term, release, 223, 0).as_deref(),
+        Some("\x1b[35;224;1M")
+    );
+
+    // X10 mode knows only presses and no modifiers.
+    term.process_bytes(b"\x1b[?1015l\x1b[?9h").unwrap();
+    let mut event = mouse(press, 0, 0);
+    event.modifiers.ctrl = true;
+    assert_eq!(term.encode_mouse(event).as_deref(), Some(&b"\x1b[M !!"[..]));
+    assert_eq!(report(&mut term, release, 0, 0), None);
+}
+
+#[test]
+fn mouse_movement_is_reported_once_per_cell_and_only_when_wanted() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(80, 24).unwrap());
+    let press = MouseAction::Press(MouseButton::Left);
+    let drag = MouseAction::Move(Some(MouseButton::Left));
+    let hover = MouseAction::Move(None);
+
+    term.process_bytes(b"\x1b[?1000;1006h").unwrap();
+    assert_eq!(report(&mut term, drag, 5, 5), None);
+
+    term.process_bytes(b"\x1b[?1002h").unwrap();
+    assert_eq!(report(&mut term, hover, 1, 1), None);
+    assert!(report(&mut term, press, 2, 2).is_some());
+    assert_eq!(report(&mut term, drag, 2, 2), None);
+    assert_eq!(
+        report(&mut term, drag, 3, 2).as_deref(),
+        Some("\x1b[<32;4;3M")
+    );
+    assert_eq!(report(&mut term, drag, 3, 2), None);
+
+    term.process_bytes(b"\x1b[?1003h").unwrap();
+    assert_eq!(
+        report(&mut term, hover, 4, 2).as_deref(),
+        Some("\x1b[<35;5;3M")
+    );
+}
+
+#[test]
+fn wheel_goes_to_the_program_to_the_pager_or_to_the_history() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(20, 4).unwrap());
+    let none = KeyModifiers::default();
+    for i in 0..20 {
+        term.process_bytes(format!("line {i}\r\n").as_bytes())
+            .unwrap();
+    }
+
+    // At a shell prompt the wheel scrolls the history.
+    assert_eq!(term.encode_scroll(3, 0, 0, none), None);
+
+    // While the history is open, neither the wheel nor clicks go to the program.
+    term.process_bytes(b"\x1b[?1000;1006h").unwrap();
+    term.scroll_up(3);
+    assert!(!term.mouse_reporting());
+    assert_eq!(term.encode_scroll(3, 0, 0, none), None);
+    term.scroll_to_bottom();
+
+    assert_eq!(
+        term.encode_scroll(3, 1, 1, none).as_deref(),
+        Some(&b"\x1b[<64;2;2M"[..])
+    );
+    assert_eq!(
+        term.encode_scroll(-6, 1, 1, none).as_deref(),
+        Some(&b"\x1b[<65;2;2M\x1b[<65;2;2M"[..])
+    );
+    assert_eq!(term.encode_scroll(0, 1, 1, none), None);
+
+    // `less` and `man` use the alternate screen without the mouse.
+    term.process_bytes(b"\x1b[?1000l\x1b[?1049h").unwrap();
+    assert_eq!(
+        term.encode_scroll(2, 0, 0, none).as_deref(),
+        Some(&b"\x1b[A\x1b[A"[..])
+    );
+    term.process_bytes(b"\x1b[?1h").unwrap();
+    assert_eq!(
+        term.encode_scroll(-1, 0, 0, none).as_deref(),
+        Some(&b"\x1bOB"[..])
+    );
+    term.process_bytes(b"\x1b[?1007l").unwrap();
+    assert_eq!(term.encode_scroll(3, 0, 0, none), None);
+}
+
+#[test]
+fn reset_modes_leaves_the_full_screen_program_and_keeps_the_shell_text() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(20, 4).unwrap());
+    term.process_bytes(b"$ htop\r\n").unwrap();
+    term.process_bytes(b"\x1b[?1049h\x1b[?1003;1006h\x1b[?2004h\x1b[?25l\x1b[2;3rCPU")
+        .unwrap();
+
+    // The connection drops in the middle of a sequence.
+    term.process_bytes(b"\x1b[3").unwrap();
+    term.reset_modes();
+
+    assert_eq!(term.modes(), &TerminalModes::default());
+    assert!(!term.mouse_reporting());
+    term.process_bytes(b"new shell").unwrap();
+    assert_eq!(term.visible_text().trim_end(), "$ htop\nnew shell");
 }

@@ -92,6 +92,8 @@ export component MobileTerminalPage inherits VerticalLayout {
     in property <int> scroll-offset: 0;
     in property <int> scrollback-len: 0;
     in property <bool> has-selection: false;
+    // The remote program handles taps and scrolling. Selection mode still selects text.
+    in property <bool> mouse-reporting: false;
     in-out property <bool> selection-mode: false;
 
     // Soft keyboard & sticky modifier state
@@ -118,7 +120,10 @@ export component MobileTerminalPage inherits VerticalLayout {
     callback soft-input-edited(string, string);
     callback hardware-key-pressed(string, bool, bool, bool, bool);
     callback terminal-resized(int, int);
-    callback terminal-scrolled(int);
+    // Lines (positive is up), column, row
+    callback terminal-scrolled(int, int, int);
+    // Column, row
+    callback terminal-tapped(int, int);
     callback terminal-scroll-bottom();
     callback terminal-selection-changed(int, int, int, int);
     callback terminal-selection-cleared();
@@ -140,6 +145,17 @@ export component MobileTerminalPage inherits VerticalLayout {
     // Exact monospace cell metrics from Slint font shaper
     property <length> cell-width: Math.max(6px, font-probe.preferred-width / 20);
     property <length> cell-height: Math.max(14px, font-probe.preferred-height + 2px);
+    // Remote programs scroll a few lines for each step of the wheel.
+    property <length> scroll-step: root.mouse-reporting ? 3 * root.cell-height : root.cell-height;
+
+    // Cell under a position of the viewport
+    pure function cell-col(x: length) -> int {
+        return Math.max(0, Math.min(root.grid-cols - 1, Math.floor(x / root.cell-width)));
+    }
+
+    pure function cell-row(y: length) -> int {
+        return Math.max(0, Math.min(root.grid-rows - 1, Math.floor(y / root.cell-height)));
+    }
 
     spacing: 0px;
 
@@ -530,7 +546,7 @@ export component MobileTerminalPage inherits VerticalLayout {
                 }
 
                 // Touch interaction surface:
-                // - Tap -> focus soft keyboard (no desktop keyboard assumed!)
+                // - Tap -> focus soft keyboard (no desktop keyboard assumed!), or a click in programs that use the mouse
                 // - Vertical drag (normal mode) -> touch scroll through scrollback history
                 // - Drag (selection mode) -> cell-accurate touch text selection
                 TouchArea {
@@ -544,14 +560,20 @@ export component MobileTerminalPage inherits VerticalLayout {
                             root.touch-last-y = self.mouse-y;
                             root.touch-scroll-accum = 0px;
                             if root.selection-mode {
-                                root.sel-anchor-col = Math.max(0, Math.min(root.grid-cols - 1, Math.floor(self.mouse-x / root.cell-width)));
-                                root.sel-anchor-row = Math.max(0, Math.min(root.grid-rows - 1, Math.floor(self.mouse-y / root.cell-height)));
+                                root.sel-anchor-col = root.cell-col(self.mouse-x);
+                                root.sel-anchor-row = root.cell-row(self.mouse-y);
                                 root.terminal-selection-cleared();
                             }
                         } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
                             if root.touch-active && !root.touch-moved-far && !root.selection-mode {
-                                // Simple tap opens native soft keyboard
-                                soft-kb-input.show-keyboard();
+                                if root.mouse-reporting {
+                                    // The keyboard has its own key, and opening it here would
+                                    // move the screen under the finger.
+                                    root.terminal-tapped(root.cell-col(self.mouse-x), root.cell-row(self.mouse-y));
+                                } else {
+                                    // Simple tap opens native soft keyboard
+                                    soft-kb-input.show-keyboard();
+                                }
                             }
                             root.touch-active = false;
                         }
@@ -564,8 +586,8 @@ export component MobileTerminalPage inherits VerticalLayout {
                                 root.terminal-selection-changed(
                                     root.sel-anchor-col,
                                     root.sel-anchor-row,
-                                    Math.max(0, Math.min(root.grid-cols - 1, Math.floor(self.mouse-x / root.cell-width))),
-                                    Math.max(0, Math.min(root.grid-rows - 1, Math.floor(self.mouse-y / root.cell-height))),
+                                    root.cell-col(self.mouse-x),
+                                    root.cell-row(self.mouse-y),
                                 );
                             } else {
                                 if Math.abs(self.mouse-y - root.touch-last-y) > 4px {
@@ -574,11 +596,19 @@ export component MobileTerminalPage inherits VerticalLayout {
                                 root.touch-scroll-accum = root.touch-scroll-accum + (self.mouse-y - root.touch-last-y);
                                 root.touch-last-y = self.mouse-y;
 
-                                if root.touch-scroll-accum >= root.cell-height {
-                                    root.terminal-scrolled(Math.floor(root.touch-scroll-accum / root.cell-height));
+                                if root.touch-scroll-accum >= root.scroll-step {
+                                    root.terminal-scrolled(
+                                        Math.floor(root.touch-scroll-accum / root.cell-height),
+                                        root.cell-col(self.pressed-x),
+                                        root.cell-row(self.pressed-y),
+                                    );
                                     root.touch-scroll-accum = 0px;
-                                } else if root.touch-scroll-accum <= -root.cell-height {
-                                    root.terminal-scrolled(-Math.floor((-root.touch-scroll-accum) / root.cell-height));
+                                } else if root.touch-scroll-accum <= -root.scroll-step {
+                                    root.terminal-scrolled(
+                                        -Math.floor((-root.touch-scroll-accum) / root.cell-height),
+                                        root.cell-col(self.pressed-x),
+                                        root.cell-row(self.pressed-y),
+                                    );
                                     root.touch-scroll-accum = 0px;
                                 }
                             }

@@ -160,6 +160,7 @@ impl DesktopTerminalAdapter {
             window.set_terminal_scroll_offset(0);
             window.set_terminal_scrollback_len(0);
             window.set_terminal_has_selection(false);
+            window.set_terminal_mouse_reporting(false);
             return;
         };
 
@@ -168,6 +169,7 @@ impl DesktopTerminalAdapter {
         window.set_active_terminal_endpoint(summary.endpoint.into());
         window.set_active_terminal_status(summary.status.ui_status_code());
         window.set_active_terminal_status_label(summary.status.label().into());
+        window.set_terminal_mouse_reporting(active.mouse_reporting());
         window.set_default_terminal_size(
             format!("{}x{}", summary.size.cols, summary.size.rows).into(),
         );

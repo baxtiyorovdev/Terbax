@@ -190,6 +190,8 @@ export component TerminalPage inherits VerticalLayout {
     in property <int> scrollback-len: 0;
     in property <int> scrollback-limit: 5000;
     in property <bool> has-selection: false;
+    // The remote program handles the mouse. Holding Shift keeps it for selecting and scrolling.
+    in property <bool> mouse-reporting: false;
 
     // Typography settings (synced with persisted AppSettings)
     in property <string> terminal-font-family: "JetBrains Mono";
@@ -205,7 +207,11 @@ export component TerminalPage inherits VerticalLayout {
     callback key-pressed-input(string, bool, bool, bool, bool);
     callback touch-key-pressed(string);
     callback terminal-resized(int, int);
-    callback terminal-scrolled(int);
+    // Lines (positive is up), column, row, Ctrl, Alt, Shift
+    callback terminal-scrolled(int, int, int, bool, bool, bool);
+    // Action (0 press, 1 release, 2 move), button (0 none, 1 left, 2 middle, 3 right),
+    // column, row, Ctrl, Alt
+    callback terminal-mouse(int, int, int, int, bool, bool);
     callback terminal-scroll-bottom();
     callback terminal-selection-changed(int, int, int, int);
     callback terminal-selection-cleared();
@@ -227,9 +233,23 @@ export component TerminalPage inherits VerticalLayout {
     property <int> sel-anchor-col: 0;
     property <int> sel-anchor-row: 0;
 
+    // Button that is held down in the remote program, 0 if none
+    property <int> reported-button: 0;
+    // Part of a wheel step that did not make a full line yet. Touchpads send many small ones.
+    property <length> wheel-rest: 0px;
+
     // Measured monospace cell dimensions derived directly from Slint's text shaper
     property <length> cell-width: Math.max(6px, font-probe.preferred-width / 20);
     property <length> cell-height: Math.max(14px, font-probe.preferred-height + 2px);
+
+    // Cell under a position of the viewport
+    pure function cell-col(x: length) -> int {
+        return Math.max(0, Math.min(root.grid-cols - 1, Math.floor(x / root.cell-width)));
+    }
+
+    pure function cell-row(y: length) -> int {
+        return Math.max(0, Math.min(root.grid-rows - 1, Math.floor(y / root.cell-height)));
+    }
 
     spacing: 0px;
 
@@ -526,14 +546,43 @@ export component TerminalPage inherits VerticalLayout {
                         y: 0px;
                         width: 100%;
                         height: 100%;
-                        mouse-cursor: text;
+                        mouse-cursor: root.mouse-reporting ? default : text;
+
+                        function button-code(button: PointerEventButton) -> int {
+                            return button == PointerEventButton.left ? 1
+                                : button == PointerEventButton.middle ? 2
+                                : button == PointerEventButton.right ? 3 : 0;
+                        }
+
+                        function report(action: int, button: int, modifiers: KeyboardModifiers) {
+                            root.terminal-mouse(
+                                action,
+                                button,
+                                root.cell-col(self.mouse-x),
+                                root.cell-row(self.mouse-y),
+                                modifiers.control,
+                                modifiers.alt,
+                            );
+                        }
 
                         pointer-event(ev) => {
-                            if ev.kind == PointerEventKind.down {
+                            if ev.kind == PointerEventKind.move {
+                                if root.reported-button != 0 || (root.mouse-reporting && !root.dragging-selection && !ev.modifiers.shift) {
+                                    self.report(2, root.reported-button, ev.modifiers);
+                                }
+                            } else if ev.kind == PointerEventKind.down {
                                 term-focus.focus();
-                                if ev.button == PointerEventButton.left {
-                                    root.sel-anchor-col = Math.max(0, Math.min(root.grid-cols - 1, Math.floor(self.mouse-x / root.cell-width)));
-                                    root.sel-anchor-row = Math.max(0, Math.min(root.grid-rows - 1, Math.floor(self.mouse-y / root.cell-height)));
+                                if root.mouse-reporting && !ev.modifiers.shift {
+                                    if root.has-selection {
+                                        root.terminal-selection-cleared();
+                                    }
+                                    if self.button-code(ev.button) != 0 {
+                                        root.reported-button = self.button-code(ev.button);
+                                        self.report(0, root.reported-button, ev.modifiers);
+                                    }
+                                } else if ev.button == PointerEventButton.left {
+                                    root.sel-anchor-col = root.cell-col(self.mouse-x);
+                                    root.sel-anchor-row = root.cell-row(self.mouse-y);
                                     root.dragging-selection = true;
                                     root.terminal-selection-cleared();
                                 } else if ev.button == PointerEventButton.right {
@@ -543,7 +592,15 @@ export component TerminalPage inherits VerticalLayout {
                                         root.paste-clicked();
                                     }
                                 }
-                            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                            } else if root.reported-button != 0 {
+                                // A cancelled press has no button of its own.
+                                self.report(
+                                    1,
+                                    self.button-code(ev.button) != 0 ? self.button-code(ev.button) : root.reported-button,
+                                    ev.modifiers,
+                                );
+                                root.reported-button = 0;
+                            } else {
                                 if root.dragging-selection && root.copy-on-select && root.has-selection {
                                     root.copy-clicked();
                                 }
@@ -556,22 +613,34 @@ export component TerminalPage inherits VerticalLayout {
                                 root.terminal-selection-changed(
                                     root.sel-anchor-col,
                                     root.sel-anchor-row,
-                                    Math.max(0, Math.min(root.grid-cols - 1, Math.floor(self.mouse-x / root.cell-width))),
-                                    Math.max(0, Math.min(root.grid-rows - 1, Math.floor(self.mouse-y / root.cell-height))),
+                                    root.cell-col(self.mouse-x),
+                                    root.cell-row(self.mouse-y),
                                 );
                             }
                         }
 
                         scroll-event(ev) => {
-                            if ev.delta-y > 0px {
-                                root.terminal-scrolled(3);
-                                accept
-                            } else if ev.delta-y < 0px {
-                                root.terminal-scrolled(-3);
-                                accept
-                            } else {
-                                reject
+                            if ev.delta-y == 0px {
+                                return reject;
                             }
+                            // One step of a mouse wheel is 60px or 3 lines. Remote programs
+                            // count whole steps, the history scrolls line by line.
+                            if (ev.delta-y > 0px) != (root.wheel-rest > 0px) {
+                                root.wheel-rest = 0px;
+                            }
+                            root.wheel-rest += ev.delta-y;
+                            if Math.abs(root.wheel-rest) >= (root.mouse-reporting ? 60px : 20px) {
+                                root.terminal-scrolled(
+                                    (root.wheel-rest > 0px ? 1 : -1) * Math.floor(Math.abs(root.wheel-rest) / 20px),
+                                    root.cell-col(self.mouse-x),
+                                    root.cell-row(self.mouse-y),
+                                    ev.modifiers.control,
+                                    ev.modifiers.alt,
+                                    ev.modifiers.shift,
+                                );
+                                root.wheel-rest = Math.mod(root.wheel-rest, 20px);
+                            }
+                            accept
                         }
                     }
                 }

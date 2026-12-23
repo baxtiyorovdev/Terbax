@@ -59,5 +59,6 @@ This roadmap outlines the phased evolution of Terbax from its Rust + Slint works
 - [x] Keyboard shortcuts for the desktop app, customizable in Settings → Shortcuts and included in backups.
 - [x] Accessibility of the desktop app: full keyboard control with a visible focus, names and roles for screen readers, and text contrast of at least 4.5:1.
 - [x] Internal security review of vault handling, known-host validation, and memory zeroization ([SECURITY.md](SECURITY.md)).
+- [x] Mouse support in remote programs (xterm modes 1000, 1002, 1003 with SGR reports), and wheel scrolling in pagers (`crates/terminal-core/src/mouse.rs`).
 - [ ] Independent security review.
 - [ ] Accessibility check with real screen readers (NVDA, Orca), and accessibility of the Android app.

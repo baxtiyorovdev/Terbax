@@ -7,6 +7,7 @@
 use crate::TerminalEvent;
 use crate::buffer::{ClearLineMode, ClearScreenMode, ScreenBuffer};
 use crate::color::{Cell, CellFlags, NamedColor, RgbColor, TerminalColor};
+use crate::mouse::{MouseEncoding, MouseTracking};
 use crate::state::{CursorStyle, TerminalState};
 use std::fmt;
 use unicode_width::UnicodeWidthChar;
@@ -308,7 +309,32 @@ impl TerminalPerformer<'_> {
                 self.state.push_event(TerminalEvent::Damaged);
             }
             2004 => self.state.modes.bracketed_paste = enabled,
+            9 => self.set_mouse_tracking(MouseTracking::PressOnly, enabled),
+            1000 => self.set_mouse_tracking(MouseTracking::Buttons, enabled),
+            1002 => self.set_mouse_tracking(MouseTracking::Drag, enabled),
+            1003 => self.set_mouse_tracking(MouseTracking::AnyMotion, enabled),
+            1006 => self.set_mouse_encoding(MouseEncoding::Sgr, enabled),
+            1007 => self.state.modes.alternate_scroll = enabled,
+            1015 => self.set_mouse_encoding(MouseEncoding::Urxvt, enabled),
             _ => {}
+        }
+    }
+
+    /// Only one tracking mode is active at a time, and turning any of them off ends the tracking.
+    fn set_mouse_tracking(&mut self, tracking: MouseTracking, enabled: bool) {
+        self.state.modes.mouse_tracking = if enabled {
+            tracking
+        } else {
+            MouseTracking::Off
+        };
+        self.state.last_mouse_cell = None;
+    }
+
+    fn set_mouse_encoding(&mut self, encoding: MouseEncoding, enabled: bool) {
+        if enabled {
+            self.state.modes.mouse_encoding = encoding;
+        } else if self.state.modes.mouse_encoding == encoding {
+            self.state.modes.mouse_encoding = MouseEncoding::Legacy;
         }
     }
 

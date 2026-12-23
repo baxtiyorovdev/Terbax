@@ -8,12 +8,14 @@
 //! 3. **Screen buffer** ([`buffer`]): primary/alternate cell grids, bounded scrollback ring buffer
 //!    (default 5,000 lines, runtime configurable), and per-row dirty tracking.
 //! 4. **Rendering** ([`renderer`]): dirty-region styled-span frame generator compatible with Slint.
-//! 5. **Keyboard input** ([`input`]): VT100/xterm key + modifier + bracketed-paste byte encoder.
+//! 5. **Input** ([`input`], [`mouse`]): VT100/xterm key + modifier + bracketed-paste byte encoder,
+//!    and mouse reports.
 
 pub mod buffer;
 pub mod color;
 pub mod emulator;
 pub mod input;
+pub mod mouse;
 pub mod parser;
 pub mod renderer;
 pub mod state;
@@ -24,6 +26,9 @@ pub use buffer::{
 pub use color::{Cell, CellFlags, CellStyle, ColorPalette, NamedColor, RgbColor, TerminalColor};
 pub use emulator::VtTerminal;
 pub use input::{KeyInputEncoder, KeyModifiers, TerminalKey, TerminalKeyAction};
+pub use mouse::{
+    MouseAction, MouseButton, MouseEncoding, MouseEvent, MouseTracking, WHEEL_STEP_LINES,
+};
 pub use parser::AnsiParser;
 pub use renderer::{CursorRenderState, RenderUpdate, RenderedRow, RenderedSpan, TerminalRenderer};
 pub use state::{

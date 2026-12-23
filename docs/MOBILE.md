@@ -5,7 +5,7 @@
 ## Features
 
 - **Hosts and groups**: search, favorites, tags, duplicating, and import from an OpenSSH `config` file.
-- **Terminal**: tabs, touch scrolling and selection, and a key bar with `ESC`, `TAB`, sticky `CTRL` and `ALT`, arrows and more. Hardware keyboards work too.
+- **Terminal**: tabs, touch scrolling and selection, and a key bar with `ESC`, `TAB`, sticky `CTRL` and `ALT`, arrows and more. Hardware keyboards work too. In programs that use the mouse, such as `htop`, a tap is a click and a swipe turns the wheel; the keyboard opens with its key on the key bar.
 - **Files (SFTP)**: browse, upload files or whole folders, download to `Downloads/Terbax`, rename, delete, create folders and change permissions.
 - **Snippets**: saved commands to run in the open terminal; destructive ones ask first.
 - **Tunnels and connection options**: local, remote and SOCKS5 forwarding, jump hosts, timeouts, keepalive, environment variables and compression for each host.
@@ -110,6 +110,7 @@ The preview has no system pickers. It picks the file or folder in `TERBAX_PREVIE
 - [ ] Generate a key, add a host and connect. The host key prompt appears, then the shell.
 - [ ] The keyboard opens in the terminal, and the rows resize above the key bar.
 - [ ] `CTRL`, `ALT`, `^C`, arrows, scrolling, selection, copy and paste work.
+- [ ] In `htop`, a tap selects a process and a swipe scrolls the list. In `less`, a swipe scrolls the text.
 - [ ] Leave the app for a few minutes. The notification stays, and the session still answers.
 - [ ] Switch between Wi-Fi and mobile data. The session shows that it was interrupted, and **Reconnect** works.
 - [ ] Upload several files and a folder, then download them. They appear in `Downloads/Terbax`.

@@ -231,6 +231,7 @@ impl MobileTerminalAdapter {
             window.set_terminal_scroll_offset(0);
             window.set_terminal_scrollback_len(0);
             window.set_terminal_has_selection(false);
+            window.set_terminal_mouse_reporting(false);
             return;
         };
 
@@ -239,6 +240,7 @@ impl MobileTerminalAdapter {
         window.set_active_terminal_endpoint(summary.endpoint.into());
         window.set_active_terminal_status(summary.status.ui_status_code());
         window.set_active_terminal_status_label(summary.status.label().into());
+        window.set_terminal_mouse_reporting(active.mouse_reporting());
 
         let switched_tab = self.rendered_session_id.as_ref() != Some(active.id());
         if switched_tab {

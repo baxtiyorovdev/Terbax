@@ -8,6 +8,7 @@
 use crate::buffer::{DEFAULT_SCROLLBACK_LIMIT, ScreenBuffer};
 use crate::color::ColorPalette;
 use crate::input::{KeyInputEncoder, KeyModifiers, TerminalKey, TerminalKeyAction};
+use crate::mouse::{MouseAction, MouseEvent, MouseTracking, encode_mouse, encode_scroll};
 use crate::parser::AnsiParser;
 use crate::renderer::{RenderUpdate, TerminalRenderer};
 use crate::state::{GridPoint, TerminalModes, TerminalSelection, TerminalState};
@@ -175,6 +176,62 @@ impl VtTerminal {
     #[must_use]
     pub fn encode_paste(&self, text: &str) -> Vec<u8> {
         KeyInputEncoder::encode_paste(text, self.state.modes.bracketed_paste)
+    }
+
+    /// Returns `true` if the remote program wants the mouse events of the visible screen.
+    ///
+    /// While the history is shown, the cells on screen are not the ones the program knows, so
+    /// the mouse keeps working locally.
+    #[must_use]
+    pub fn mouse_reporting(&self) -> bool {
+        self.state.modes.mouse_tracking != MouseTracking::Off && self.scroll_offset() == 0
+    }
+
+    /// Encodes a pointer event for the remote program, or returns `None` if it did not ask for
+    /// it. Movement inside the same cell is reported once.
+    pub fn encode_mouse(&mut self, mut event: MouseEvent) -> Option<Vec<u8>> {
+        if !self.mouse_reporting() {
+            return None;
+        }
+        event.col = event.col.min(self.state.size.cols.saturating_sub(1));
+        event.row = event.row.min(self.state.size.rows.saturating_sub(1));
+        let position = Some((event.col, event.row));
+        let same_cell = std::mem::replace(&mut self.state.last_mouse_cell, position) == position;
+        if same_cell && matches!(event.action, MouseAction::Move(_)) {
+            return None;
+        }
+        encode_mouse(event, &self.state.modes)
+    }
+
+    /// Encodes scrolling by `lines` (positive is up) for the remote program, or returns `None`
+    /// if it scrolls the local history.
+    #[must_use]
+    pub fn encode_scroll(
+        &self,
+        lines: i32,
+        col: u16,
+        row: u16,
+        modifiers: KeyModifiers,
+    ) -> Option<Vec<u8>> {
+        if self.scroll_offset() > 0 {
+            return None;
+        }
+        let col = col.min(self.state.size.cols.saturating_sub(1));
+        let row = row.min(self.state.size.rows.saturating_sub(1));
+        encode_scroll(lines, col, row, modifiers, &self.state.modes)
+    }
+
+    /// Prepares the screen for a new shell after a lost connection: leaves the alternate screen
+    /// and forgets the modes of the program that was running, but keeps the text and history.
+    pub fn reset_modes(&mut self) {
+        self.parser
+            .advance(&mut self.state, &mut self.buffer, b"\x18\x1b[?1049l\x1b[m");
+        // `CSI r` would also move the cursor to the top, over the text that is kept.
+        self.state.scroll_top = 0;
+        self.state.scroll_bottom = self.state.size.rows.saturating_sub(1);
+        self.state.modes = TerminalModes::default();
+        self.state.last_mouse_cell = None;
+        self.buffer.mark_all_dirty();
     }
 
     /// Produces an incremental [`RenderUpdate`] for UI adapters (updating only dirty rows

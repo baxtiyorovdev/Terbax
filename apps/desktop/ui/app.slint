@@ -229,6 +229,7 @@ export component MainWindow inherits Window {
     in property <int> terminal-scrollback-len: 0;
     in property <int> terminal-scrollback-limit: 5000;
     in property <bool> terminal-has-selection: false;
+    in property <bool> terminal-mouse-reporting: false;
     in-out property <string> terminal-font-family: "JetBrains Mono";
     in-out property <int> terminal-font-size: 13;
     in-out property <bool> keepalive-enabled: true;
@@ -370,7 +371,8 @@ export component MainWindow inherits Window {
     callback terminal-key-pressed(string, bool, bool, bool, bool);
     callback terminal-touch-key(string);
     callback terminal-resized(int, int);
-    callback terminal-scrolled(int);
+    callback terminal-scrolled(int, int, int, bool, bool, bool);
+    callback terminal-mouse(int, int, int, int, bool, bool);
     callback terminal-scroll-bottom();
     callback terminal-selection-changed(int, int, int, int);
     callback terminal-selection-cleared();
@@ -974,6 +976,7 @@ export component MainWindow inherits Window {
                         scrollback-len: root.terminal-scrollback-len;
                         scrollback-limit: root.terminal-scrollback-limit;
                         has-selection: root.terminal-has-selection;
+                        mouse-reporting: root.terminal-mouse-reporting;
                         terminal-font-family: root.terminal-font-family;
                         terminal-font-size: root.terminal-font-size;
                         copy-on-select: root.copy-on-select;
@@ -988,7 +991,12 @@ export component MainWindow inherits Window {
                         }
                         touch-key-pressed(k) => { root.terminal-touch-key(k); }
                         terminal-resized(c, r) => { root.terminal-resized(c, r); }
-                        terminal-scrolled(delta) => { root.terminal-scrolled(delta); }
+                        terminal-scrolled(lines, col, row, ctrl, alt, shift) => {
+                            root.terminal-scrolled(lines, col, row, ctrl, alt, shift);
+                        }
+                        terminal-mouse(action, button, col, row, ctrl, alt) => {
+                            root.terminal-mouse(action, button, col, row, ctrl, alt);
+                        }
                         terminal-scroll-bottom => { root.terminal-scroll-bottom(); }
                         terminal-selection-changed(sc, sr, ec, er) => {
                             root.terminal-selection-changed(sc, sr, ec, er);

@@ -56,6 +56,7 @@ mod ui {
     slint::include_modules!();
 }
 
+use terminal_core::{KeyModifiers, MouseAction, MouseButton, MouseEvent};
 use ui::{KeyHostLinkItem, MainWindow, SshKeyItem, Theme};
 
 #[derive(Debug, Default)]
@@ -1805,7 +1806,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let controller = Rc::clone(&controller);
         let terminal_adapter = Rc::clone(&terminal_adapter);
         window.on_terminal_key_pressed(move |text, ctrl, alt, shift, meta| {
-            let modifiers = terminal_core::KeyModifiers {
+            let modifiers = KeyModifiers {
                 ctrl,
                 alt,
                 shift,
@@ -1846,16 +1847,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        let terminal_adapter = Rc::clone(&terminal_adapter);
+        window.on_terminal_mouse(move |action, button, col, row, ctrl, alt| {
+            let button = match button {
+                1 => Some(MouseButton::Left),
+                2 => Some(MouseButton::Middle),
+                3 => Some(MouseButton::Right),
+                _ => None,
+            };
+            let action = match (action, button) {
+                (0, Some(button)) => MouseAction::Press(button),
+                (1, Some(button)) => MouseAction::Release(button),
+                (2, button) => MouseAction::Move(button),
+                _ => return,
+            };
+            if let Some(active) = terminal_adapter.borrow().active_session() {
+                active.send_mouse(MouseEvent {
+                    action,
+                    col: grid_cell(col),
+                    row: grid_cell(row),
+                    modifiers: KeyModifiers {
+                        ctrl,
+                        alt,
+                        ..KeyModifiers::default()
+                    },
+                });
+            }
+        });
+    }
+    {
         let window_weak = window.as_weak();
         let terminal_adapter = Rc::clone(&terminal_adapter);
-        window.on_terminal_scrolled(move |delta| {
+        window.on_terminal_scrolled(move |lines, col, row, ctrl, alt, shift| {
             let mut adapter = terminal_adapter.borrow_mut();
             if let Some(active) = adapter.active_session() {
-                if delta > 0 {
-                    active.scroll_up(delta as usize);
-                } else if delta < 0 {
-                    active.scroll_down(delta.unsigned_abs() as usize);
-                }
+                let modifiers = KeyModifiers {
+                    ctrl,
+                    alt,
+                    shift,
+                    meta: false,
+                };
+                active.scroll_at(lines, grid_cell(col), grid_cell(row), modifiers);
                 if let Some(win) = window_weak.upgrade() {
                     adapter.sync_ui(&win, false);
                 }
@@ -2294,6 +2326,11 @@ pub(crate) fn apply_snapshot(window: &MainWindow, snapshot: &AppSnapshot) {
         )
         .into(),
     );
+}
+
+/// Converts a cell index of the terminal page, which is never negative.
+fn grid_cell(index: i32) -> u16 {
+    u16::try_from(index.max(0)).unwrap_or(u16::MAX)
 }
 
 fn sync_keys_ui(window: &MainWindow, controller: &AppController, ui_state: &KeyUiState) {
