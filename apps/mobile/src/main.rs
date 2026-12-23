@@ -2,7 +2,7 @@
 //!
 //! - On **Android**: Android loads the `cdylib` (`android_main` in `android_bridge.rs`)
 //!   directly; this `main()` is unused on Android.
-//! - On **Desktop** (Linux / macOS / Windows): launches a 390×844 mobile UI preview
+//! - On **Desktop** (Linux / Windows): launches a 390×844 mobile UI preview
 //!   window backed by local sandboxed storage for rapid development & visual testing.
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

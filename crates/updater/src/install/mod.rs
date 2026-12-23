@@ -4,16 +4,10 @@
 //! may it be replaced?), `file_name` (which release file fits) and `install`.
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "android", path = "android.rs")]
 #[cfg_attr(
-    not(any(
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "android",
-        windows
-    )),
+    not(any(target_os = "linux", target_os = "android", windows)),
     path = "unsupported.rs"
 )]
 mod imp;
@@ -37,7 +31,7 @@ impl Restart {
 }
 
 /// Architecture as spelled in release file names.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(target_os = "linux", windows))]
 const ARCH: &str = if cfg!(target_arch = "aarch64") {
     "arm64"
 } else {
@@ -45,7 +39,7 @@ const ARCH: &str = if cfg!(target_arch = "aarch64") {
 };
 
 /// Whether files in `dir` can be replaced by the current user.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(target_os = "linux", windows))]
 fn is_writable(dir: &std::path::Path) -> bool {
     let probe = dir.join(format!(".terbax-write-test-{}", std::process::id()));
     let writable = std::fs::File::create(&probe).is_ok();

@@ -40,7 +40,6 @@ updater = { path = "crates/updater" }
 
 # External dependencies (strictly limited to actively used crates)
 android-native-keyring-store = "2.0.0"
-apple-native-keyring-store = "1.0.3"
 arboard = "3.7.0"
 argon2 = { version = "0.6.0", features = ["zeroize"] }
 base64 = "0.23.1"

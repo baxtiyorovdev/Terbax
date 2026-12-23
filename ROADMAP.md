@@ -54,6 +54,6 @@ This roadmap outlines the phased evolution of Terbax from its Rust + Slint works
 
 ## Phase 6 — Polish, Packaging & Security Hardening
 
-- [x] Native desktop installers/packages and code signing (Windows MSI/ZIP + Authenticode, macOS DMG/tar.gz, Linux AppImage/deb/tar.gz + GPG).
+- [x] Native desktop installers/packages and code signing (Windows MSI/ZIP + Authenticode, Linux AppImage/deb/tar.gz + GPG).
 - [ ] Keyboard shortcut customization, accessibility audit, and theme refinement.
 - [ ] Security review of cryptographic vault handling, known-host validation, and memory zeroization.

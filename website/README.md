@@ -27,7 +27,7 @@ node --test website/detect.test.js
 ## How downloads stay current
 
 On load the page asks the GitHub API for the latest release and matches files by the end of
-their names (`windows-x64.msi`, `macos-arm64.dmg`, ...). A new release needs no change here.
+their names (`windows-x64.msi`, `linux-x64.AppImage`, ...). A new release needs no change here.
 If you rename the release files in `.github/workflows/release.yml`, update `FILES` in `app.js`.
 
 If GitHub does not answer, the page links to the release in `FALLBACK` (`app.js`).
