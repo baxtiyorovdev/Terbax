@@ -1,21 +1,24 @@
 # Terbax Security Architecture & Decisions
 
-This document records the cryptographic design, secret-storage boundaries, platform provider behavior, known limitations, and threat-model decisions for **Terbax** (specifically covering the Phase 4 SSH Key Manager and supporting `crypto`, `platform`, and `storage` crates).
+This document records the cryptographic design, secret-storage boundaries, platform provider behavior, known limitations, and threat-model decisions for **Terbax** on desktop and Android: SSH keys and the vault, connections and server keys, SFTP, forwarding, backups and the terminal.
+
+It has been reviewed by the project itself, most recently in December 2026 (section 10). An independent review has not been done.
 
 ---
 
 ## 1. Threat Model & Scope
 
-### In Scope (Current Phase)
+### In Scope
 - Generating, importing, validating, fingerprinting, renaming, associating, exporting, and deleting SSH keys locally without ever writing plaintext private keys to SQLite.
 - Protecting private key material at rest using OS-managed secure storage where available, or an explicit passphrase-protected authenticated encrypted vault where unavailable.
 - Creating and restoring portable offline encrypted SSH key backups with authenticated encryption.
+- Connecting only to servers whose host key the user has accepted, directly and through jump hosts, and blocking a changed key.
+- Keeping data from a server (file names, terminal output) from reaching local files or running commands by itself.
 - Preventing accidental exposure of private key material in logs, `Debug` output, database tables, or default UI views.
 
 ### Out of Scope / Deferred
-- **SSH network transport and remote authentication** are intentionally not implemented in this phase (`crates/ssh-core` contains interfaces only).
-- **Hardware security keys** (FIDO2/U2F `sk-ssh-ed25519`, PKCS#11, PIV/YubiKey) are deferred to a future phase.
-- **OS biometric gating** (Windows Hello / Touch ID / Android BiometricPrompt per-operation prompts) is not yet integrated into the desktop UI.
+- **Hardware security keys** (FIDO2/U2F `sk-ssh-ed25519`, PKCS#11, PIV/YubiKey) are not supported yet.
+- **OS biometric gating** (Windows Hello / Touch ID / Android BiometricPrompt per-operation prompts) is not integrated.
 - **Compromised OS user session / root / kernel attacker**: Once the user's OS session is unlocked and an attacker can run arbitrary code as the same OS user, any local desktop credential store accessible to that user can be queried. Passphrase-protected private keys provide defense-in-depth against offline credential extraction.
 
 ---
@@ -83,7 +86,7 @@ All private key storage goes through `platform::SecureSecretStore` (`crates/plat
 
 | Platform | Provider Struct | Underlying Mechanism | Honest Limitations & Runtime Requirements |
 | --- | --- | --- | --- |
-| **Windows** | `WindowsCredentialManagerStore` | Win32 Credential Manager (`windows-native-keyring-store`) | Windows caps `CRED_MAX_CREDENTIAL_BLOB_SIZE` at **2,560 bytes**. Keys ≤ 1,800 bytes (Ed25519, ECDSA) are stored in a single generic credential; larger keys (e.g. RSA-4096) are transparently split into 1,536-byte chunks (`<account>::chunk::N`) with a manifest at `<account>` and full rollback/cleanup on error or delete. Credentials are protected by Windows DPAPI tied to the logged-in Windows user account; another process running as the same Windows user can read generic credentials unless the SSH key itself is also passphrase-protected. |
+| **Windows** | `WindowsCredentialManagerStore` | Win32 Credential Manager (`windows-native-keyring-store`) | Windows caps `CRED_MAX_CREDENTIAL_BLOB_SIZE` at **2,560 bytes**. Keys ≤ 1,800 bytes (Ed25519, ECDSA) are stored in a single generic credential; larger keys (e.g. RSA-4096) are transparently split into 1,536-byte chunks (`<account>::chunk::N`) with a manifest at `<account>` . If replacing a value fails halfway, the previous value is written back. Credentials are protected by Windows DPAPI tied to the logged-in Windows user account; another process running as the same Windows user can read generic credentials unless the SSH key itself is also passphrase-protected. |
 | **macOS** | `MacOsKeychainStore` | macOS Security Framework Keychain (`apple-native-keyring-store` with `keychain` feature) | Depends on the user's login Keychain being unlocked. Unsigned local development binaries may trigger repeated macOS Keychain ACL authorization dialogs on rebuild until signed with a consistent Developer ID / Apple Development certificate. |
 | **Linux** | `LinuxSecretServiceStore` | FreeDesktop Secret Service over D-Bus (`zbus-secret-service-keyring-store`, pure-Rust crypto) | Requires a running, unlocked D-Bus Secret Service daemon (e.g., `gnome-keyring-daemon` or KWallet's Secret Service bridge). On headless servers, minimal window managers, or SSH sessions without a Secret Service daemon, `platform_secure_secret_store()` returns `PlatformError::SecretStoreUnavailable` and Terbax prompts the user to unlock/initialize the explicit `EncryptedFileSecretStore` fallback. |
 | **Android** | `AndroidKeystoreStore` | Android Keystore + Encrypted SharedPreferences (`android-native-keyring-store`) | **Cannot run in desktop builds or unit tests.** Requires the Android host app (`apps/mobile`), whose activity initializes `ndk-context`. Hardware-backed TEE / StrongBox backing depends on device OEM support. |
@@ -94,7 +97,8 @@ When `platform_secure_secret_store()` returns `PlatformError::SecretStoreUnavail
 - Terbax wires `EncryptedFileSecretStore` pointing to `<data_dir>/secrets.tbxvault` in a **locked** state.
 - Any attempt to store, read, or delete private keys while locked returns `PlatformError::SecretStoreLocked`.
 - The user must explicitly supply a passphrase via the UI (`UnlockVaultDialog`) or API (`initialize` / `unlock` / `unlock_or_initialize`).
-- Every write re-encrypts the entire vault with a fresh 256-bit salt and fresh 192-bit nonce using Argon2id + XChaCha20-Poly1305 (`TBX1` envelope), writes to a unique temporary file with `0600` permissions on Unix, calls `sync_all()`, and atomically renames over the target vault file.
+- Every write re-encrypts the entire vault with a fresh 256-bit salt and fresh 192-bit nonce using Argon2id + XChaCha20-Poly1305 (`TBX1` envelope), writes to a unique temporary file with `0600` permissions on Unix, calls `sync_all()`, atomically renames over the target vault file, and syncs the directory on Unix.
+- The serialized vault contents are zeroed after every read and write.
 - Calling `lock()` drops and zeroes the cached decrypted secrets and vault passphrase from memory.
 
 ---
@@ -127,7 +131,7 @@ When `platform_secure_secret_store()` returns `PlatformError::SecretStoreUnavail
 - **Explicit Private Key Export Confirmation:**
   - Enforced in **both** the UI (`ExportKeyDialog`) and the domain API (`PrivateKeyExportConfirmation::ExplicitlyConfirmed`).
   - The UI requires acknowledging a red security warning checkbox, typing `EXPORT` in uppercase, and verifying the key's passphrase (if protected).
-  - Exported private keys are written directly to the chosen file path (with `0600` permissions on Unix) and are never printed to the UI or toast notifications.
+  - Exported private keys are written directly to the chosen file path (with `0600` permissions on Unix). An existing file is never replaced. Keys are never printed to the UI or toast notifications.
 - **Masked Inputs:** All passphrase inputs use `InputType.password`.
 - **Clipboard Hygiene:** Only public keys and SHA-256 fingerprints offer clipboard copy actions; private keys are never copied to the system clipboard.
 - **Destructive Delete Confirmation:** Deleting a key requires confirmation via `ConfirmationDialog`, showing the key name, SHA-256 fingerprint, storage backend, and count of hosts that will be unlinked.
@@ -181,4 +185,16 @@ Port forwarding, jump hosts, command snippets and connection profiles are all op
 - Profiles hold only non-secret options: connection timeout, keepalive interval, preferred authentication method, terminal type, environment variables, compression, forwarding rules and jump-host references. Deleting a server cascades to its profile.
 - **Environment variables** are sent to the server inside the encrypted SSH channel, but they are stored unencrypted locally, may be logged or visible to other users on the server, and are only accepted for names allowed by the server's `AcceptEnv`. Names must be POSIX identifiers (at most 32 variables); values may not contain NUL or newlines. Do not put secrets in them.
 - **Compression** is off by default. Compressing before encryption can, in theory, leak information about the data through ciphertext length when attacker-controlled and secret data share a stream; enable it only on slow links where it helps.
-- Profiles, snippets and forwarding rules are not yet included in `.sshx` backups.
+- Profiles, snippets and forwarding rules are included in `.sshx` backups. Encrypt the backup if they are private.
+
+---
+
+## 10. Connections, Host Keys and Terminal
+
+- **Host keys** are compared with the ones saved in the local database for the exact `host:port`. An unknown key needs the user's decision, a changed key ends the connection. If the records cannot be read, the connection fails instead of continuing unchecked.
+- **A second key is not a changed key.** Terbax asks a known server for the type of key it already has, so a server that adds another key type does not show a false warning that teaches people to ignore real ones.
+- **Time to check the fingerprint.** Waiting for the user's answer does not count toward the connection timeout.
+- **`ssh-rsa` (SHA-1) signatures** are still accepted from servers for compatibility with old systems. Prefer Ed25519 host keys.
+- **Pasting** in bracketed mode removes `ESC`, `Ctrl+C` and the 8-bit `CSI` character. Otherwise copied text could end the paste early and have its remainder run as a command. Programs without bracketed paste run pasted lines as typed, so check what you copy.
+- **The database** is readable only by its owner on Unix (`0600`). It holds host names, user names, notes, snippets and environment variables without encryption.
+- **Keyboard shortcuts** never take `Ctrl+letter` or `Alt+key` from a focused terminal, and none of them works while a dialog waits for an answer. The focus of a delete confirmation starts on *Cancel*, and host key questions have no default button.

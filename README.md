@@ -90,11 +90,12 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 | **Jump hosts** | Chains of up to 4 hops, each host key verified; `ProxyCommand` on desktop |
 | **Snippets** | Saved commands you can run in the active terminal; destructive ones ask first |
 | **Profiles** | Timeout, keepalive, authentication, environment and compression per server |
+| **Keyboard** | Full control without a mouse on desktop, shortcuts you can change, labels for screen readers |
 | **Backup** | One encrypted `.sshx` file, with a preview and conflict resolution on restore |
 
-The Android app shares the same SSH core and has all of these features in a touch interface, except
-`ProxyCommand`. Sessions, tunnels and transfers stay open in the background, and new versions install from
-the app. See the [Android guide](docs/MOBILE.md).
+The Android app shares the same SSH core and has these features in a touch interface, except
+`ProxyCommand` and keyboard shortcuts. Sessions, tunnels and transfers stay open in the background, and
+new versions install from the app. See the [Android guide](docs/MOBILE.md).
 
 <table>
 <tr>
