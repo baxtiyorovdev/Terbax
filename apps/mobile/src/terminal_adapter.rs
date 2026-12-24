@@ -4,10 +4,12 @@
 //! touch selection, and host-key verification prompts.
 
 use crate::shell::with_shell;
-use crate::ui::{MobileTabItem, MobileTerminalRowItem, MobileTerminalSpanItem, MobileWindow};
+use crate::ui::{
+    MobileTabItem, MobileTerminalRowItem, MobileTerminalSpanItem, MobileWindow, TerminalSearchUi,
+};
 use app_core::{
     AppController, MobileSpecialKey, MobileTerminalInputController, TerminalNotifyFn,
-    TerminalSessionId, TerminalSessionManager,
+    TerminalSessionId, TerminalSessionManager, TerminalSessionStatus,
 };
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use ssh_core::{HostKeyDecision, HostKeyStatus, PendingHostKeyPrompt};
@@ -17,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use terminal_core::{
     CursorStyle, KeyInputEncoder, KeyModifiers, RenderUpdate, RenderedRow, RenderedSpan, RgbColor,
-    TerminalKeyAction, TerminalSize,
+    SearchDirection, TerminalKeyAction, TerminalSize,
 };
 
 /// Zero-width spaces kept in front of the text in the soft-keyboard `TextInput`, so that
@@ -232,6 +234,8 @@ impl MobileTerminalAdapter {
             window.set_terminal_scrollback_len(0);
             window.set_terminal_has_selection(false);
             window.set_terminal_mouse_reporting(false);
+            window.set_active_terminal_reconnecting(false);
+            window.global::<TerminalSearchUi>().set_open(false);
             return;
         };
 
@@ -240,11 +244,23 @@ impl MobileTerminalAdapter {
         window.set_active_terminal_endpoint(summary.endpoint.into());
         window.set_active_terminal_status(summary.status.ui_status_code());
         window.set_active_terminal_status_label(summary.status.label().into());
+        window.set_active_terminal_reconnecting(matches!(
+            summary.status,
+            TerminalSessionStatus::Reconnecting(_)
+        ));
         window.set_terminal_mouse_reporting(active.mouse_reporting());
 
         let switched_tab = self.rendered_session_id.as_ref() != Some(active.id());
         if switched_tab {
-            self.rendered_session_id = Some(active.id().clone());
+            let previous = self.rendered_session_id.replace(active.id().clone());
+            let search = window.global::<TerminalSearchUi>();
+            if search.get_open() {
+                // The search moves to the new tab, but does not scroll it.
+                if let Some(previous) = previous.and_then(|id| self.manager.get(&id)) {
+                    previous.set_search("", false, false);
+                }
+                active.set_search(&search.get_query(), search.get_case_sensitive(), false);
+            }
             active.resize(self.viewport_size);
         }
 
@@ -294,6 +310,35 @@ impl MobileTerminalAdapter {
         window.set_terminal_scroll_offset(i32::try_from(update.scroll_offset).unwrap_or(0));
         window.set_terminal_scrollback_len(i32::try_from(update.scrollback_len).unwrap_or(0));
         window.set_terminal_has_selection(update.has_selection);
+
+        let matches = update.search.unwrap_or_default();
+        let search = window.global::<TerminalSearchUi>();
+        search.set_current(i32::try_from(matches.current).unwrap_or(i32::MAX));
+        search.set_total(i32::try_from(matches.total).unwrap_or(i32::MAX));
+        search.set_limited(matches.limited);
+    }
+
+    /// Searches the active tab for the text in the search bar, or ends the search if the bar
+    /// is closed.
+    pub fn update_search(&mut self, window: &MobileWindow) {
+        let search = window.global::<TerminalSearchUi>();
+        let query = if search.get_open() {
+            search.get_query()
+        } else {
+            SharedString::default()
+        };
+        if let Some(active) = self.manager.active_session() {
+            active.set_search(&query, search.get_case_sensitive(), true);
+            self.sync_ui(window, false);
+        }
+    }
+
+    /// Goes to the next match in the active tab.
+    pub fn search_step(&mut self, window: &MobileWindow, direction: SearchDirection) {
+        if let Some(active) = self.manager.active_session() {
+            active.search_step(direction);
+            self.sync_ui(window, false);
+        }
     }
 
     /// Processes a press on the mobile special-key toolbar (`ESC`, `TAB`, `CTRL`, `ALT`, `^C`, `^D`, arrows).

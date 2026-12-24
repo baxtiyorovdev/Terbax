@@ -6,6 +6,7 @@ import { IconButton } from "../components/icon_button.slint";
 import { Palette, Chip, KeyValueRow, LinkText } from "../components/ui_kit.slint";
 import { SnippetsUi } from "snippets_page.slint";
 import { AppButton } from "../components/button.slint";
+import { TerminalSearchBar, TerminalSearchUi } from "../components/terminal_search.slint";
 import { EmptyState } from "../components/empty_state.slint";
 
 component TouchKeyButton inherits Rectangle {
@@ -219,11 +220,15 @@ export component TerminalPage inherits VerticalLayout {
     callback paste-clicked();
     callback clear-clicked();
     callback reconnect-clicked();
+    callback stop-reconnecting-clicked();
     callback close-session-clicked();
     callback cycle-font-family();
     callback font-size-delta(int);
     callback open-snippets();
     callback focus-changed(bool);
+
+    // The connection was lost and is being restored.
+    in property <bool> reconnecting: false;
 
     // While a dialog is open the terminal must not take the focus from it.
     in property <bool> dialog-open: false;
@@ -366,6 +371,14 @@ export component TerminalPage inherits VerticalLayout {
                         label: "Paste";
                         small: true;
                         clicked => { root.paste-clicked(); term-focus.focus(); }
+                    }
+
+                    IconButton {
+                        icon: "search";
+                        label: "Find in terminal";
+                        small: true;
+                        active: TerminalSearchUi.open;
+                        clicked => { TerminalSearchUi.show(); }
                     }
 
                     IconButton {
@@ -674,6 +687,7 @@ export component TerminalPage inherits VerticalLayout {
             if root.scroll-offset > 0 : Rectangle {
                 x: parent.width - self.width - 16px;
                 y: parent.height - self.height - 12px;
+                width: jump-label.preferred-width;
                 height: 28px;
                 border-radius: Theme.radius-sm;
                 background: Theme.bg-surface-elevated;
@@ -690,7 +704,7 @@ export component TerminalPage inherits VerticalLayout {
                     }
                 }
 
-                HorizontalLayout {
+                jump-label := HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
                     spacing: 6px;
@@ -705,8 +719,18 @@ export component TerminalPage inherits VerticalLayout {
                 }
             }
 
+            if TerminalSearchUi.open : TerminalSearchBar {
+                x: parent.width - self.width - 16px;
+                y: 10px;
+                width: Math.min(420px, parent.width - 28px);
+                closed => {
+                    term-focus.focus();
+                    TerminalSearchUi.hide();
+                }
+            }
+
             // Unfocused keyboard hint chip (bottom-left) when live and unfocused
-            if root.active-status == 1 && !term-focus.has-focus : Rectangle {
+            if root.active-status == 1 && !term-focus.has-focus && !TerminalSearchUi.open : Rectangle {
                 x: 12px;
                 y: parent.height - self.height - 10px;
                 height: 24px;
@@ -737,7 +761,7 @@ export component TerminalPage inherits VerticalLayout {
         }
 
         // Disconnected / Error status banner (preserves full terminal output above for reading/copying)
-        if root.active-status == 0 || root.active-status == 3 : Rectangle {
+        if root.active-status == 0 || root.active-status == 3 || root.reconnecting : Rectangle {
             height: 52px;
             background: Theme.bg-terminal;
 
@@ -761,7 +785,7 @@ export component TerminalPage inherits VerticalLayout {
                         height: 8px;
                         y: (parent.height - self.height) / 2;
                         border-radius: 4px;
-                        background: Theme.status-error;
+                        background: root.reconnecting ? Theme.status-connecting : Theme.status-error;
                     }
 
                     VerticalLayout {
@@ -770,7 +794,8 @@ export component TerminalPage inherits VerticalLayout {
                         spacing: 1px;
 
                         Text {
-                            text: (root.active-session-title != "" ? root.active-session-title : "Session") + " disconnected";
+                            property <string> name: root.active-session-title != "" ? root.active-session-title : "Session";
+                            text: self.name + (root.reconnecting ? " lost its connection" : " disconnected");
                             color: Theme.text-primary;
                             font-size: Theme.font-sm;
                             font-weight: 600;
@@ -778,7 +803,7 @@ export component TerminalPage inherits VerticalLayout {
                         }
 
                         Text {
-                            text: root.active-status-label;
+                            text: root.active-status-label + (root.reconnecting ? ". Keys you press now are not sent." : "");
                             color: Theme.text-secondary;
                             font-size: Theme.font-xs;
                             overflow: elide;
@@ -786,15 +811,21 @@ export component TerminalPage inherits VerticalLayout {
                     }
 
                     AppButton {
-                        label: "Close tab";
+                        label: root.reconnecting ? "Stop" : "Close tab";
                         variant: "ghost";
                         size: "sm";
                         y: (parent.height - self.height) / 2;
-                        clicked => { root.close-session-clicked(); }
+                        clicked => {
+                            if root.reconnecting {
+                                root.stop-reconnecting-clicked();
+                            } else {
+                                root.close-session-clicked();
+                            }
+                        }
                     }
 
                     AppButton {
-                        label: "Reconnect";
+                        label: root.reconnecting ? "Try now" : "Reconnect";
                         variant: "primary";
                         size: "sm";
                         y: (parent.height - self.height) / 2;

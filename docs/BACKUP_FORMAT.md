@@ -255,6 +255,7 @@ for port 22, `[hostname]:port` otherwise.
     "confirm_before_close": true,
     "copy_on_select": false,
     "bell_enabled": false,
+    "auto_reconnect": true,
     "shortcuts": { "search": "Mod+Shift+K", "new_server": "" }
   }
 }

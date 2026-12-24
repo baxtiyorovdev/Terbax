@@ -25,7 +25,7 @@
 
 ### Background work
 
-While a session, tunnel or transfer is open, a notification shows that Terbax is running, and Android keeps the app alive. Some manufacturers stop background apps anyway, and long sleep or a network change can break a connection. Terbax then marks the session as interrupted and offers **Reconnect**. Swiping the app away from the recent apps closes all sessions.
+While a session, tunnel or transfer is open, a notification shows that Terbax is running, and Android keeps the app alive. Some manufacturers stop background apps anyway, and long sleep or a network change can break a connection. Terbax then reconnects the terminal sessions by itself as soon as the network is back, and opens a new shell in each. **Stop** ends the attempts, and *Reconnect automatically* in the settings turns this off: sessions are then marked as interrupted and offer **Reconnect**. Swiping the app away from the recent apps closes all sessions.
 
 ### Permissions
 
@@ -112,7 +112,8 @@ The preview has no system pickers. It picks the file or folder in `TERBAX_PREVIE
 - [ ] `CTRL`, `ALT`, `^C`, arrows, scrolling, selection, copy and paste work.
 - [ ] In `htop`, a tap selects a process and a swipe scrolls the list. In `less`, a swipe scrolls the text.
 - [ ] Leave the app for a few minutes. The notification stays, and the session still answers.
-- [ ] Switch between Wi-Fi and mobile data. The session shows that it was interrupted, and **Reconnect** works.
+- [ ] Switch between Wi-Fi and mobile data. The session shows that the connection was lost and returns by itself. With *Reconnect automatically* off, it shows that it was interrupted, and **Reconnect** works.
+- [ ] More keys → search: the keyboard opens, the matches are highlighted, the arrows go through them, and Back closes the search.
 - [ ] Upload several files and a folder, then download them. They appear in `Downloads/Terbax`.
 - [ ] Start a local tunnel and open it in the phone's browser.
 - [ ] Back closes sheets and pages first, and then leaves the app without closing sessions.

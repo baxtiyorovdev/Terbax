@@ -221,6 +221,23 @@ impl SshError {
         current
     }
 
+    /// Whether the connection may work again later without the user doing anything: the network
+    /// or the server is unavailable, but nothing was refused for security reasons.
+    #[must_use]
+    pub fn is_transient(&self) -> bool {
+        match self.root_cause() {
+            Self::ConnectionRefused { .. }
+            | Self::DnsFailure { .. }
+            | Self::Timeout { .. }
+            | Self::ServerDisconnected { .. }
+            | Self::NetworkInterruption(_)
+            | Self::ProxyCommandFailed(_) => true,
+            // A jump host is reachable, but the next server is not.
+            Self::ChannelFailed(_) => matches!(self, Self::HopFailed { .. }),
+            _ => false,
+        }
+    }
+
     /// Wraps `self` with ProxyJump hop context (idempotent: an already-wrapped error is
     /// returned unchanged so the innermost failing hop is reported).
     #[must_use]

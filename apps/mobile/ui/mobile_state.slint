@@ -45,6 +45,33 @@ export global TextTools {
     pure callback composed-at(string, int, string, string, string) -> int;
 }
 
+// Search in the active terminal tab, done in `terminal_adapter.rs`.
+export global TerminalSearchUi {
+    in-out property <bool> open: false;
+    in-out property <string> query: "";
+    in-out property <bool> case-sensitive: false;
+    // 1-based number of the current match, 0 if there is none
+    in property <int> current: 0;
+    in property <int> total: 0;
+    // There are more matches than are counted
+    in property <bool> limited: false;
+
+    // The query or an option changed.
+    callback updated();
+    // Go to the match above (true) or below.
+    callback step(bool);
+
+    public function show() {
+        root.open = true;
+        root.updated();
+    }
+
+    public function hide() {
+        root.open = false;
+        root.updated();
+    }
+}
+
 export global SftpUi {
     // 0 = not connected, 1 = connected, 2 = connecting, 3 = connection lost
     in property <int> status: 0;

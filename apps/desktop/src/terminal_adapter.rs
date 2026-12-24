@@ -6,12 +6,12 @@
 //! - Uses event-driven `slint::invoke_from_event_loop` wakeups (coalesced per batch)
 //!   with zero high-frequency UI polling.
 
-use crate::ui::{MainWindow, TabItem, TerminalRowItem, TerminalSpanItem};
+use crate::ui::{MainWindow, TabItem, TerminalRowItem, TerminalSearchUi, TerminalSpanItem};
 use app_core::{
     AppController, InteractiveTerminalSession, TerminalNotifyFn, TerminalSessionId,
-    TerminalSessionManager,
+    TerminalSessionManager, TerminalSessionStatus,
 };
-use slint::{Color, Model, ModelRc, SharedString, VecModel, Weak};
+use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use ssh_core::{HostKeyDecision, HostKeyStatus, PendingHostKeyPrompt};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use terminal_core::{
     CursorStyle, KeyInputEncoder, KeyModifiers, RenderUpdate, RenderedRow, RenderedSpan, RgbColor,
-    TerminalKey, TerminalKeyAction, TerminalSize,
+    SearchDirection, TerminalKey, TerminalKeyAction, TerminalSize,
 };
 
 /// Curated monospace font families available in the quick font switcher.
@@ -161,6 +161,8 @@ impl DesktopTerminalAdapter {
             window.set_terminal_scrollback_len(0);
             window.set_terminal_has_selection(false);
             window.set_terminal_mouse_reporting(false);
+            window.set_active_terminal_reconnecting(false);
+            window.global::<TerminalSearchUi>().set_open(false);
             return;
         };
 
@@ -169,6 +171,10 @@ impl DesktopTerminalAdapter {
         window.set_active_terminal_endpoint(summary.endpoint.into());
         window.set_active_terminal_status(summary.status.ui_status_code());
         window.set_active_terminal_status_label(summary.status.label().into());
+        window.set_active_terminal_reconnecting(matches!(
+            summary.status,
+            TerminalSessionStatus::Reconnecting(_)
+        ));
         window.set_terminal_mouse_reporting(active.mouse_reporting());
         window.set_default_terminal_size(
             format!("{}x{}", summary.size.cols, summary.size.rows).into(),
@@ -176,7 +182,15 @@ impl DesktopTerminalAdapter {
 
         let switched_tab = self.rendered_session_id.as_ref() != Some(active.id());
         if switched_tab {
-            self.rendered_session_id = Some(active.id().clone());
+            let previous = self.rendered_session_id.replace(active.id().clone());
+            let search = window.global::<TerminalSearchUi>();
+            if search.get_open() {
+                // The search moves to the new tab, but does not scroll it.
+                if let Some(previous) = previous.and_then(|id| self.manager.get(&id)) {
+                    previous.set_search("", false, false);
+                }
+                active.set_search(&search.get_query(), search.get_case_sensitive(), false);
+            }
             // Ensure newly selected tab matches current viewport dimensions.
             active.resize(self.viewport_size);
         }
@@ -230,6 +244,35 @@ impl DesktopTerminalAdapter {
         window
             .set_terminal_scrollback_limit(i32::try_from(update.scrollback_limit).unwrap_or(5000));
         window.set_terminal_has_selection(update.has_selection);
+
+        let matches = update.search.unwrap_or_default();
+        let search = window.global::<TerminalSearchUi>();
+        search.set_current(i32::try_from(matches.current).unwrap_or(i32::MAX));
+        search.set_total(i32::try_from(matches.total).unwrap_or(i32::MAX));
+        search.set_limited(matches.limited);
+    }
+
+    /// Searches the active tab for the text in the search bar, or ends the search if the bar
+    /// is closed.
+    pub fn update_search(&mut self, window: &MainWindow) {
+        let search = window.global::<TerminalSearchUi>();
+        let query = if search.get_open() {
+            search.get_query()
+        } else {
+            SharedString::default()
+        };
+        if let Some(active) = self.manager.active_session() {
+            active.set_search(&query, search.get_case_sensitive(), true);
+            self.sync_ui(window, false);
+        }
+    }
+
+    /// Goes to the next match in the active tab.
+    pub fn search_step(&mut self, window: &MainWindow, direction: SearchDirection) {
+        if let Some(active) = self.manager.active_session() {
+            active.search_step(direction);
+            self.sync_ui(window, false);
+        }
     }
 
     /// Processes a keyboard event from Slint's `FocusScope` and executes the encoded action.

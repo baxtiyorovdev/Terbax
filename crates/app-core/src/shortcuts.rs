@@ -15,6 +15,7 @@ pub enum ShortcutAction {
     CloseTab,
     NextTab,
     PreviousTab,
+    FindInTerminal,
     ShowHosts,
     ShowTerminal,
     ShowSftp,
@@ -25,13 +26,14 @@ pub enum ShortcutAction {
 
 impl ShortcutAction {
     /// Every action, in the order shown in Settings.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Search,
         Self::QuickConnect,
         Self::NewServer,
         Self::CloseTab,
         Self::NextTab,
         Self::PreviousTab,
+        Self::FindInTerminal,
         Self::ShowHosts,
         Self::ShowTerminal,
         Self::ShowSftp,
@@ -50,6 +52,7 @@ impl ShortcutAction {
             Self::CloseTab => "close_tab",
             Self::NextTab => "next_tab",
             Self::PreviousTab => "previous_tab",
+            Self::FindInTerminal => "find_in_terminal",
             Self::ShowHosts => "show_hosts",
             Self::ShowTerminal => "show_terminal",
             Self::ShowSftp => "show_sftp",
@@ -75,6 +78,7 @@ impl ShortcutAction {
             Self::CloseTab => "Close terminal tab",
             Self::NextTab => "Next terminal tab",
             Self::PreviousTab => "Previous terminal tab",
+            Self::FindInTerminal => "Find in terminal",
             Self::ShowHosts => "Go to Hosts",
             Self::ShowTerminal => "Go to Terminal",
             Self::ShowSftp => "Go to SFTP",
@@ -86,16 +90,17 @@ impl ShortcutAction {
 
     fn default_chord(self) -> KeyChord {
         let primary = |key| KeyChord::new(key).with_primary();
-        // `Ctrl+T` and `Ctrl+W` belong to the shell.
-        let tab_command = |key| primary(key).with_shift();
+        // `Ctrl+T`, `Ctrl+W` and `Ctrl+F` belong to the shell.
+        let terminal_command = |key| primary(key).with_shift();
         let tab_switch = primary(ChordKey::Tab);
         match self {
             Self::Search => primary(ChordKey::Letter('K')),
-            Self::QuickConnect => tab_command(ChordKey::Letter('T')),
+            Self::QuickConnect => terminal_command(ChordKey::Letter('T')),
             Self::NewServer => primary(ChordKey::Letter('N')),
-            Self::CloseTab => tab_command(ChordKey::Letter('W')),
+            Self::CloseTab => terminal_command(ChordKey::Letter('W')),
             Self::NextTab => tab_switch,
             Self::PreviousTab => tab_switch.with_shift(),
+            Self::FindInTerminal => terminal_command(ChordKey::Letter('F')),
             Self::ShowHosts => primary(ChordKey::Digit(1)),
             Self::ShowTerminal => primary(ChordKey::Digit(2)),
             Self::ShowSftp => primary(ChordKey::Digit(3)),
@@ -459,6 +464,7 @@ mod tests {
             ShortcutAction::CloseTab,
             ShortcutAction::NextTab,
             ShortcutAction::PreviousTab,
+            ShortcutAction::FindInTerminal,
             ShortcutAction::ShowHosts,
         ] {
             assert!(!map.chord(action).unwrap().belongs_to_shell());

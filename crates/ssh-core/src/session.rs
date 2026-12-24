@@ -1373,6 +1373,11 @@ impl SshSession {
     /// Security failures (changed host keys, rejected unknown hosts, authentication failures,
     /// invalid passphrases) and explicit cancellations are NEVER retried automatically.
     pub async fn reconnect(&self) -> Result<(), SshError> {
+        self.reconnect_with(self.config.reconnect_policy).await
+    }
+
+    /// Like [`Self::reconnect`], but with another retry policy.
+    pub async fn reconnect_with(&self, policy: ReconnectPolicy) -> Result<(), SshError> {
         let _lifecycle = self.lifecycle_lock.lock().await;
         self.config.validate()?;
 
@@ -1380,7 +1385,6 @@ impl SshSession {
         self.release_transport_inner(true).await;
 
         let token = self.reset_cancel_token();
-        let policy = self.config.reconnect_policy;
         let max_attempts = policy.max_attempts.max(1);
         let mut backoff = policy.initial_backoff;
         let mut last_err = SshError::NotConnected;
@@ -1403,7 +1407,7 @@ impl SshSession {
                 }
                 Err(err) => {
                     last_err = err.clone();
-                    let retryable = is_retryable_reconnect_error(&err);
+                    let retryable = err.is_transient();
                     if !retryable || attempt == max_attempts {
                         break;
                     }
@@ -2108,17 +2112,6 @@ async fn teardown_chain(chain: Vec<ClientHandle>) {
         }
         drop(handle);
     }
-}
-
-const fn is_retryable_reconnect_error(err: &SshError) -> bool {
-    matches!(
-        err,
-        SshError::ConnectionRefused { .. }
-            | SshError::DnsFailure { .. }
-            | SshError::Timeout { .. }
-            | SshError::ServerDisconnected { .. }
-            | SshError::NetworkInterruption(_)
-    )
 }
 
 /// Enriches transport-level handshake failures with any stderr emitted by the `ProxyCommand`

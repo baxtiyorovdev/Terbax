@@ -24,6 +24,7 @@ import {
 } from "models.slint";
 import { FocusRequest } from "components/click_area.slint";
 import { ShortcutsUi, ShortcutRow } from "components/shortcuts_ui.slint";
+import { TerminalSearchUi } from "components/terminal_search.slint";
 import { Sidebar, MobileNavBar } from "components/sidebar.slint";
 import { SearchInput } from "components/search_input.slint";
 import { StatusIndicator } from "components/status_indicator.slint";
@@ -103,6 +104,7 @@ export {
     InteractiveAuthField,
     ShortcutsUi,
     ShortcutRow,
+    TerminalSearchUi,
 }
 
 export component MainWindow inherits Window {
@@ -215,6 +217,7 @@ export component MainWindow inherits Window {
     in property <string> active-terminal-endpoint: "";
     in property <int> active-terminal-status: 0;
     in property <string> active-terminal-status-label: "Disconnected";
+    in property <bool> active-terminal-reconnecting: false;
     in property <[TerminalRowItem]> terminal-rows: [];
     in property <int> terminal-grid-cols: 80;
     in property <int> terminal-grid-rows: 24;
@@ -234,6 +237,7 @@ export component MainWindow inherits Window {
     in-out property <int> terminal-font-size: 13;
     in-out property <bool> keepalive-enabled: true;
     in-out property <bool> copy-on-select: false;
+    in-out property <bool> auto-reconnect: true;
 
     // Quick Connect & Host Key Verification modal state
     in-out property <bool> connect-ssh-modal-open: false;
@@ -307,6 +311,14 @@ export component MainWindow inherits Window {
     in-out property <bool> toast-visible: false;
     in-out property <string> toast-message: "";
     in-out property <int> toast-kind: 0;
+    in property <int> toast-serial: 0;
+    // Warnings and errors stay until they are closed.
+    property <bool> toast-expires: root.toast-visible && root.toast-kind < 2;
+    changed toast-serial => {
+        if root.toast-expires {
+            toast-timer.restart();
+        }
+    }
 
     // Callbacks wired in Rust adapter
     callback select-section(int);
@@ -380,6 +392,7 @@ export component MainWindow inherits Window {
     callback terminal-paste();
     callback terminal-clear();
     callback terminal-reconnect();
+    callback terminal-stop-reconnecting();
     callback terminal-close-active();
     callback terminal-cycle-font();
     callback terminal-font-changed(string);
@@ -394,6 +407,7 @@ export component MainWindow inherits Window {
     callback theme-changed(bool);
     callback keepalive-changed(bool);
     callback copy-on-select-changed(bool);
+    callback auto-reconnect-changed(bool);
 
     // Responsive viewport breakpoints
     property <bool> is-compact: root.width < Theme.breakpoint-compact;
@@ -520,6 +534,13 @@ export component MainWindow inherits Window {
             root.show-terminal-tab(1);
         } else if id == "previous_tab" {
             root.show-terminal-tab(-1);
+        } else if id == "find_in_terminal" {
+            if root.terminal-tabs.length > 0 {
+                if root.active-nav != "terminal" {
+                    root.navigate("terminal");
+                }
+                TerminalSearchUi.show();
+            }
         } else if id == "show_hosts" {
             root.navigate("hosts");
             FocusRequest.host-list = true;
@@ -961,6 +982,7 @@ export component MainWindow inherits Window {
                         active-host-endpoint: root.active-terminal-endpoint;
                         active-status: root.active-terminal-status;
                         active-status-label: root.active-terminal-status-label;
+                        reconnecting: root.active-terminal-reconnecting;
                         terminal-size-label: root.default-terminal-size;
                         rows: root.terminal-rows;
                         grid-cols: root.terminal-grid-cols;
@@ -1006,6 +1028,7 @@ export component MainWindow inherits Window {
                         paste-clicked => { root.terminal-paste(); }
                         clear-clicked => { root.terminal-clear(); }
                         reconnect-clicked => { root.terminal-reconnect(); }
+                        stop-reconnecting-clicked => { root.terminal-stop-reconnecting(); }
                         close-session-clicked => { root.terminal-close-active(); }
                         cycle-font-family => { root.terminal-cycle-font(); }
                         font-size-delta(d) => { root.terminal-font-size-delta(d); }
@@ -1045,6 +1068,7 @@ export component MainWindow inherits Window {
                         scrollback-limit: root.terminal-scrollback-limit;
                         keepalive-enabled <=> root.keepalive-enabled;
                         copy-on-select <=> root.copy-on-select;
+                        auto-reconnect <=> root.auto-reconnect;
                         compact: root.is-compact;
                         tab <=> root.settings-tab;
                         theme-changed(dark) => {
@@ -1058,6 +1082,7 @@ export component MainWindow inherits Window {
                         scrollback-limit-changed(limit) => { root.terminal-scrollback-limit-changed(limit); }
                         keepalive-changed(enabled) => { root.keepalive-changed(enabled); }
                         copy-on-select-changed(enabled) => { root.copy-on-select-changed(enabled); }
+                        auto-reconnect-changed(enabled) => { root.auto-reconnect-changed(enabled); }
                     }
 
                     // 5.1 Backup & Restore
@@ -1386,6 +1411,12 @@ export component MainWindow inherits Window {
         height: 100%;
         compact: root.is-compact;
         current-version: root.app-version;
+    }
+
+    toast-timer := Timer {
+        interval: 4s;
+        running: root.toast-expires;
+        triggered => { root.toast-visible = false; }
     }
 
     // Floating Toast notification

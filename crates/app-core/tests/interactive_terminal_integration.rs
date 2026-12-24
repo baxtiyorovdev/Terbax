@@ -8,13 +8,17 @@
 //! - Remote PTY resize (`window-change`) propagation
 //! - Large streaming output batching and bounded scrollback enforcement
 //! - Abrupt disconnect during active output without panics or data corruption + clean reconnect
+//! - Automatic reconnection after a lost connection, and its limits
 
 use app_core::{
-    AppController, AppServices, TerminalNotifyFn, TerminalSessionId, TerminalSessionManager,
-    TerminalSessionStatus,
+    AppController, AppServices, InteractiveTerminalSession, MobileLifecycleCoordinator,
+    TerminalNotifyFn, TerminalSessionId, TerminalSessionManager, TerminalSessionStatus,
 };
 use crypto::SecretBytes;
-use platform::{AppDirectories, InMemorySecretStore, PlatformContext, PlatformKind};
+use platform::{
+    AppDirectories, InMemorySecretStore, NetworkConnectivity, NetworkTransport, PlatformContext,
+    PlatformKind,
+};
 use russh::keys::PrivateKey;
 use russh::server::{Auth, Msg, Server as _, Session};
 use russh::{Channel, ChannelId, CryptoVec, Disconnect, MethodKind, MethodSet, Pty};
@@ -55,6 +59,8 @@ struct TerminalTestServer {
     passwords: HashMap<String, String>,
     telemetry: Arc<StdMutex<TerminalServerTelemetry>>,
     disconnect_mid_stream: Arc<AtomicBool>,
+    /// How many of the next connections break when they ask for a shell.
+    drops_before_shell: Arc<AtomicUsize>,
 }
 
 struct TerminalTestHandler {
@@ -99,6 +105,11 @@ impl russh::server::Handler for TerminalTestHandler {
         _channel: Channel<Msg>,
         _session: &mut Session,
     ) -> Result<bool, Self::Error> {
+        let drops = &self.state.drops_before_shell;
+        if drops.load(Ordering::Acquire) > 0 {
+            drops.fetch_sub(1, Ordering::AcqRel);
+            return Err(russh::Error::Disconnect);
+        }
         Ok(true)
     }
 
@@ -205,6 +216,10 @@ impl russh::server::Handler for TerminalTestHandler {
                                 CryptoVec::from_slice(b"FLOOD-DONE\r\nterbax@test:~$ "),
                             )?;
                         }
+                        "drop" => {
+                            session.disconnect(Disconnect::ConnectionLost, "network drop", "en")?;
+                            return Ok(());
+                        }
                         "mouse" => {
                             session.data(
                                 channel,
@@ -235,7 +250,41 @@ struct RunningServer {
     addr: SocketAddr,
     telemetry: Arc<StdMutex<TerminalServerTelemetry>>,
     disconnect_mid_stream: Arc<AtomicBool>,
+    config: Arc<russh::server::Config>,
+    server: TerminalTestServer,
     task: JoinHandle<()>,
+}
+
+impl RunningServer {
+    /// Refuses new connections. The open ones stay.
+    async fn stop_listening(&mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+
+    async fn listen_again(&mut self) {
+        let listener = TcpListener::bind(self.addr).await.expect("bind again");
+        self.task = serve(listener, Arc::clone(&self.config), self.server.clone());
+    }
+}
+
+fn serve(
+    listener: TcpListener,
+    config: Arc<russh::server::Config>,
+    mut server: TerminalTestServer,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let Ok((socket, peer_addr)) = listener.accept().await else {
+                break;
+            };
+            let cfg = Arc::clone(&config);
+            let handler = server.new_client(Some(peer_addr));
+            tokio::spawn(async move {
+                let _ = russh::server::run_stream(cfg, socket, handler).await;
+            });
+        }
+    })
 }
 
 impl Drop for RunningServer {
@@ -267,29 +316,21 @@ async fn start_terminal_server(password: &str) -> RunningServer {
     let mut passwords = HashMap::new();
     passwords.insert("dev".to_owned(), password.to_owned());
 
-    let mut server = TerminalTestServer {
+    let server = TerminalTestServer {
         passwords,
         telemetry: Arc::clone(&telemetry),
         disconnect_mid_stream: Arc::clone(&disconnect_mid_stream),
+        drops_before_shell: Arc::default(),
     };
 
-    let task = tokio::spawn(async move {
-        loop {
-            let Ok((socket, peer_addr)) = listener.accept().await else {
-                break;
-            };
-            let cfg = Arc::clone(&config);
-            let handler = server.new_client(Some(peer_addr));
-            tokio::spawn(async move {
-                let _ = russh::server::run_stream(cfg, socket, handler).await;
-            });
-        }
-    });
+    let task = serve(listener, Arc::clone(&config), server.clone());
 
     RunningServer {
         addr,
         telemetry,
         disconnect_mid_stream,
+        config,
+        server,
         task,
     }
 }
@@ -580,5 +621,205 @@ async fn mouse_input_reaches_the_program_and_ends_with_the_connection() {
     assert!(!session.visible_text().contains("MOUSE-ON"));
     assert!(!received(b"\x1b[<64"));
 
+    manager.close_all();
+}
+
+/// Opens a tab that reconnects by itself and waits for its shell.
+async fn open_restoring_tab(
+    server: &RunningServer,
+    manager: &mut TerminalSessionManager,
+) -> Arc<InteractiveTerminalSession> {
+    manager.set_auto_reconnect(true);
+    let session = build_test_controller()
+        .open_endpoint_terminal_tab(
+            manager,
+            "Restore".to_owned(),
+            server.addr.ip().to_string(),
+            server.addr.port(),
+            "dev".to_owned(),
+            AuthCredentials::Password(SecretBytes::from_string("terbax-secret-pass".to_owned())),
+            TerminalSize::new(80, 24).unwrap(),
+            None,
+        )
+        .expect("open terminal tab");
+    assert!(connected_to_shell(&session, 1).await);
+    session
+}
+
+async fn connected_to_shell(session: &InteractiveTerminalSession, number: u32) -> bool {
+    let title = format!("terbax-test-shell-{number}");
+    wait_until(Duration::from_secs(8), || {
+        session.status() == TerminalSessionStatus::Connected && session.summary().title == title
+    })
+    .await
+}
+
+fn is_reconnecting(session: &InteractiveTerminalSession) -> bool {
+    matches!(session.status(), TerminalSessionStatus::Reconnecting(_))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_connection_is_restored_but_a_finished_shell_is_not() {
+    let server = start_terminal_server("terbax-secret-pass").await;
+    let mut manager = TerminalSessionManager::new(500);
+    let session = open_restoring_tab(&server, &mut manager).await;
+
+    session.send_bytes(b"first\rdrop\r".to_vec());
+    assert!(
+        connected_to_shell(&session, 2).await,
+        "{:?}",
+        session.status()
+    );
+    assert!(session.visible_text().contains("ran: first"));
+
+    session.send_bytes(b"exit\r".to_vec());
+    assert!(
+        wait_until(Duration::from_secs(3), || {
+            session.status() == TerminalSessionStatus::Exited(0)
+        })
+        .await
+    );
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(server.telemetry.lock().unwrap().shell_count, 2);
+    manager.close_all();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_lost_again_before_the_shell_opens_is_restored() {
+    let server = start_terminal_server("terbax-secret-pass").await;
+    let mut manager = TerminalSessionManager::new(500);
+    let session = open_restoring_tab(&server, &mut manager).await;
+    let drops = &server.server.drops_before_shell;
+
+    drops.store(2, Ordering::Release);
+    session.send_bytes(b"drop\r".to_vec());
+    assert!(
+        connected_to_shell(&session, 2).await,
+        "{:?}",
+        session.status()
+    );
+
+    // It is not repeated forever.
+    drops.store(usize::MAX, Ordering::Release);
+    session.send_bytes(b"drop\r".to_vec());
+    assert!(
+        wait_until(Duration::from_secs(5), || matches!(
+            session.status(),
+            TerminalSessionStatus::Error(_)
+        ))
+        .await
+    );
+    let left = drops.load(Ordering::Acquire);
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(drops.load(Ordering::Acquire), left);
+    manager.close_all();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_drops_every_session_is_not_called_forever() {
+    let server = start_terminal_server("terbax-secret-pass").await;
+    let mut manager = TerminalSessionManager::new(500);
+    let session = open_restoring_tab(&server, &mut manager).await;
+
+    for shell in 2..=4 {
+        session.send_bytes(b"drop\r".to_vec());
+        assert!(connected_to_shell(&session, shell).await, "shell {shell}");
+    }
+    session.send_bytes(b"drop\r".to_vec());
+    assert!(
+        wait_until(Duration::from_secs(3), || matches!(
+            session.status(),
+            TerminalSessionStatus::Error(_)
+        ))
+        .await
+    );
+
+    // The user can start over.
+    session.reconnect();
+    assert!(connected_to_shell(&session, 5).await);
+    session.send_bytes(b"drop\r".to_vec());
+    assert!(connected_to_shell(&session, 6).await);
+    manager.close_all();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn waiting_for_the_server_can_be_cut_short_or_stopped() {
+    let mut server = start_terminal_server("terbax-secret-pass").await;
+    let mut manager = TerminalSessionManager::new(500);
+    let session = open_restoring_tab(&server, &mut manager).await;
+
+    // Nobody listens on the port any more.
+    server.stop_listening().await;
+    session.send_bytes(b"drop\r".to_vec());
+    let third_attempt = || match session.status() {
+        TerminalSessionStatus::Reconnecting(attempt) => attempt >= 3,
+        _ => false,
+    };
+    assert!(wait_until(Duration::from_secs(8), third_attempt).await);
+
+    // Input must not reach the next shell.
+    session.send_bytes(b"typed-blindly\r".to_vec());
+
+    // The next attempt is seconds away, but the user does not want to wait.
+    server.listen_again().await;
+    session.reconnect();
+    assert!(connected_to_shell(&session, 2).await);
+    session.send_bytes(b"seen\r".to_vec());
+    assert!(
+        wait_until(Duration::from_secs(3), || session
+            .visible_text()
+            .contains("ran: seen"))
+        .await
+    );
+    assert!(!session.visible_text().contains("typed-blindly"));
+
+    server.stop_listening().await;
+    session.send_bytes(b"drop\r".to_vec());
+    assert!(wait_until(Duration::from_secs(3), || is_reconnecting(&session)).await);
+    session.disconnect();
+    assert!(
+        wait_until(Duration::from_secs(3), || {
+            session.status() == TerminalSessionStatus::Disconnected
+        })
+        .await
+    );
+    sleep(Duration::from_millis(1500)).await;
+    assert_eq!(session.status(), TerminalSessionStatus::Disconnected);
+    manager.close_all();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mobile_sessions_return_with_the_network() {
+    let server = start_terminal_server("terbax-secret-pass").await;
+    let mut manager = TerminalSessionManager::new(500);
+    let session = open_restoring_tab(&server, &mut manager).await;
+    let mut lifecycle = MobileLifecycleCoordinator::default();
+    let online = NetworkConnectivity::Online {
+        transport: NetworkTransport::Wifi,
+        metered: false,
+    };
+
+    lifecycle.handle_network_change(NetworkConnectivity::Offline, &mut manager);
+    sleep(Duration::from_millis(300)).await;
+    assert!(matches!(
+        session.status(),
+        TerminalSessionStatus::Interrupted(_)
+    ));
+    let report = lifecycle.handle_network_change(online, &mut manager);
+    assert_eq!(
+        report.user_notice.as_deref(),
+        Some("Back online (Wi-Fi). Reconnecting 1 session(s).")
+    );
+    assert!(connected_to_shell(&session, 2).await);
+
+    // Without the option the user decides.
+    manager.set_auto_reconnect(false);
+    lifecycle.handle_network_change(NetworkConnectivity::Offline, &mut manager);
+    lifecycle.handle_network_change(online, &mut manager);
+    sleep(Duration::from_millis(300)).await;
+    assert!(matches!(
+        session.status(),
+        TerminalSessionStatus::Interrupted(_)
+    ));
     manager.close_all();
 }

@@ -56,8 +56,8 @@ mod ui {
     slint::include_modules!();
 }
 
-use terminal_core::{KeyModifiers, MouseAction, MouseButton, MouseEvent};
-use ui::{KeyHostLinkItem, MainWindow, SshKeyItem, Theme};
+use terminal_core::{KeyModifiers, MouseAction, MouseButton, MouseEvent, SearchDirection};
+use ui::{KeyHostLinkItem, MainWindow, SshKeyItem, TerminalSearchUi, Theme};
 
 #[derive(Debug, Default)]
 struct KeyUiState {
@@ -168,6 +168,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     window.set_keepalive_enabled(initial_settings.keepalive_interval_secs > 0);
     window.set_copy_on_select(initial_settings.copy_on_select);
+    window.set_auto_reconnect(initial_settings.auto_reconnect);
+    terminal_adapter
+        .borrow_mut()
+        .manager
+        .set_auto_reconnect(initial_settings.auto_reconnect);
     sync_keys_ui(&window, &controller.borrow(), &key_ui_state.borrow());
     sync_server_ui(
         &window,
@@ -1983,6 +1988,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let window_weak = window.as_weak();
+        let terminal_adapter = Rc::clone(&terminal_adapter);
+        window.global::<TerminalSearchUi>().on_updated(move || {
+            if let Some(win) = window_weak.upgrade() {
+                terminal_adapter.borrow_mut().update_search(&win);
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let terminal_adapter = Rc::clone(&terminal_adapter);
+        window.global::<TerminalSearchUi>().on_step(move |older| {
+            let direction = if older {
+                SearchDirection::Older
+            } else {
+                SearchDirection::Newer
+            };
+            if let Some(win) = window_weak.upgrade() {
+                terminal_adapter.borrow_mut().search_step(&win, direction);
+            }
+        });
+    }
+    {
+        let terminal_adapter = Rc::clone(&terminal_adapter);
+        window.on_terminal_stop_reconnecting(move || {
+            if let Some(active) = terminal_adapter.borrow().active_session() {
+                active.disconnect();
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
         let controller = Rc::clone(&controller);
         let terminal_adapter = Rc::clone(&terminal_adapter);
         let server_state = Rc::clone(&server_state);
@@ -2144,6 +2180,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    {
+        let window_weak = window.as_weak();
+        let controller = Rc::clone(&controller);
+        let terminal_adapter = Rc::clone(&terminal_adapter);
+        window.on_auto_reconnect_changed(move |enabled| {
+            terminal_adapter
+                .borrow_mut()
+                .manager
+                .set_auto_reconnect(enabled);
+            let ctrl = controller.borrow();
+            if let Ok(mut settings) = ctrl.load_settings() {
+                settings.auto_reconnect = enabled;
+                let _ = ctrl.save_settings(&settings);
+            }
+            if let Some(win) = window_weak.upgrade() {
+                let text = if enabled {
+                    "Lost sessions reconnect by themselves"
+                } else {
+                    "Lost sessions wait for you to reconnect"
+                };
+                show_toast(&win, text, 0);
+            }
+        });
+    }
+
     // SFTP file manager
     sftp_adapter::install(&window, Rc::clone(&controller));
 
@@ -2173,6 +2234,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 win.set_terminal_font_size(i32::from(settings.terminal_font_size));
                 win.set_keepalive_enabled(settings.keepalive_interval_secs > 0);
                 win.set_copy_on_select(settings.copy_on_select);
+                win.set_auto_reconnect(settings.auto_reconnect);
+                terminal_adapter
+                    .borrow_mut()
+                    .manager
+                    .set_auto_reconnect(settings.auto_reconnect);
                 shortcuts.load(win, &settings.shortcuts);
                 let _ = terminal_adapter.borrow_mut().set_scrollback_limit(
                     win,
@@ -2409,6 +2475,7 @@ pub(crate) fn show_toast(window: &MainWindow, message: &str, kind: i32) {
     window.set_toast_message(message.into());
     window.set_toast_kind(kind);
     window.set_toast_visible(true);
+    window.set_toast_serial(window.get_toast_serial().wrapping_add(1));
 }
 
 const MAX_IMPORT_KEY_FILE_BYTES: u64 = 1024 * 1024;

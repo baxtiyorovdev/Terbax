@@ -245,6 +245,10 @@ export component MobileTextField inherits VerticalLayout {
     callback edited(string);
     callback accepted();
 
+    public function take-focus() {
+        input.focus();
+    }
+
     property <bool> reveal: false;
     // The input as last seen: committed text, the word being composed and where it belongs
     property <string> seen-text;

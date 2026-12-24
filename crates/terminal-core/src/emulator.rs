@@ -11,6 +11,7 @@ use crate::input::{KeyInputEncoder, KeyModifiers, TerminalKey, TerminalKeyAction
 use crate::mouse::{MouseAction, MouseEvent, MouseTracking, encode_mouse, encode_scroll};
 use crate::parser::AnsiParser;
 use crate::renderer::{RenderUpdate, TerminalRenderer};
+use crate::search::{SearchDirection, TerminalSearch};
 use crate::state::{Charsets, GridPoint, TerminalModes, TerminalSelection, TerminalState};
 use crate::{CursorPosition, TerminalEmulator, TerminalError, TerminalEvent, TerminalSize};
 
@@ -21,6 +22,7 @@ pub struct VtTerminal {
     parser: AnsiParser,
     buffer: ScreenBuffer,
     renderer: TerminalRenderer,
+    search: Option<TerminalSearch>,
 }
 
 impl VtTerminal {
@@ -33,6 +35,7 @@ impl VtTerminal {
             parser: AnsiParser::new(),
             buffer: ScreenBuffer::new(size, scrollback_limit),
             renderer: TerminalRenderer::default(),
+            search: None,
         }
     }
 
@@ -166,6 +169,49 @@ impl VtTerminal {
         self.buffer.extract_selection(sel)
     }
 
+    /// Looks for `query` in the history and on the screen, or ends the search if it is blank.
+    ///
+    /// The current match becomes the one closest to the previous current match or to the bottom
+    /// of the view. With `reveal` the view scrolls to it.
+    pub fn set_search(&mut self, query: &str, case_sensitive: bool, reveal: bool) {
+        let near = self
+            .search
+            .take()
+            .and_then(|search| search.current())
+            .unwrap_or_else(|| {
+                let bottom = self.state.size.rows.saturating_sub(1);
+                let line = self.buffer.viewport_to_absolute_line(bottom);
+                (self.buffer.first_line_number() + line, usize::MAX)
+            });
+        if let Some(mut search) = TerminalSearch::new(query, case_sensitive) {
+            search.refresh(&self.buffer);
+            search.select_near(near);
+            self.search = Some(search);
+            if reveal {
+                self.reveal_current_match();
+            }
+        }
+        self.buffer.mark_all_dirty();
+    }
+
+    /// Goes to the next match in `direction` and scrolls to it.
+    pub fn search_step(&mut self, direction: SearchDirection) {
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        search.refresh(&self.buffer);
+        search.step(direction);
+        self.reveal_current_match();
+        self.buffer.mark_all_dirty();
+    }
+
+    fn reveal_current_match(&mut self) {
+        if let Some(line) = self.search.as_ref().and_then(TerminalSearch::current_line) {
+            self.buffer
+                .reveal_line(line - self.buffer.first_line_number());
+        }
+    }
+
     /// Encodes a keyboard key event into a [`TerminalKeyAction`] using current terminal modes.
     #[must_use]
     pub fn encode_key(&self, key: TerminalKey, modifiers: KeyModifiers) -> TerminalKeyAction {
@@ -238,8 +284,19 @@ impl VtTerminal {
     /// Produces an incremental [`RenderUpdate`] for UI adapters (updating only dirty rows
     /// unless `force_full` is `true` or full viewport damage occurred).
     pub fn render_update(&mut self, force_full: bool) -> RenderUpdate {
-        self.renderer
-            .build_update(&self.state, &mut self.buffer, force_full)
+        if self.buffer.has_damage()
+            && let Some(search) = &mut self.search
+            && search.refresh(&self.buffer)
+        {
+            // Matches can span lines, so a change can affect lines that are not dirty.
+            self.buffer.mark_all_dirty();
+        }
+        self.renderer.build_update(
+            &self.state,
+            &mut self.buffer,
+            force_full,
+            self.search.as_ref(),
+        )
     }
 
     /// Returns all currently visible viewport lines joined with `'\n'`.

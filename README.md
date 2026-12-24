@@ -70,7 +70,7 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 
 | | |
 | --- | --- |
-| **Terminal** | xterm-256color emulation, tabs, scrollback, selection and copy; the mouse works in `htop`, `mc`, `tmux` and `vim` (hold `Shift` to select text there) |
+| **Terminal** | xterm-256color emulation, tabs, scrollback with search, selection and copy; sessions reconnect by themselves after a lost connection; the mouse works in `htop`, `mc`, `tmux` and `vim` (hold `Shift` to select text there) |
 | **Servers** | Groups, favourites, tags and search; import from `~/.ssh/config` |
 | **Login** | Password, SSH key, SSH agent (desktop), and one-time codes the server asks for |
 | **SFTP** | Two panes, drag and drop, permissions, transfer queue; reuses the open SSH session |

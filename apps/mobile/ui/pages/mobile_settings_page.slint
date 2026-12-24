@@ -28,6 +28,7 @@ export component MobileSettingsPage inherits VerticalLayout {
     in property <int> terminal-font-size: 13;
     in property <int> scrollback-limit: 1000;
     in property <bool> keepalive-enabled: true;
+    in property <bool> auto-reconnect: true;
 
     // Backup export state (system file picker & share sheet)
     in-out property <string> export-password: "";
@@ -49,6 +50,7 @@ export component MobileSettingsPage inherits VerticalLayout {
     callback font-size-delta(int);
     callback set-scrollback-limit(int);
     callback toggle-keepalive();
+    callback toggle-auto-reconnect();
     callback open-unlock-vault();
     callback export-backup-to-picker();
     callback share-backup-sheet();
@@ -165,6 +167,13 @@ export component MobileSettingsPage inherits VerticalLayout {
                         detail: "Checks the connection every 30 seconds";
                         checked: root.keepalive-enabled;
                         toggled => { root.toggle-keepalive(); }
+                    }
+
+                    MobileToggleRow {
+                        label: "Reconnect automatically";
+                        detail: "Restores sessions after the connection is lost";
+                        checked: root.auto-reconnect;
+                        toggled => { root.toggle-auto-reconnect(); }
                     }
                 }
             }
