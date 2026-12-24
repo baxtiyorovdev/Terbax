@@ -149,6 +149,14 @@ pub struct ColorPalette {
     pub selection_bg: RgbColor,
     /// Selection highlight foreground color.
     pub selection_fg: RgbColor,
+    /// Background color of search matches.
+    pub match_bg: RgbColor,
+    /// Text color of search matches.
+    pub match_fg: RgbColor,
+    /// Background color of the current search match.
+    pub current_match_bg: RgbColor,
+    /// Text color of the current search match.
+    pub current_match_fg: RgbColor,
     /// 16 ANSI colors (`0..=15`).
     pub ansi: [RgbColor; 16],
 }
@@ -163,6 +171,10 @@ impl Default for ColorPalette {
             cursor_fg: RgbColor::new(0x09, 0x0c, 0x10),
             selection_bg: RgbColor::new(0x22, 0x4b, 0x73),
             selection_fg: RgbColor::new(0xf1, 0xf5, 0xf9),
+            match_bg: RgbColor::new(0x5c, 0x4a, 0x12),
+            match_fg: RgbColor::new(0xfe, 0xf3, 0xc7),
+            current_match_bg: RgbColor::new(0xf2, 0xc9, 0x4c),
+            current_match_fg: RgbColor::new(0x0b, 0x0b, 0x0c),
             ansi: [
                 RgbColor::new(0x1e, 0x24, 0x30), // 0 Black
                 RgbColor::new(0xf8, 0x71, 0x71), // 1 Red

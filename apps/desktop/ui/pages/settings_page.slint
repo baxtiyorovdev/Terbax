@@ -103,6 +103,7 @@ export component SettingsPage inherits Rectangle {
 
     in-out property <bool> keepalive-enabled: true;
     in-out property <bool> copy-on-select: false;
+    in-out property <bool> auto-reconnect: true;
     in-out property <string> terminal-font-family: "JetBrains Mono";
     in-out property <int> font-size-pt: 13;
     in-out property <int> scrollback-limit: 5000;
@@ -119,6 +120,7 @@ export component SettingsPage inherits Rectangle {
     callback scrollback-limit-changed(int);
     callback keepalive-changed(bool);
     callback copy-on-select-changed(bool);
+    callback auto-reconnect-changed(bool);
 
     pure function next-font(font: string) -> string {
         if font == "JetBrains Mono" { return "Cascadia Mono"; }
@@ -521,6 +523,18 @@ export component SettingsPage inherits Rectangle {
                             }
 
                             SettingRow {
+                                title: "Reconnect automatically";
+                                caption: "Restore terminal sessions after the connection is lost";
+
+                                Toggle {
+                                    y: (parent.height - self.height) / 2;
+                                    label: "Reconnect automatically";
+                                    checked <=> root.auto-reconnect;
+                                    toggled(val) => { root.auto-reconnect-changed(val); }
+                                }
+                            }
+
+                            SettingRow {
                                 title: "Per-host options";
                                 caption: "Timeouts, compression and jump hosts live in Port Forwarding";
                             }
@@ -567,6 +581,18 @@ export component SettingsPage inherits Rectangle {
                             label: "Keepalive";
                             checked <=> root.keepalive-enabled;
                             toggled(val) => { root.keepalive-changed(val); }
+                        }
+                    }
+
+                    SettingRow {
+                        title: "Reconnect automatically";
+                        caption: "Restore terminal sessions after the connection is lost";
+
+                        Toggle {
+                            y: (parent.height - self.height) / 2;
+                            label: "Reconnect automatically";
+                            checked <=> root.auto-reconnect;
+                            toggled(val) => { root.auto-reconnect-changed(val); }
                         }
                     }
 

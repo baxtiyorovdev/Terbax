@@ -212,9 +212,16 @@ pub(crate) struct SettingsRecord {
     pub confirm_before_close: bool,
     pub copy_on_select: bool,
     pub bell_enabled: bool,
+    /// Missing in archives from before sessions could reconnect by themselves.
+    #[serde(default = "default_auto_reconnect")]
+    pub auto_reconnect: bool,
     /// Missing in archives from before shortcuts could be changed.
     #[serde(default)]
     pub shortcuts: BTreeMap<String, String>,
+}
+
+fn default_auto_reconnect() -> bool {
+    AppSettings::default().auto_reconnect
 }
 
 /// Serialized trusted known-host fingerprint.
@@ -288,6 +295,7 @@ impl From<&AppSettings> for SettingsRecord {
             confirm_before_close: s.confirm_before_close,
             copy_on_select: s.copy_on_select,
             bell_enabled: s.bell_enabled,
+            auto_reconnect: s.auto_reconnect,
             shortcuts: s.shortcuts.clone(),
         }
     }
@@ -515,6 +523,7 @@ impl SettingsRecord {
             confirm_before_close: self.confirm_before_close,
             copy_on_select: self.copy_on_select,
             bell_enabled: self.bell_enabled,
+            auto_reconnect: self.auto_reconnect,
             shortcuts: self.shortcuts,
         };
         settings

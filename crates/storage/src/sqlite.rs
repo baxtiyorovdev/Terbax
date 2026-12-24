@@ -784,7 +784,7 @@ fn save_settings_in_tx(tx: &Transaction<'_>, settings: &AppSettings) -> Result<(
     let now = now_unix_timestamp();
     let shortcuts = serde_json::to_string(&settings.shortcuts)
         .map_err(|err| StorageError::Backend(err.to_string()))?;
-    let pairs: [(&str, String); 11] = [
+    let pairs: [(&str, String); 12] = [
         ("theme", settings.theme.as_str().to_owned()),
         ("terminal_font", settings.terminal_font.clone()),
         (
@@ -807,6 +807,7 @@ fn save_settings_in_tx(tx: &Transaction<'_>, settings: &AppSettings) -> Result<(
         ),
         ("copy_on_select", settings.copy_on_select.to_string()),
         ("bell_enabled", settings.bell_enabled.to_string()),
+        ("auto_reconnect", settings.auto_reconnect.to_string()),
         ("shortcuts", shortcuts),
     ];
 
@@ -1586,6 +1587,13 @@ impl SettingsRepository for SqliteStorage {
                     settings.bell_enabled =
                         value.parse().map_err(|_| StorageError::InvalidRecord {
                             field: "bell_enabled",
+                            reason: format!("invalid boolean `{value}`"),
+                        })?;
+                }
+                "auto_reconnect" => {
+                    settings.auto_reconnect =
+                        value.parse().map_err(|_| StorageError::InvalidRecord {
+                            field: "auto_reconnect",
                             reason: format!("invalid boolean `{value}`"),
                         })?;
                 }

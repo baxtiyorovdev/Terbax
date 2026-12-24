@@ -1,0 +1,110 @@
+import { Theme } from "theme.slint";
+import { MobileIconButton, MobileTextField } from "mobile_kit.slint";
+import { TerminalSearchUi } from "../mobile_state.slint";
+
+// Search field above the terminal. Enter goes up through the history.
+export component MobileTerminalSearchBar inherits Rectangle {
+    property <bool> nothing-found: TerminalSearchUi.query != "" && TerminalSearchUi.total == 0;
+
+    height: 100px;
+    background: Theme.bg-surface;
+
+    init => { field.take-focus(); }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        padding-top: 6px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            spacing: 4px;
+
+            field := MobileTextField {
+                horizontal-stretch: 1;
+                placeholder: "Find in terminal";
+                icon: "search";
+                mono: true;
+                text: TerminalSearchUi.query;
+                edited(text) => {
+                    TerminalSearchUi.query = text;
+                    TerminalSearchUi.updated();
+                }
+                accepted => { TerminalSearchUi.step(true); }
+            }
+
+            MobileIconButton {
+                y: 2px;
+                icon: "close";
+                label: "Close search";
+                clicked => { TerminalSearchUi.hide(); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+
+            Text {
+                horizontal-stretch: 1;
+                text: TerminalSearchUi.query == "" ? "Searches the whole history"
+                    : root.nothing-found ? "No matches"
+                    : TerminalSearchUi.current + " / " + TerminalSearchUi.total + (TerminalSearchUi.limited ? "+" : "");
+                color: root.nothing-found ? Theme.status-error : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Rectangle {
+                width: 52px;
+                height: 40px;
+                border-radius: Theme.radius-md;
+                background: TerminalSearchUi.case-sensitive ? Theme.accent-soft : transparent;
+                border-width: TerminalSearchUi.case-sensitive ? 1px : 0px;
+                border-color: Theme.accent-border;
+                accessible-role: button;
+                accessible-label: "Match case";
+                accessible-checkable: true;
+                accessible-checked: TerminalSearchUi.case-sensitive;
+                accessible-action-default => { case-touch.clicked(); }
+
+                case-touch := TouchArea {
+                    clicked => {
+                        TerminalSearchUi.case-sensitive = !TerminalSearchUi.case-sensitive;
+                        TerminalSearchUi.updated();
+                    }
+                }
+
+                Text {
+                    text: "Aa";
+                    accessible-role: none;
+                    color: TerminalSearchUi.case-sensitive ? Theme.accent-text : Theme.text-secondary;
+                    font-size: Theme.font-md;
+                    font-weight: 700;
+                }
+            }
+
+            MobileIconButton {
+                height: 40px;
+                icon: "chevron-up";
+                label: "Previous match";
+                enabled: TerminalSearchUi.total > 0;
+                clicked => { TerminalSearchUi.step(true); }
+            }
+
+            MobileIconButton {
+                height: 40px;
+                icon: "chevron-down";
+                label: "Next match";
+                enabled: TerminalSearchUi.total > 0;
+                clicked => { TerminalSearchUi.step(false); }
+            }
+        }
+    }
+}

@@ -43,6 +43,7 @@ import {
     SftpUi,
     SnippetItem,
     SnippetsUi,
+    TerminalSearchUi,
     TransferItem,
     UpdateStage,
     UpdateUi,
@@ -83,6 +84,7 @@ export {
     SftpUi,
     SnippetItem,
     SnippetsUi,
+    TerminalSearchUi,
     TransferItem,
     UpdateStage,
     UpdateUi,
@@ -176,6 +178,7 @@ export component MobileWindow inherits Window {
     in property <string> active-terminal-endpoint: "";
     in property <int> active-terminal-status: 0;
     in property <string> active-terminal-status-label: "Disconnected";
+    in property <bool> active-terminal-reconnecting: false;
     in property <[MobileTerminalRowItem]> terminal-rows: [];
     in property <int> terminal-grid-cols: 48;
     in property <int> terminal-grid-rows: 24;
@@ -198,6 +201,7 @@ export component MobileWindow inherits Window {
     in-out property <int> terminal-font-size: 13;
     in-out property <int> terminal-scrollback-limit: 1000;
     in-out property <bool> keepalive-enabled: true;
+    in-out property <bool> auto-reconnect: true;
 
     // Backup state
     in-out property <string> export-password: "";
@@ -298,12 +302,14 @@ export component MobileWindow inherits Window {
     callback paste-clicked();
     callback clear-clicked();
     callback reconnect-clicked();
+    callback stop-reconnecting-clicked();
     callback close-session-clicked();
 
     callback toggle-dark-mode();
     callback font-size-delta(int);
     callback set-scrollback-limit(int);
     callback toggle-keepalive();
+    callback toggle-auto-reconnect();
     callback export-backup-to-picker();
     callback share-backup-sheet();
     callback pick-import-backup();
@@ -365,6 +371,8 @@ export component MobileWindow inherits Window {
             root.cancel-group-editor();
         } else if (root.active-section == 2 && root.keys-subview != 0) {
             root.keys-subview = 0;
+        } else if (root.active-section == 3 && TerminalSearchUi.open) {
+            TerminalSearchUi.hide();
         } else if (root.active-section == 5 && SftpUi.status == 1 && SftpUi.path != "/" && SftpUi.path != "") {
             SftpUi.go-up();
         } else if (root.active-section == 6 && SnippetsUi.subview != 0) {
@@ -506,6 +514,7 @@ export component MobileWindow inherits Window {
                     active-endpoint: root.active-terminal-endpoint;
                     active-status: root.active-terminal-status;
                     active-status-label: root.active-terminal-status-label;
+                    reconnecting: root.active-terminal-reconnecting;
                     rows: root.terminal-rows;
                     grid-cols: root.terminal-grid-cols;
                     grid-rows: root.terminal-grid-rows;
@@ -546,6 +555,7 @@ export component MobileWindow inherits Window {
                     paste-clicked => { root.paste-clicked(); }
                     clear-clicked => { root.clear-clicked(); }
                     reconnect-clicked => { root.reconnect-clicked(); }
+                    stop-reconnecting-clicked => { root.stop-reconnecting-clicked(); }
                     close-session-clicked => { root.close-session-clicked(); }
                 }
 
@@ -564,6 +574,7 @@ export component MobileWindow inherits Window {
                     terminal-font-size: root.terminal-font-size;
                     scrollback-limit: root.terminal-scrollback-limit;
                     keepalive-enabled: root.keepalive-enabled;
+                    auto-reconnect: root.auto-reconnect;
                     export-password <=> root.export-password;
                     export-password-confirm <=> root.export-password-confirm;
                     export-include-private-keys <=> root.export-include-private-keys;
@@ -581,6 +592,7 @@ export component MobileWindow inherits Window {
                     font-size-delta(d) => { root.font-size-delta(d); }
                     set-scrollback-limit(l) => { root.set-scrollback-limit(l); }
                     toggle-keepalive => { root.toggle-keepalive(); }
+                    toggle-auto-reconnect => { root.toggle-auto-reconnect(); }
                     open-unlock-vault => { root.unlock-vault-open = true; }
                     export-backup-to-picker => { root.export-backup-to-picker(); }
                     share-backup-sheet => { root.share-backup-sheet(); }

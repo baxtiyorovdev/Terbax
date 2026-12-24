@@ -149,6 +149,8 @@ pub struct ScreenBuffer {
     scrollback: VecDeque<GridRow>,
     /// Maximum number of scrollback lines retained.
     scrollback_limit: usize,
+    /// Lines dropped from the start of the history so far.
+    evicted_lines: usize,
     /// Viewport scroll offset into scrollback (`0` = pinned to live bottom).
     scroll_offset: usize,
     /// Per-row dirty flags for incremental UI updates (`len == size.rows`).
@@ -171,6 +173,7 @@ impl ScreenBuffer {
             saved_primary_grid: None,
             scrollback: VecDeque::with_capacity(scrollback_limit.min(1024)),
             scrollback_limit,
+            evicted_lines: 0,
             scroll_offset: 0,
             dirty_rows: vec![true; rows],
             full_dirty: true,
@@ -195,6 +198,7 @@ impl ScreenBuffer {
         self.scrollback_limit = limit;
         while self.scrollback.len() > self.scrollback_limit {
             self.scrollback.pop_front();
+            self.evicted_lines += 1;
         }
         if self.scroll_offset > self.scrollback.len() {
             self.scroll_offset = self.scrollback.len();
@@ -253,6 +257,38 @@ impl ScreenBuffer {
             self.scroll_offset = 0;
             self.mark_all_dirty();
         }
+    }
+
+    /// Number of the first retained line, counted from the start of the session.
+    ///
+    /// Unlike absolute line indices, line numbers stay the same when old lines are dropped.
+    /// The alternate screen has no history, and its lines are counted from 0.
+    #[must_use]
+    pub fn first_line_number(&self) -> usize {
+        if self.is_alternate_screen() {
+            0
+        } else {
+            self.evicted_lines
+        }
+    }
+
+    /// Scrolls the history just enough to show `abs_line`, placing it in the middle. Does
+    /// nothing if the line is visible already.
+    pub fn reveal_line(&mut self, abs_line: usize) {
+        let rows = usize::from(self.size.rows);
+        let top = self.viewport_to_absolute_line(0);
+        if self.is_alternate_screen() || (top..top + rows).contains(&abs_line) {
+            return;
+        }
+        let new_top = abs_line.saturating_sub(rows / 2);
+        self.scroll_offset = self.scrollback.len().saturating_sub(new_top);
+        self.mark_all_dirty();
+    }
+
+    /// Whether anything changed since the last [`Self::take_dirty`].
+    #[must_use]
+    pub fn has_damage(&self) -> bool {
+        self.full_dirty || self.dirty_rows.contains(&true)
     }
 
     /// Marks a single viewport row dirty.
@@ -508,6 +544,7 @@ impl ScreenBuffer {
                 for grid_row in &mut self.grid {
                     grid_row.clear(blank);
                 }
+                self.evicted_lines += self.scrollback.len();
                 self.scrollback.clear();
                 self.scroll_offset = 0;
                 self.mark_all_dirty();
@@ -544,7 +581,7 @@ impl ScreenBuffer {
         if push_to_scrollback {
             let limit = self.scrollback_limit;
             for row in self.grid.drain(0..lines) {
-                Self::push_scrollback_line(&mut self.scrollback, limit, row);
+                self.evicted_lines += Self::push_scrollback_line(&mut self.scrollback, limit, row);
             }
             for _ in 0..lines {
                 self.grid.push(GridRow::filled(self.size.cols, blank));
@@ -660,7 +697,8 @@ impl ScreenBuffer {
                 if !self.is_alternate_screen() {
                     let limit = self.scrollback_limit;
                     for row in self.grid.drain(0..push_top) {
-                        Self::push_scrollback_line(&mut self.scrollback, limit, row);
+                        self.evicted_lines +=
+                            Self::push_scrollback_line(&mut self.scrollback, limit, row);
                     }
                 } else {
                     self.grid.drain(0..push_top);
@@ -710,18 +748,21 @@ impl ScreenBuffer {
         }
     }
 
+    /// Adds a line to the history and returns how many lines were dropped for it.
     fn push_scrollback_line(
         scrollback: &mut VecDeque<GridRow>,
         scrollback_limit: usize,
         row: GridRow,
-    ) {
+    ) -> usize {
         if scrollback_limit == 0 {
-            return;
+            return 1;
         }
-        if scrollback.len() >= scrollback_limit {
+        let full = scrollback.len() >= scrollback_limit;
+        if full {
             scrollback.pop_front();
         }
         scrollback.push_back(row);
+        usize::from(full)
     }
 
     /// Extracts plain text covered by `selection` across scrollback + viewport.

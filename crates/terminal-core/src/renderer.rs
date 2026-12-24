@@ -6,7 +6,8 @@
 
 use crate::buffer::{GridRow, ScreenBuffer};
 use crate::color::{Cell, CellFlags, ColorPalette, RgbColor, TerminalColor};
-use crate::state::{CursorStyle, TerminalSelection, TerminalState};
+use crate::search::{SearchHighlight, SearchStatus, TerminalSearch};
+use crate::state::{CursorStyle, TerminalState};
 
 /// Coalesced styled run of cells within a single rendered row.
 ///
@@ -90,6 +91,15 @@ pub struct RenderUpdate {
     pub title: Option<String>,
     /// Whether a text selection is currently active.
     pub has_selection: bool,
+    /// Matches of the active search, if there is one.
+    pub search: Option<SearchStatus>,
+}
+
+/// Why a cell is shown in other colors than its own.
+#[derive(Debug, Clone, Copy)]
+enum Highlight {
+    Selection,
+    Search(SearchHighlight),
 }
 
 /// Resolved visual style of a single cell used for span coalescing.
@@ -142,6 +152,7 @@ impl TerminalRenderer {
         state: &TerminalState,
         buffer: &mut ScreenBuffer,
         force_full: bool,
+        search: Option<&TerminalSearch>,
     ) -> RenderUpdate {
         let dirty = buffer.take_dirty();
         let full_redraw = force_full || dirty.full;
@@ -157,7 +168,19 @@ impl TerminalRenderer {
         for row_idx in target_rows {
             if let Some(row) = buffer.visible_row(row_idx) {
                 let abs_line = buffer.viewport_to_absolute_line(row_idx);
-                let spans = self.render_row_spans(row, abs_line, state.selection.as_ref());
+                let line_number = buffer.first_line_number() + abs_line;
+                let highlight = |col| {
+                    if state
+                        .selection
+                        .is_some_and(|sel| sel.contains(abs_line, col))
+                    {
+                        return Some(Highlight::Selection);
+                    }
+                    search?
+                        .highlight(line_number, usize::from(col))
+                        .map(Highlight::Search)
+                };
+                let spans = self.render_row_spans(row, highlight);
                 dirty_rows.push(RenderedRow {
                     row_index: row_idx,
                     spans,
@@ -200,14 +223,14 @@ impl TerminalRenderer {
             alternate_screen: buffer.is_alternate_screen(),
             title: state.title.clone(),
             has_selection: state.selection.is_some(),
+            search: search.map(TerminalSearch::status),
         }
     }
 
     fn render_row_spans(
         &self,
         row: &GridRow,
-        abs_line: usize,
-        selection: Option<&TerminalSelection>,
+        highlight: impl Fn(u16) -> Option<Highlight>,
     ) -> Vec<RenderedSpan> {
         let cells = row.cells();
         if cells.is_empty() {
@@ -218,13 +241,12 @@ impl TerminalRenderer {
         let mut last_visible: Option<usize> = None;
         for (idx, cell) in cells.iter().enumerate().rev() {
             let col_u16 = u16::try_from(idx).unwrap_or(u16::MAX);
-            let selected = selection.is_some_and(|sel| sel.contains(abs_line, col_u16));
             let is_blank_default = cell.ch == ' '
                 && cell.bg.is_default_bg()
                 && !cell.flags.contains(CellFlags::INVERSE)
                 && !cell.flags.contains(CellFlags::UNDERLINE)
                 && !cell.flags.contains(CellFlags::STRIKETHROUGH)
-                && !selected;
+                && highlight(col_u16).is_none();
             if !is_blank_default {
                 last_visible = Some(idx);
                 break;
@@ -251,8 +273,7 @@ impl TerminalRenderer {
             } else {
                 1
             };
-            let selected = selection.is_some_and(|sel| sel.contains(abs_line, col_u16));
-            let resolved = self.resolve_cell_style(cell, selected);
+            let resolved = self.resolve_cell_style(cell, highlight(col_u16));
             let display_ch = if cell.flags.contains(CellFlags::HIDDEN) {
                 ' '
             } else {
@@ -311,7 +332,7 @@ impl TerminalRenderer {
         spans
     }
 
-    fn resolve_cell_style(&self, cell: &Cell, selected: bool) -> ResolvedCellStyle {
+    fn resolve_cell_style(&self, cell: &Cell, highlight: Option<Highlight>) -> ResolvedCellStyle {
         let bold = cell.flags.contains(CellFlags::BOLD);
         let dim = cell.flags.contains(CellFlags::DIM);
         let italic = cell.flags.contains(CellFlags::ITALIC);
@@ -338,9 +359,15 @@ impl TerminalRenderer {
             has_bg = true;
         }
 
-        if selected {
-            fg = self.palette.selection_fg;
-            bg = self.palette.selection_bg;
+        if let Some(highlight) = highlight {
+            let palette = &self.palette;
+            (fg, bg) = match highlight {
+                Highlight::Selection => (palette.selection_fg, palette.selection_bg),
+                Highlight::Search(SearchHighlight::Match) => (palette.match_fg, palette.match_bg),
+                Highlight::Search(SearchHighlight::Current) => {
+                    (palette.current_match_fg, palette.current_match_bg)
+                }
+            };
             has_bg = true;
         }
 

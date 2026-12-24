@@ -57,14 +57,17 @@ use terminal_adapter::{
     MobileTerminalAdapter, SOFT_INPUT_SENTINEL, dispatch_ui_host_key_prompt,
     register_ui_terminal_adapter, unregister_ui_terminal_adapter,
 };
-use terminal_core::{KeyModifiers, MouseAction, MouseButton, MouseEvent};
+use terminal_core::{KeyModifiers, MouseAction, MouseButton, MouseEvent, SearchDirection};
 
 #[allow(missing_debug_implementations)]
 pub(crate) mod ui {
     slint::include_modules!();
 }
 
-use ui::{ConfirmUi, MobileGroupItem, MobileHostItem, MobileKeyItem, MobileWindow, Theme};
+use ui::{
+    ConfirmUi, MobileGroupItem, MobileHostItem, MobileKeyItem, MobileWindow, TerminalSearchUi,
+    Theme,
+};
 
 // Values of `MobileWindow.active-section` used from Rust.
 const SECTION_HOSTS: i32 = 0;
@@ -279,6 +282,11 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
         i32::try_from(mobile_scrollback).unwrap_or(MOBILE_DEFAULT_SCROLLBACK_LIMIT as i32),
     );
     window.set_keepalive_enabled(initial_settings.keepalive_interval_secs > 0);
+    window.set_auto_reconnect(initial_settings.auto_reconnect);
+    terminal_adapter
+        .borrow_mut()
+        .manager
+        .set_auto_reconnect(initial_settings.auto_reconnect);
     window.set_share_sheet_supported(bundle.share_service.is_supported());
     window.set_terminal_soft_input_buffer(SOFT_INPUT_SENTINEL.into());
     text_tools::register(&window);
@@ -1138,6 +1146,37 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
         });
     }
     {
+        let terminal_adapter = Rc::clone(&terminal_adapter);
+        window.on_stop_reconnecting_clicked(move || {
+            if let Some(active) = terminal_adapter.borrow().manager.active_session() {
+                active.disconnect();
+            }
+        });
+    }
+    {
+        let win_weak = window.as_weak();
+        let terminal_adapter = Rc::clone(&terminal_adapter);
+        window.global::<TerminalSearchUi>().on_updated(move || {
+            if let Some(win) = win_weak.upgrade() {
+                terminal_adapter.borrow_mut().update_search(&win);
+            }
+        });
+    }
+    {
+        let win_weak = window.as_weak();
+        let terminal_adapter = Rc::clone(&terminal_adapter);
+        window.global::<TerminalSearchUi>().on_step(move |older| {
+            let direction = if older {
+                SearchDirection::Older
+            } else {
+                SearchDirection::Newer
+            };
+            if let Some(win) = win_weak.upgrade() {
+                terminal_adapter.borrow_mut().search_step(&win, direction);
+            }
+        });
+    }
+    {
         let win_weak = window.as_weak();
         let terminal_adapter = Rc::clone(&terminal_adapter);
         window.on_close_session_clicked(move || {
@@ -1438,6 +1477,27 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
     {
         let win_weak = window.as_weak();
         let controller = Rc::clone(&controller);
+        let terminal_adapter = Rc::clone(&terminal_adapter);
+        window.on_toggle_auto_reconnect(move || {
+            let Some(win) = win_weak.upgrade() else {
+                return;
+            };
+            let next = !win.get_auto_reconnect();
+            win.set_auto_reconnect(next);
+            terminal_adapter
+                .borrow_mut()
+                .manager
+                .set_auto_reconnect(next);
+            let ctrl = controller.borrow();
+            if let Ok(mut settings) = ctrl.load_settings() {
+                settings.auto_reconnect = next;
+                let _ = ctrl.save_settings(&settings);
+            }
+        });
+    }
+    {
+        let win_weak = window.as_weak();
+        let controller = Rc::clone(&controller);
         window.on_export_backup_to_picker(move || {
             if let Some(win) = win_weak.upgrade() {
                 MobileBackupState::export_via_picker(&controller.borrow(), &win);
@@ -1497,6 +1557,13 @@ pub fn run_mobile_app(bundle: MobilePlatformBundle) -> Result<(), Box<dyn std::e
                     .borrow_mut()
                     .restore_picked_archive(&ctrl, &win)
                 {
+                    if let Ok(settings) = ctrl.load_settings() {
+                        win.set_auto_reconnect(settings.auto_reconnect);
+                        terminal_adapter
+                            .borrow_mut()
+                            .manager
+                            .set_auto_reconnect(settings.auto_reconnect);
+                    }
                     sync_all_views(
                         &win,
                         &ctrl,

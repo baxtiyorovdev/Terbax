@@ -1,6 +1,8 @@
 import { Theme } from "theme.slint";
 import { Icon } from "components/icon.slint";
 import { MobileTabItem, MobileTerminalRowItem } from "../mobile_models.slint";
+import { TerminalSearchUi } from "../mobile_state.slint";
+import { MobileTerminalSearchBar } from "../components/terminal_search.slint";
 import { MobileButton, MobileEmptyState, MobileIconButton, MobilePalette } from "../components/mobile_kit.slint";
 
 // Touch-friendly 44px-tall special key for the mobile terminal toolbar.
@@ -75,6 +77,8 @@ export component MobileTerminalPage inherits VerticalLayout {
     in property <string> active-endpoint: "";
     in property <int> active-status: 0;
     in property <string> active-status-label: "Disconnected";
+    // The connection was lost and is being restored.
+    in property <bool> reconnecting: false;
 
     // Terminal grid state (incremental dirty-row model from Rust)
     in property <[MobileTerminalRowItem]> rows: [];
@@ -132,6 +136,7 @@ export component MobileTerminalPage inherits VerticalLayout {
     callback paste-clicked();
     callback clear-clicked();
     callback reconnect-clicked();
+    callback stop-reconnecting-clicked();
     callback close-session-clicked();
 
     // Local touch gesture tracking (scroll vs drag-select)
@@ -315,14 +320,14 @@ export component MobileTerminalPage inherits VerticalLayout {
         }
 
         // Disconnected / Interrupted honest status banner with safe 1-tap Reconnect
-        if root.active-status == 0 || root.active-status == 3 : Rectangle {
+        if root.active-status == 0 || root.active-status == 3 || root.reconnecting : Rectangle {
             min-height: 62px;
             background: Theme.bg-surface;
 
             Rectangle {
                 y: parent.height - 1px;
                 height: 1px;
-                background: root.active-status == 3 ? Theme.status-error-border : Theme.border-subtle;
+                background: root.reconnecting ? Theme.status-connecting : root.active-status == 3 ? Theme.status-error-border : Theme.border-subtle;
             }
 
             HorizontalLayout {
@@ -338,8 +343,8 @@ export component MobileTerminalPage inherits VerticalLayout {
                     spacing: 2px;
 
                     Text {
-                        text: root.active-status == 3 ? "Connection Interrupted" : "Session Disconnected";
-                        color: root.active-status == 3 ? Theme.status-error : Theme.text-primary;
+                        text: root.reconnecting ? "Connection Lost" : root.active-status == 3 ? "Connection Interrupted" : "Session Disconnected";
+                        color: root.reconnecting ? Theme.status-connecting-text : root.active-status == 3 ? Theme.status-error : Theme.text-primary;
                         font-size: Theme.font-sm;
                         font-weight: 700;
                     }
@@ -355,7 +360,7 @@ export component MobileTerminalPage inherits VerticalLayout {
                 }
 
                 MobileButton {
-                    label: "Reconnect";
+                    label: root.reconnecting ? "Try now" : "Reconnect";
                     icon: "refresh";
                     variant: "primary";
                     compact: true;
@@ -365,15 +370,23 @@ export component MobileTerminalPage inherits VerticalLayout {
                 }
 
                 MobileButton {
-                    label: "Close";
+                    label: root.reconnecting ? "Stop" : "Close";
                     variant: "ghost";
                     compact: true;
                     horizontal-stretch: 0;
                     height: 44px;
-                    clicked => { root.close-session-clicked(); }
+                    clicked => {
+                        if root.reconnecting {
+                            root.stop-reconnecting-clicked();
+                        } else {
+                            root.close-session-clicked();
+                        }
+                    }
                 }
             }
         }
+
+        if TerminalSearchUi.open : MobileTerminalSearchBar { }
 
         // Interactive VT100/xterm terminal canvas (resizes dynamically with soft keyboard!)
         viewport-shell := Rectangle {
@@ -740,6 +753,18 @@ export component MobileTerminalPage inherits VerticalLayout {
                     MobileKeyCap { label: "Copy"; icon: "copy"; toggle-state: root.has-selection ? 1 : 0; pressed => { root.copy-clicked(); } }
                     MobileKeyCap { label: "Paste"; icon: "clipboard"; pressed => { root.paste-clicked(); } }
                     MobileKeyCap { label: "Sel"; toggle-state: root.selection-mode ? 2 : 0; pressed => { root.toggle-selection-mode(); } }
+                    MobileKeyCap {
+                        label: "Find";
+                        icon: "search";
+                        toggle-state: TerminalSearchUi.open ? 1 : 0;
+                        pressed => {
+                            if TerminalSearchUi.open {
+                                TerminalSearchUi.hide();
+                            } else {
+                                TerminalSearchUi.show();
+                            }
+                        }
+                    }
                     MobileKeyCap { label: "|"; pressed => { root.special-key-pressed("|"); } }
                     MobileKeyCap { label: "/"; pressed => { root.special-key-pressed("/"); } }
                     MobileKeyCap { label: "-"; pressed => { root.special-key-pressed("-"); } }

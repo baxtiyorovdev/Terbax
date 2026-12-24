@@ -9,11 +9,12 @@
 //!   a single event-driven wakeup (`AtomicBool` coalesced) — zero high-frequency polling.
 //! - Input commands flow through a bounded `tokio::sync::mpsc` channel (never unbounded).
 //! - Cleanly handles disconnects during active output and supports seamless reconnection
-//!   with fresh PTY allocation matching the current viewport dimensions.
+//!   with fresh PTY allocation matching the current viewport dimensions. Lost connections can
+//!   be restored automatically, but only after errors that are not about security.
 
 use ssh_core::{
-    AuthCredentials, ConnectionConfig, ConnectionState, PtyConfig, SharedRuntime, ShellEvent,
-    ShellReader, ShellWriter, SshConnectionManager, SshError, SshSession,
+    AuthCredentials, ConnectionConfig, ConnectionState, PtyConfig, ReconnectPolicy, SharedRuntime,
+    ShellEvent, ShellReader, ShellWriter, SshConnectionManager, SshError, SshSession,
 };
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,11 +22,11 @@ use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
 use std::time::Duration;
 use storage::HostId;
 use terminal_core::{
-    DEFAULT_SCROLLBACK_LIMIT, KeyModifiers, MouseEvent, RenderUpdate, TerminalEmulator,
-    TerminalEvent, TerminalKey, TerminalKeyAction, TerminalSize, VtTerminal,
+    DEFAULT_SCROLLBACK_LIMIT, KeyModifiers, MouseEvent, RenderUpdate, SearchDirection,
+    TerminalEmulator, TerminalEvent, TerminalKey, TerminalKeyAction, TerminalSize, VtTerminal,
 };
 use tokio::sync::mpsc;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 
 /// Bounded capacity for outbound keyboard/control commands per terminal session.
 pub const TERMINAL_CMD_CHANNEL_CAPACITY: usize = 256;
@@ -35,6 +36,23 @@ const OUTPUT_BATCH_MAX_BYTES: usize = 64 * 1024;
 
 /// Maximum coalescing window after the first output chunk before notifying the UI (~120 Hz cap).
 const OUTPUT_BATCH_COALESCE_WINDOW: Duration = Duration::from_millis(8);
+
+/// How long a lost connection is tried again: at first at once, then with growing pauses.
+const AUTO_RECONNECT_POLICY: ReconnectPolicy = ReconnectPolicy {
+    max_attempts: 20,
+    initial_backoff: Duration::from_secs(1),
+    max_backoff: Duration::from_secs(30),
+};
+
+/// A connection that lasted this long counts as stable.
+const STABLE_CONNECTION: Duration = Duration::from_secs(30);
+
+/// Unstable connections in a row after which the user has to reconnect. Otherwise a server that
+/// drops every session right after the login would be called forever.
+const MAX_UNSTABLE_CONNECTIONS: u32 = 3;
+
+/// How long to wait for the reason after the shell has ended without an exit status.
+const LOSS_REASON_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Unique identifier for an interactive terminal tab/session.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -142,11 +160,20 @@ pub struct TerminalTabSummary {
 /// has new dirty output or status changes ready for UI rendering.
 pub type TerminalNotifyFn = Arc<dyn Fn(&TerminalSessionId) + Send + Sync>;
 
+/// Who wants the connection back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReconnectKind {
+    /// The user, who waits for the result.
+    Manual,
+    /// The app, which can wait for the network.
+    Automatic,
+}
+
 #[derive(Debug)]
 enum TerminalSessionCommand {
     WriteBytes(Vec<u8>),
     Resize(TerminalSize),
-    Reconnect,
+    Reconnect(ReconnectKind),
     Disconnect,
     Close,
 }
@@ -165,6 +192,7 @@ pub struct InteractiveTerminalSession {
     update_pending: Arc<AtomicBool>,
     render_paused: Arc<AtomicBool>,
     dirty_while_paused: Arc<AtomicBool>,
+    auto_reconnect: Arc<AtomicBool>,
     notify: Option<TerminalNotifyFn>,
 }
 
@@ -213,6 +241,7 @@ impl InteractiveTerminalSession {
         let update_pending = Arc::new(AtomicBool::new(false));
         let render_paused = Arc::new(AtomicBool::new(false));
         let dirty_while_paused = Arc::new(AtomicBool::new(false));
+        let auto_reconnect = Arc::new(AtomicBool::new(false));
 
         let session = Arc::new(Self {
             id: id.clone(),
@@ -226,6 +255,7 @@ impl InteractiveTerminalSession {
             update_pending: Arc::clone(&update_pending),
             render_paused: Arc::clone(&render_paused),
             dirty_while_paused: Arc::clone(&dirty_while_paused),
+            auto_reconnect: Arc::clone(&auto_reconnect),
             notify: notify.clone(),
         });
 
@@ -237,6 +267,7 @@ impl InteractiveTerminalSession {
             update_pending,
             render_paused,
             dirty_while_paused,
+            auto_reconnect,
             notify,
         };
         runtime.spawn(async move {
@@ -523,12 +554,47 @@ impl InteractiveTerminalSession {
         self.trigger_notify();
     }
 
-    /// Requests asynchronous reconnection + fresh PTY shell allocation on this tab.
+    /// Requests asynchronous reconnection + fresh PTY shell allocation on this tab. If the
+    /// session is already waiting for its next attempt, tries again at once.
     pub fn reconnect(&self) {
-        let _ = self.cmd_tx.try_send(TerminalSessionCommand::Reconnect);
+        self.request_reconnect(ReconnectKind::Manual);
     }
 
-    /// Gracefully disconnects the underlying SSH session without closing the terminal tab.
+    /// Like [`Self::reconnect`], but keeps trying for some minutes, for example because the
+    /// network has just come back and may not be ready.
+    pub fn reconnect_patiently(&self) {
+        self.request_reconnect(ReconnectKind::Automatic);
+    }
+
+    fn request_reconnect(&self, kind: ReconnectKind) {
+        let _ = self
+            .cmd_tx
+            .try_send(TerminalSessionCommand::Reconnect(kind));
+    }
+
+    /// Chooses whether this session reconnects by itself after the connection is lost.
+    pub fn set_auto_reconnect(&self, enabled: bool) {
+        self.auto_reconnect.store(enabled, Ordering::Release);
+    }
+
+    /// Looks for `query` in the output (see [`VtTerminal::set_search`]).
+    pub fn set_search(&self, query: &str, case_sensitive: bool, reveal: bool) {
+        if let Ok(mut term) = self.terminal.lock() {
+            term.set_search(query, case_sensitive, reveal);
+        }
+        self.trigger_notify();
+    }
+
+    /// Goes to the next match of the search in `direction`.
+    pub fn search_step(&self, direction: SearchDirection) {
+        if let Ok(mut term) = self.terminal.lock() {
+            term.search_step(direction);
+        }
+        self.trigger_notify();
+    }
+
+    /// Gracefully disconnects the underlying SSH session without closing the terminal tab. Also
+    /// stops reconnecting.
     pub fn disconnect(&self) {
         let _ = self.cmd_tx.try_send(TerminalSessionCommand::Disconnect);
     }
@@ -579,6 +645,7 @@ struct SessionLoopContext {
     update_pending: Arc<AtomicBool>,
     render_paused: Arc<AtomicBool>,
     dirty_while_paused: Arc<AtomicBool>,
+    auto_reconnect: Arc<AtomicBool>,
     notify: Option<TerminalNotifyFn>,
 }
 
@@ -611,6 +678,27 @@ impl SessionLoopContext {
         }
     }
 
+    /// Whether the shell ended because the connection was lost, and it should be restored.
+    async fn should_restore(&self, final_status: &TerminalSessionStatus) -> bool {
+        if !self.auto_reconnect.load(Ordering::Acquire)
+            || matches!(final_status, TerminalSessionStatus::Exited(_))
+        {
+            return false;
+        }
+        // The end of the shell can be noticed before the end of the connection.
+        let cancel = self.ssh_session.cancellation_token();
+        let mut states = self.ssh_session.subscribe_state();
+        tokio::select! {
+            () = cancel.cancelled() => return false,
+            _ = timeout(LOSS_REASON_TIMEOUT, states.wait_for(|state| !state.is_connected())) => {}
+        }
+        !cancel.is_cancelled()
+            && self
+                .ssh_session
+                .last_error()
+                .is_some_and(|err| err.is_transient())
+    }
+
     fn current_size(&self) -> TerminalSize {
         self.terminal.lock().map(|t| t.size()).unwrap_or_default()
     }
@@ -637,18 +725,20 @@ async fn run_session_loop(
     mut cmd_rx: mpsc::Receiver<TerminalSessionCommand>,
 ) {
     let mut should_connect = true;
-    let mut is_reconnect = false;
+    let mut reconnect: Option<ReconnectKind> = None;
+    let mut unstable_connections = 0;
 
     loop {
         if should_connect {
             should_connect = false;
-            match connect_and_open_shell(&ctx, is_reconnect).await {
-                Ok((reader, writer)) => {
+            match connect_and_open_shell(&ctx, reconnect, &mut cmd_rx).await {
+                Ok(ConnectOutcome::Ready(reader, writer)) => {
                     ctx.set_status(TerminalSessionStatus::Connected);
+                    let connected_at = Instant::now();
                     let outcome = run_shell_io(&ctx, reader, writer, &mut cmd_rx).await;
                     match outcome {
-                        ShellLoopOutcome::ReconnectRequested => {
-                            is_reconnect = true;
+                        ShellLoopOutcome::ReconnectRequested(kind) => {
+                            reconnect = Some(kind);
                             should_connect = true;
                             continue;
                         }
@@ -662,9 +752,42 @@ async fn run_session_loop(
                             return;
                         }
                         ShellLoopOutcome::Ended(final_status) => {
+                            if connected_at.elapsed() >= STABLE_CONNECTION {
+                                unstable_connections = 0;
+                            } else {
+                                unstable_connections += 1;
+                            }
+                            if unstable_connections <= MAX_UNSTABLE_CONNECTIONS
+                                && ctx.should_restore(&final_status).await
+                            {
+                                reconnect = Some(ReconnectKind::Automatic);
+                                should_connect = true;
+                                continue;
+                            }
                             ctx.set_status(final_status);
                         }
                     }
+                }
+                Ok(ConnectOutcome::DisconnectRequested) => {
+                    let _ = ctx.ssh_session.disconnect().await;
+                    ctx.set_status(TerminalSessionStatus::Disconnected);
+                }
+                Ok(ConnectOutcome::CloseRequested) => {
+                    let _ = ctx.ssh_session.disconnect().await;
+                    ctx.set_status(TerminalSessionStatus::Disconnected);
+                    return;
+                }
+                Ok(ConnectOutcome::NoShell(err)) => {
+                    let final_status = TerminalSessionStatus::Error(err.to_string());
+                    unstable_connections += 1;
+                    if unstable_connections <= MAX_UNSTABLE_CONNECTIONS
+                        && ctx.should_restore(&final_status).await
+                    {
+                        reconnect = Some(ReconnectKind::Automatic);
+                        should_connect = true;
+                        continue;
+                    }
+                    ctx.set_status(final_status);
                 }
                 Err(err) => {
                     if matches!(err, SshError::Cancelled) {
@@ -678,9 +801,10 @@ async fn run_session_loop(
 
         // Parked while disconnected/errored: zero polling, waits strictly on user command.
         match cmd_rx.recv().await {
-            Some(TerminalSessionCommand::Reconnect) => {
-                is_reconnect = true;
+            Some(TerminalSessionCommand::Reconnect(kind)) => {
+                reconnect = Some(kind);
                 should_connect = true;
+                unstable_connections = 0;
             }
             Some(TerminalSessionCommand::Disconnect) => {
                 let _ = ctx.ssh_session.disconnect().await;
@@ -698,25 +822,31 @@ async fn run_session_loop(
     }
 }
 
+enum ConnectOutcome {
+    Ready(ShellReader, ShellWriter),
+    /// The connection is back, but the shell did not open: it may have been lost again.
+    NoShell(SshError),
+    DisconnectRequested,
+    CloseRequested,
+}
+
 async fn connect_and_open_shell(
     ctx: &SessionLoopContext,
-    is_reconnect: bool,
-) -> Result<(ShellReader, ShellWriter), SshError> {
-    if is_reconnect {
-        ctx.set_status(TerminalSessionStatus::Reconnecting(1));
+    reconnect: Option<ReconnectKind>,
+    cmd_rx: &mut mpsc::Receiver<TerminalSessionCommand>,
+) -> Result<ConnectOutcome, SshError> {
+    if let Some(kind) = reconnect {
+        if let Some(interrupted) = restore_connection(ctx, kind, cmd_rx).await? {
+            return Ok(interrupted);
+        }
+        if let Ok(mut term) = ctx.terminal.lock() {
+            // The program that set these modes is gone, and the new shell does not expect them.
+            term.reset_modes();
+        }
     } else if !ctx.ssh_session.is_connected() {
         ctx.set_status(TerminalSessionStatus::Connecting);
-    }
-
-    if is_reconnect || !ctx.ssh_session.is_connected() {
         let mut state_rx = ctx.ssh_session.subscribe_state();
-        let connect_fut = async {
-            if is_reconnect {
-                ctx.ssh_session.reconnect().await
-            } else {
-                ctx.ssh_session.connect().await
-            }
-        };
+        let connect_fut = ctx.ssh_session.connect();
         tokio::pin!(connect_fut);
 
         loop {
@@ -735,18 +865,81 @@ async fn connect_and_open_shell(
         }
     }
 
-    if is_reconnect && let Ok(mut term) = ctx.terminal.lock() {
-        // The program that set these modes is gone, and the new shell does not expect them.
-        term.reset_modes();
-    }
-
     let pty = PtyConfig::for_connection(ctx.ssh_session.config(), ctx.current_size());
-    let shell = ctx.ssh_session.open_interactive_shell(pty).await?;
-    Ok(shell.split())
+    let shell = match ctx.ssh_session.open_interactive_shell(pty).await {
+        Ok(shell) => shell,
+        Err(err) if reconnect.is_some() && !matches!(err, SshError::Cancelled) => {
+            return Ok(ConnectOutcome::NoShell(err));
+        }
+        Err(err) => return Err(err),
+    };
+    let (reader, writer) = shell.split();
+    Ok(ConnectOutcome::Ready(reader, writer))
+}
+
+/// Reconnects until it works, fails for good, or the user stops it (then returns why).
+///
+/// Input is dropped meanwhile: commands typed without seeing a prompt must not run in the new
+/// shell.
+async fn restore_connection(
+    ctx: &SessionLoopContext,
+    kind: ReconnectKind,
+    cmd_rx: &mut mpsc::Receiver<TerminalSessionCommand>,
+) -> Result<Option<ConnectOutcome>, SshError> {
+    let policy = match kind {
+        ReconnectKind::Manual => ctx.ssh_session.config().reconnect_policy,
+        ReconnectKind::Automatic => AUTO_RECONNECT_POLICY,
+    };
+    loop {
+        let mut attempt = 1;
+        ctx.set_status(TerminalSessionStatus::Reconnecting(attempt));
+        let mut state_rx = ctx.ssh_session.subscribe_state();
+        // Dropping this future stops the attempt.
+        let reconnect_fut = ctx.ssh_session.reconnect_with(policy);
+        tokio::pin!(reconnect_fut);
+
+        loop {
+            tokio::select! {
+                biased;
+                cmd = cmd_rx.recv() => match cmd {
+                    Some(TerminalSessionCommand::Reconnect(_)) => break,
+                    Some(TerminalSessionCommand::Disconnect) => {
+                        return Ok(Some(ConnectOutcome::DisconnectRequested));
+                    }
+                    Some(TerminalSessionCommand::Close) | None => {
+                        return Ok(Some(ConnectOutcome::CloseRequested));
+                    }
+                    // The new PTY gets the current size anyway.
+                    Some(
+                        TerminalSessionCommand::Resize(_) | TerminalSessionCommand::WriteBytes(_),
+                    ) => {}
+                },
+                res = &mut reconnect_fut => return res.map(|()| None),
+                changed = state_rx.changed() => {
+                    if changed.is_err() {
+                        continue;
+                    }
+                    // Only show the attempts and the question that needs an answer. The steps
+                    // in between would make the status flicker.
+                    let state = state_rx.borrow_and_update().clone();
+                    match state {
+                        ConnectionState::Reconnecting { attempt: next } => attempt = next,
+                        ConnectionState::VerifyingHostKey(_) => {
+                            ctx.set_status(TerminalSessionStatus::VerifyingHostKey);
+                            continue;
+                        }
+                        ConnectionState::Authenticating => {}
+                        _ => continue,
+                    }
+                    ctx.set_status(TerminalSessionStatus::Reconnecting(attempt));
+                }
+            }
+        }
+    }
 }
 
 enum ShellLoopOutcome {
-    ReconnectRequested,
+    ReconnectRequested(ReconnectKind),
     DisconnectRequested,
     CloseRequested,
     Ended(TerminalSessionStatus),
@@ -783,9 +976,9 @@ async fn run_shell_io(
                                 TerminalSessionCommand::WriteBytes(b) => {
                                     let _ = writer.write(&b).await;
                                 }
-                                TerminalSessionCommand::Reconnect => {
+                                TerminalSessionCommand::Reconnect(kind) => {
                                     let _ = writer.close().await;
-                                    return ShellLoopOutcome::ReconnectRequested;
+                                    return ShellLoopOutcome::ReconnectRequested(kind);
                                 }
                                 TerminalSessionCommand::Disconnect => {
                                     let _ = writer.close().await;
@@ -799,9 +992,9 @@ async fn run_shell_io(
                         }
                         let _ = writer.resize(latest_size).await;
                     }
-                    Some(TerminalSessionCommand::Reconnect) => {
+                    Some(TerminalSessionCommand::Reconnect(kind)) => {
                         let _ = writer.close().await;
-                        return ShellLoopOutcome::ReconnectRequested;
+                        return ShellLoopOutcome::ReconnectRequested(kind);
                     }
                     Some(TerminalSessionCommand::Disconnect) => {
                         let _ = writer.close().await;
@@ -931,6 +1124,7 @@ pub struct TerminalSessionManager {
     sessions: Vec<Arc<InteractiveTerminalSession>>,
     active_index: usize,
     scrollback_limit: usize,
+    auto_reconnect: bool,
     next_seq: AtomicU64,
 }
 
@@ -958,6 +1152,7 @@ impl TerminalSessionManager {
             sessions: Vec::new(),
             active_index: 0,
             scrollback_limit,
+            auto_reconnect: false,
             next_seq: AtomicU64::new(1),
         }
     }
@@ -1034,9 +1229,34 @@ impl TerminalSessionManager {
             self.scrollback_limit,
             notify,
         );
+        tab.set_auto_reconnect(self.auto_reconnect);
         self.sessions.push(Arc::clone(&tab));
         self.active_index = self.sessions.len() - 1;
         tab
+    }
+
+    /// Chooses whether sessions reconnect by themselves after the connection is lost.
+    pub fn set_auto_reconnect(&mut self, enabled: bool) {
+        self.auto_reconnect = enabled;
+        for session in &self.sessions {
+            session.set_auto_reconnect(enabled);
+        }
+    }
+
+    /// Whether sessions reconnect by themselves after the connection is lost.
+    #[must_use]
+    pub const fn auto_reconnect(&self) -> bool {
+        self.auto_reconnect
+    }
+
+    /// Reconnects the sessions that were interrupted by the network or the system, and returns
+    /// their number.
+    pub fn reconnect_interrupted(&self) -> usize {
+        let interrupted = self
+            .sessions
+            .iter()
+            .filter(|s| matches!(s.status(), TerminalSessionStatus::Interrupted(_)));
+        interrupted.map(|s| s.reconnect_patiently()).count()
     }
 
     /// Returns all currently open terminal sessions in tab-bar order.

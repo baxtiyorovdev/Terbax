@@ -1,0 +1,169 @@
+import { Theme } from "../theme.slint";
+import { IconButton } from "icon_button.slint";
+
+// Bridge between the search bar and `terminal_adapter.rs`, which searches the active tab.
+export global TerminalSearchUi {
+    in-out property <bool> open: false;
+    in-out property <string> query: "";
+    in-out property <bool> case-sensitive: false;
+    // 1-based number of the current match, 0 if there is none
+    in property <int> current: 0;
+    in property <int> total: 0;
+    // There are more matches than are counted
+    in property <bool> limited: false;
+    // The bar should take the focus as soon as it exists.
+    in-out property <bool> focus-wanted: false;
+
+    // The query or an option changed.
+    callback updated();
+    // Go to the match above (true) or below.
+    callback step(bool);
+
+    public function show() {
+        if !root.open {
+            root.open = true;
+            root.updated();
+        }
+        root.focus-wanted = true;
+    }
+
+    public function hide() {
+        root.open = false;
+        root.updated();
+    }
+}
+
+// Search field over the terminal. Enter goes up through the history, Shift+Enter down.
+export component TerminalSearchBar inherits Rectangle {
+    // The user is done and wants to type in the terminal again.
+    callback closed();
+
+    property <bool> focus-wanted: TerminalSearchUi.focus-wanted;
+    changed focus-wanted => { root.take-focus(); }
+    init => { root.take-focus(); }
+    function take-focus() {
+        if root.focus-wanted {
+            TerminalSearchUi.focus-wanted = false;
+            field.focus();
+            field.select-all();
+        }
+    }
+
+    property <bool> nothing-found: TerminalSearchUi.query != "" && TerminalSearchUi.total == 0;
+
+    height: 40px;
+    border-radius: Theme.radius-lg;
+    background: Theme.bg-surface-elevated;
+    border-width: 1px;
+    border-color: field.has-focus ? Theme.border-focus : Theme.border-strong;
+
+    // Keep clicks away from the terminal below.
+    TouchArea { }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 4px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 60px;
+            clip: true;
+
+            if TerminalSearchUi.query == "" : Text {
+                x: 0px;
+                width: parent.width;
+                height: parent.height;
+                text: "Find in terminal";
+                accessible-role: none;
+                color: Theme.text-secondary;
+                font-size: Theme.font-md;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            field := TextInput {
+                x: 0px;
+                width: parent.width;
+                height: parent.height;
+                text <=> TerminalSearchUi.query;
+                color: Theme.text-primary;
+                selection-background-color: Theme.accent-soft;
+                selection-foreground-color: Theme.text-primary;
+                font-size: Theme.font-md;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-label: "Find in terminal";
+                key-pressed(event) => {
+                    if event.text == "\n" {
+                        TerminalSearchUi.step(!event.modifiers.shift);
+                        return accept;
+                    }
+                    if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                        TerminalSearchUi.step(event.text == Key.UpArrow);
+                        return accept;
+                    }
+                    if event.text == Key.Escape {
+                        root.closed();
+                        return accept;
+                    }
+                    reject
+                }
+                edited => { TerminalSearchUi.updated(); }
+            }
+        }
+
+        if TerminalSearchUi.query != "" : Text {
+            text: root.nothing-found ? "No matches"
+                : TerminalSearchUi.current + " / " + TerminalSearchUi.total + (TerminalSearchUi.limited ? "+" : "");
+            color: root.nothing-found ? Theme.status-error : Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            accessible-live-region: polite;
+        }
+
+        Rectangle { width: 4px; }
+
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            glyph: "Aa";
+            label: "Match case";
+            small: true;
+            subtle: true;
+            active: TerminalSearchUi.case-sensitive;
+            clicked => {
+                TerminalSearchUi.case-sensitive = !TerminalSearchUi.case-sensitive;
+                TerminalSearchUi.updated();
+            }
+        }
+
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "chevron-up";
+            label: "Previous match";
+            small: true;
+            subtle: true;
+            disabled: TerminalSearchUi.total == 0;
+            clicked => { TerminalSearchUi.step(true); }
+        }
+
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "chevron-down";
+            label: "Next match";
+            small: true;
+            subtle: true;
+            disabled: TerminalSearchUi.total == 0;
+            clicked => { TerminalSearchUi.step(false); }
+        }
+
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "close";
+            label: "Close search";
+            small: true;
+            subtle: true;
+            clicked => { root.closed(); }
+        }
+    }
+}

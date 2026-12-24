@@ -4,7 +4,8 @@
 //! apps and reclaims TCP sockets. This coordinator tracks lifecycle state
 //! honestly, pauses screen redraws while backgrounded or off-screen, prunes
 //! unused sessions, trims terminal scrollback under memory pressure, and
-//! surfaces clear interruption states with safe one-tap reconnection.
+//! reconnects interrupted sessions, or surfaces clear interruption states with safe one-tap
+//! reconnection if the user turned that off.
 
 use crate::terminal_session::{
     InteractiveTerminalSession, TerminalSessionId, TerminalSessionManager, TerminalSessionStatus,
@@ -233,6 +234,10 @@ impl MobileLifecycleCoordinator {
                         if let Some(session) = terminals.get(id) {
                             let ssh_still_live = session.ssh_session().is_connected();
                             let status = session.status();
+                            if matches!(status, TerminalSessionStatus::Exited(_)) {
+                                // The shell has ended by itself, so there is nothing to restore.
+                                continue;
+                            }
                             if !ssh_still_live
                                 || matches!(
                                     status,
@@ -261,9 +266,16 @@ impl MobileLifecycleCoordinator {
                     }
 
                     if interrupted_sessions > 0 {
-                        user_notice = Some(format!(
-                            "{interrupted_sessions} SSH session(s) interrupted while suspended. Tap Reconnect to resume safely."
-                        ));
+                        user_notice = Some(if self.can_reconnect(terminals) {
+                            let count = terminals.reconnect_interrupted();
+                            format!(
+                                "Reconnecting {count} SSH session(s) interrupted while suspended."
+                            )
+                        } else {
+                            format!(
+                                "{interrupted_sessions} SSH session(s) interrupted while suspended. Tap Reconnect to resume safely."
+                            )
+                        });
                     }
                 }
             }
@@ -307,8 +319,13 @@ impl MobileLifecycleCoordinator {
                 interrupted_sessions = terminals
                     .mark_all_active_interrupted("Network offline — waiting for connectivity");
                 if interrupted_sessions > 0 {
+                    let next_step = if terminals.auto_reconnect() {
+                        "They reconnect"
+                    } else {
+                        "Reconnect"
+                    };
                     user_notice = Some(format!(
-                        "Network lost ({interrupted_sessions} session(s) interrupted). Reconnect once back online."
+                        "Network lost ({interrupted_sessions} session(s) interrupted). {next_step} once back online."
                     ));
                 } else {
                     user_notice = Some("Device is offline.".to_owned());
@@ -321,10 +338,15 @@ impl MobileLifecycleCoordinator {
                 );
                 interrupted_sessions = terminals.mark_all_active_interrupted(&reason);
                 if interrupted_sessions > 0 {
-                    user_notice = Some(format!(
-                        "Network switched to {}. {interrupted_sessions} session(s) marked for safe reconnect.",
-                        transport.label()
-                    ));
+                    let label = transport.label();
+                    user_notice = Some(if self.can_reconnect(terminals) {
+                        let count = terminals.reconnect_interrupted();
+                        format!("Network switched to {label}. Reconnecting {count} session(s).")
+                    } else {
+                        format!(
+                            "Network switched to {label}. {interrupted_sessions} session(s) marked for safe reconnect."
+                        )
+                    });
                 }
             }
             NetworkConnectivity::Online { transport, .. } => {
@@ -333,10 +355,15 @@ impl MobileLifecycleCoordinator {
                     .iter()
                     .any(|s| matches!(s.status(), TerminalSessionStatus::Interrupted(_)));
                 if has_interrupted {
-                    user_notice = Some(format!(
-                        "Back online ({}). Tap Reconnect to restore interrupted SSH sessions.",
-                        transport.label()
-                    ));
+                    let label = transport.label();
+                    user_notice = Some(if self.can_reconnect(terminals) {
+                        let count = terminals.reconnect_interrupted();
+                        format!("Back online ({label}). Reconnecting {count} session(s).")
+                    } else {
+                        format!(
+                            "Back online ({label}). Tap Reconnect to restore interrupted SSH sessions."
+                        )
+                    });
                 }
             }
         }
@@ -404,6 +431,10 @@ impl MobileLifecycleCoordinator {
             vault_locked: false,
             user_notice: user_notice.filter(|_| had_sessions),
         }
+    }
+
+    fn can_reconnect(&self, terminals: &TerminalSessionManager) -> bool {
+        terminals.auto_reconnect() && self.network.is_online()
     }
 
     /// Checks whether opening a new session would exceed [`MobileResourcePolicy::max_concurrent_sessions`],

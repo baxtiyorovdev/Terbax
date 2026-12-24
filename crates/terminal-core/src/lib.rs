@@ -10,6 +10,8 @@
 //! 4. **Rendering** ([`renderer`]): dirty-region styled-span frame generator compatible with Slint.
 //! 5. **Input** ([`input`], [`mouse`]): VT100/xterm key + modifier + bracketed-paste byte encoder,
 //!    and mouse reports.
+//!
+//! [`search`] finds text in the screen buffer and marks it for the renderer.
 
 pub mod buffer;
 pub mod color;
@@ -18,6 +20,7 @@ pub mod input;
 pub mod mouse;
 pub mod parser;
 pub mod renderer;
+pub mod search;
 pub mod state;
 
 pub use buffer::{
@@ -31,6 +34,7 @@ pub use mouse::{
 };
 pub use parser::AnsiParser;
 pub use renderer::{CursorRenderState, RenderUpdate, RenderedRow, RenderedSpan, TerminalRenderer};
+pub use search::{SearchDirection, SearchHighlight, SearchStatus, TerminalSearch};
 pub use state::{
     Charset, Charsets, CursorStyle, GridPoint, SavedCursor, TerminalModes, TerminalSelection,
     TerminalState,

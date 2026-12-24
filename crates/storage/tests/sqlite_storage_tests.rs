@@ -138,6 +138,7 @@ fn host_group_key_and_settings_crud_roundtrip() {
         confirm_before_close: false,
         copy_on_select: true,
         bell_enabled: true,
+        auto_reconnect: false,
         shortcuts: [("search".to_owned(), "F3".to_owned())].into(),
     };
     db.save_settings(&custom).expect("save settings");
