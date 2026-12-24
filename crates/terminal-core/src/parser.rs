@@ -8,7 +8,7 @@ use crate::TerminalEvent;
 use crate::buffer::{ClearLineMode, ClearScreenMode, ScreenBuffer};
 use crate::color::{Cell, CellFlags, NamedColor, RgbColor, TerminalColor};
 use crate::mouse::{MouseEncoding, MouseTracking};
-use crate::state::{CursorStyle, TerminalState};
+use crate::state::{Charset, CursorStyle, TerminalState};
 use std::fmt;
 use unicode_width::UnicodeWidthChar;
 use vte::{Params, Parser, Perform};
@@ -282,6 +282,7 @@ impl TerminalPerformer<'_> {
                             style: self.state.pen,
                             wrap_pending: self.state.wrap_pending,
                             origin_mode: self.state.modes.origin_mode,
+                            charsets: self.state.charsets,
                         });
                         self.state.modes.alternate_screen = true;
                         self.buffer.enter_alternate_screen(true);
@@ -303,6 +304,7 @@ impl TerminalPerformer<'_> {
                         self.state.pen = saved.style;
                         self.state.wrap_pending = saved.wrap_pending;
                         self.state.modes.origin_mode = saved.origin_mode;
+                        self.state.charsets = saved.charsets;
                     }
                 }
                 self.buffer.mark_cursor_dirty();
@@ -424,7 +426,7 @@ fn csi_param_allow_zero(params: &Params, index: usize, default: u16) -> u16 {
 
 impl Perform for TerminalPerformer<'_> {
     fn print(&mut self, c: char) {
-        self.put_char(c);
+        self.put_char(self.state.charsets.translate(c));
     }
 
     fn execute(&mut self, byte: u8) {
@@ -454,6 +456,9 @@ impl Perform for TerminalPerformer<'_> {
                 // LF, VT, FF
                 self.line_feed();
             }
+            // SO and SI switch between the character sets G1 and G0.
+            0x0E => self.state.charsets.shifted = true,
+            0x0F => self.state.charsets.shifted = false,
             0x0D => {
                 // CR (Carriage Return)
                 self.state.wrap_pending = false;
@@ -797,7 +802,20 @@ impl Perform for TerminalPerformer<'_> {
     }
 
     fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
-        if ignore || !intermediates.is_empty() {
+        if ignore {
+            return;
+        }
+        if !intermediates.is_empty() {
+            let charset = if byte == b'0' {
+                Charset::LineDrawing
+            } else {
+                Charset::Ascii
+            };
+            match intermediates {
+                b"(" => self.state.charsets.g0 = charset,
+                b")" => self.state.charsets.g1 = charset,
+                _ => {}
+            }
             return;
         }
         match byte {

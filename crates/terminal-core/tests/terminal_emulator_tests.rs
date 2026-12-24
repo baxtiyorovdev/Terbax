@@ -664,3 +664,53 @@ fn reset_modes_leaves_the_full_screen_program_and_keeps_the_shell_text() {
     term.process_bytes(b"new shell").unwrap();
     assert_eq!(term.visible_text().trim_end(), "$ htop\nnew shell");
 }
+
+#[test]
+fn frames_from_servers_without_utf8_are_drawn_with_lines() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(20, 6).unwrap());
+    let row =
+        |term: &VtTerminal, index: u16| term.buffer().grid_row(index).unwrap().plain_text_trimmed();
+
+    // mc and tmux select the set with `ESC ( 0`. Text after `ESC ( B` is plain again, and
+    // characters outside of the set stay as they are.
+    for byte in b"\x1b(0lqqk\x1b(B quit\r\n\x1b(0x\x1b(Bqx\x1b(0x A1\x1b(B" {
+        term.process_bytes(&[*byte]).unwrap();
+    }
+    assert_eq!(row(&term, 0), "┌──┐ quit");
+    assert_eq!(row(&term, 1), "│qx│ A1");
+
+    // G1 is used only between SO and SI. `CSI b` repeats the line that was drawn.
+    term.process_bytes(b"\r\n\x1b)0tq\x0etq\x1b[3bu\x0ftq")
+        .unwrap();
+    assert_eq!(row(&term, 2), "tq├────┤tq");
+
+    // UTF-8 text is not changed.
+    term.process_bytes("\r\n\x1b(0Привет ─\x1b(B".as_bytes())
+        .unwrap();
+    assert_eq!(row(&term, 3), "Привет ─");
+}
+
+#[test]
+fn character_sets_are_saved_with_the_cursor_and_reset() {
+    let mut term = VtTerminal::with_default_scrollback(TerminalSize::new(20, 4).unwrap());
+
+    // DECSC and DECRC
+    term.process_bytes(b"\x1b(0\x1b7\x1b(Bq\x1b8\x1b[Cq")
+        .unwrap();
+    assert_eq!(term.visible_text().trim_end(), "q─");
+
+    // A program that leaves the alternate screen does not change the text of the shell.
+    term.process_bytes(b"\x1bcq\x1b[?1049h\x1b(0q\x1b[?1049lq")
+        .unwrap();
+    assert_eq!(term.visible_text().trim_end(), "qq");
+
+    // Full reset
+    term.process_bytes(b"\x1b(0\x1b)0\x0e\x1bcq").unwrap();
+    assert_eq!(term.visible_text().trim_end(), "q");
+
+    // New shell after a lost connection
+    term.process_bytes(b"\x1bc\x1b(0\x1b)0\x0e").unwrap();
+    term.reset_modes();
+    term.process_bytes(b"q\x0eq").unwrap();
+    assert_eq!(term.visible_text().trim_end(), "qq");
+}

@@ -64,6 +64,85 @@ impl Default for TerminalModes {
     }
 }
 
+/// Character set selected with `ESC (` or `ESC )`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Charset {
+    /// Characters are printed as received.
+    #[default]
+    Ascii,
+    /// DEC Special Graphics: `_` to `~` draw lines and symbols. Programs use it for frames when
+    /// the server has no UTF-8 locale.
+    LineDrawing,
+}
+
+impl Charset {
+    /// Returns the character to print for `ch`.
+    #[must_use]
+    pub const fn translate(self, ch: char) -> char {
+        if matches!(self, Self::Ascii) {
+            return ch;
+        }
+        match ch {
+            '_' => ' ',
+            '`' => '◆',
+            'a' => '▒',
+            'b' => '␉',
+            'c' => '␌',
+            'd' => '␍',
+            'e' => '␊',
+            'f' => '°',
+            'g' => '±',
+            'h' => '␤',
+            'i' => '␋',
+            'j' => '┘',
+            'k' => '┐',
+            'l' => '┌',
+            'm' => '└',
+            'n' => '┼',
+            'o' => '⎺',
+            'p' => '⎻',
+            'q' => '─',
+            'r' => '⎼',
+            's' => '⎽',
+            't' => '├',
+            'u' => '┤',
+            'v' => '┴',
+            'w' => '┬',
+            'x' => '│',
+            'y' => '≤',
+            'z' => '≥',
+            '{' => 'π',
+            '|' => '≠',
+            '}' => '£',
+            '~' => '·',
+            _ => ch,
+        }
+    }
+}
+
+/// The character sets G0 and G1, and which of them is in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Charsets {
+    /// Set by `ESC (`, used after SI (`0x0F`) and at the start.
+    pub g0: Charset,
+    /// Set by `ESC )`, used after SO (`0x0E`).
+    pub g1: Charset,
+    /// `true` while G1 is in use.
+    pub shifted: bool,
+}
+
+impl Charsets {
+    /// Returns the character to print for `ch` in the set that is in use.
+    #[must_use]
+    pub const fn translate(self, ch: char) -> char {
+        if self.shifted {
+            self.g1.translate(ch)
+        } else {
+            self.g0.translate(ch)
+        }
+    }
+}
+
 /// Saved cursor snapshot (DECSC / DECRC / CSI s / CSI u).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SavedCursor {
@@ -75,6 +154,8 @@ pub struct SavedCursor {
     pub wrap_pending: bool,
     /// Saved origin mode flag.
     pub origin_mode: bool,
+    /// Saved character sets.
+    pub charsets: Charsets,
 }
 
 /// A point inside the terminal history+viewport grid.
@@ -156,6 +237,8 @@ pub struct TerminalState {
     pub last_printed_char: Option<char>,
     /// Active user text selection, if any.
     pub selection: Option<TerminalSelection>,
+    /// Character sets for printed text.
+    pub charsets: Charsets,
     /// Viewport `(column, row)` of the last mouse event sent to the remote program.
     pub last_mouse_cell: Option<(u16, u16)>,
     /// Pending semantic events collected during the current parse batch.
@@ -181,6 +264,7 @@ impl TerminalState {
             title: None,
             last_printed_char: None,
             selection: None,
+            charsets: Charsets::default(),
             last_mouse_cell: None,
             pending_events: Vec::new(),
         };
@@ -237,6 +321,7 @@ impl TerminalState {
             style: self.pen,
             wrap_pending: self.wrap_pending,
             origin_mode: self.modes.origin_mode,
+            charsets: self.charsets,
         });
     }
 
@@ -248,6 +333,7 @@ impl TerminalState {
             self.pen = saved.style;
             self.wrap_pending = saved.wrap_pending;
             self.modes.origin_mode = saved.origin_mode;
+            self.charsets = saved.charsets;
         }
     }
 
