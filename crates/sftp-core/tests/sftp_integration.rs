@@ -7,7 +7,7 @@
 
 use crypto::SecretBytes;
 use russh::keys::PrivateKey;
-use russh::server::{Auth, Msg, Server as _, Session};
+use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session};
 use russh::{Channel, ChannelId, MethodKind, MethodSet};
 use russh_sftp::protocol::{
     Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, Status,
@@ -18,9 +18,9 @@ use sftp_core::{
     TransferProgress, TransferState, download_file, list_local_dir, safe_local_child,
 };
 use ssh_core::{
-    AuthCredentials, ConnectionConfig, HostKeyDecision, HostKeyPromptHandler,
-    HostKeySecurityWarning, HostKeyVerificationRequest, HostKeyVerifier, SharedRuntime,
-    SshConnectionManager, SshSession,
+    AuthCredentials, CompressionPreference, ConnectionConfig, HostKeyDecision,
+    HostKeyPromptHandler, HostKeySecurityWarning, HostKeyVerificationRequest, HostKeyVerifier,
+    SharedRuntime, SshConnectionManager, SshSession,
 };
 use ssh_keys::generate_ed25519_keypair;
 use std::collections::HashMap;
@@ -134,10 +134,12 @@ impl russh::server::Handler for SshHandler {
     async fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<(), Self::Error> {
         self.channels.lock().await.insert(channel.id(), channel);
-        Ok(true)
+        reply.accept().await;
+        Ok(())
     }
 
     async fn subsystem_request(
@@ -587,6 +589,10 @@ struct TestServer {
 
 impl TestServer {
     async fn start() -> Self {
+        Self::start_with(russh::Preferred::default()).await
+    }
+
+    async fn start_with(preferred: russh::Preferred) -> Self {
         let root = tempfile::tempdir().expect("server root");
         fs::create_dir_all(root.path().join("home/alice")).unwrap();
         fs::create_dir_all(root.path().join("srv")).unwrap();
@@ -611,6 +617,7 @@ impl TestServer {
             auth_rejection_time_initial: Some(Duration::from_millis(0)),
             methods: MethodSet::from(&[MethodKind::Password][..]),
             keys: vec![host_key],
+            preferred,
             ..russh::server::Config::default()
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -673,6 +680,30 @@ struct Fixture {
 
 async fn fixture_with(config: SftpConfig) -> Fixture {
     let server = TestServer::start().await;
+    fixture_on(server, config, CompressionPreference::Disabled).await
+}
+
+/// Fixture whose server accepts nothing but `algorithm`, so connecting at all proves
+/// that the session negotiated it.
+async fn compressed_fixture(algorithm: russh::compression::Name) -> Fixture {
+    let server = TestServer::start_with(russh::Preferred {
+        compression: vec![algorithm].into(),
+        ..russh::Preferred::default()
+    })
+    .await;
+    fixture_on(
+        server,
+        SftpConfig::default(),
+        CompressionPreference::Enabled,
+    )
+    .await
+}
+
+async fn fixture_on(
+    server: TestServer,
+    config: SftpConfig,
+    compression: CompressionPreference,
+) -> Fixture {
     let runtime = SharedRuntime::current_or_new().unwrap();
     let ssh = SshConnectionManager::with_runtime(
         runtime.clone(),
@@ -684,7 +715,8 @@ async fn fixture_with(config: SftpConfig) -> Fixture {
     );
     let session = ssh
         .connect_with_credentials(
-            ConnectionConfig::new("127.0.0.1", server.addr.port(), "alice"),
+            ConnectionConfig::new("127.0.0.1", server.addr.port(), "alice")
+                .with_compression(compression),
             AuthCredentials::Password(SecretBytes::from_string(PASSWORD.to_owned())),
         )
         .await
@@ -1056,6 +1088,73 @@ async fn upload_and_download_large_files_stream_with_progress() {
     assert_eq!(f.sftp.channels_opened(), 1);
     assert_eq!(f.server.shared.ssh_connections.load(Ordering::SeqCst), 1);
     f.ssh.disconnect_all().await;
+}
+
+/// Compressing random bytes makes them slightly larger. russh 0.55 cut such packets short,
+/// which corrupted the zlib stream and dropped the whole SSH session.
+async fn incompressible_files_round_trip(algorithm: russh::compression::Name) {
+    let f = compressed_fixture(algorithm).await;
+    let local = tempfile::tempdir().unwrap();
+    // Sizes around the packet boundaries as well as the ~400 KB file from the bug report.
+    for (i, size) in [1, 1000, 32 * 1024, 400_000, 3 * 1024 * 1024 + 7]
+        .into_iter()
+        .enumerate()
+    {
+        let data = payload(size, 7 + i as u64);
+        let name = format!("random-{size}.bin");
+        let src = local.path().join(&name);
+        fs::write(&src, &data).unwrap();
+        let remote = format!("{HOME}/{name}");
+        let sent = f
+            .sftp
+            .start_upload(
+                Arc::clone(&f.session),
+                src,
+                rp(&remote),
+                OverwritePolicy::Fail,
+                None,
+            )
+            .wait()
+            .await
+            .unwrap_or_else(|e| panic!("upload of {size} random bytes failed: {e}"));
+        assert_eq!(sent, size as u64);
+        assert!(
+            fs::read(f.server.host(&remote)).unwrap() == data,
+            "{size} uploaded bytes differ"
+        );
+
+        let dest = local.path().join(format!("back-{name}"));
+        f.sftp
+            .start_download(
+                Arc::clone(&f.session),
+                rp(&remote),
+                dest.clone(),
+                OverwritePolicy::Fail,
+                None,
+            )
+            .wait()
+            .await
+            .unwrap_or_else(|e| panic!("download of {size} random bytes failed: {e}"));
+        assert!(
+            fs::read(&dest).unwrap() == data,
+            "{size} downloaded bytes differ"
+        );
+    }
+    assert!(!has_temp_files(&f.server.host(HOME)));
+    assert!(f.session.is_connected());
+    // The first session survived every transfer.
+    assert_eq!(f.server.shared.ssh_connections.load(Ordering::SeqCst), 1);
+    f.ssh.disconnect_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn incompressible_files_survive_zlib_openssh_compression() {
+    incompressible_files_round_trip(russh::compression::ZLIB_LEGACY).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn incompressible_files_survive_zlib_compression() {
+    incompressible_files_round_trip(russh::compression::ZLIB).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1626,8 +1725,14 @@ async fn upload_and_download_folders_recursively_with_progress_and_empty_dirs() 
 
     let remote_root = f.server.host("/home/alice/project");
     assert!(remote_root.join("empty_sub").is_dir());
-    assert_eq!(fs::read(remote_root.join("README.md")).unwrap(), b"# Project\n");
-    assert_eq!(fs::read(remote_root.join("src/main.bin")).unwrap(), main_bytes);
+    assert_eq!(
+        fs::read(remote_root.join("README.md")).unwrap(),
+        b"# Project\n"
+    );
+    assert_eq!(
+        fs::read(remote_root.join("src/main.bin")).unwrap(),
+        main_bytes
+    );
     assert_eq!(
         fs::read(remote_root.join("src/nested/app.toml")).unwrap(),
         nested_bytes
@@ -1717,7 +1822,10 @@ async fn folder_transfer_conflicts_merge_and_safety_checks() {
         .await
         .unwrap_err();
     assert!(matches!(err, SftpError::AlreadyExists(_)), "{err:?}");
-    assert_eq!(fs::read(remote_bundle.join("shared.txt")).unwrap(), b"old-content");
+    assert_eq!(
+        fs::read(remote_bundle.join("shared.txt")).unwrap(),
+        b"old-content"
+    );
 
     // With Overwrite, merges into existing remote folder, replacing conflicts and keeping extras.
     f.sftp
@@ -1731,9 +1839,18 @@ async fn folder_transfer_conflicts_merge_and_safety_checks() {
         .wait()
         .await
         .expect("merge upload");
-    assert_eq!(fs::read(remote_bundle.join("shared.txt")).unwrap(), b"new-content");
-    assert_eq!(fs::read(remote_bundle.join("keep.txt")).unwrap(), b"keep-me");
-    assert_eq!(fs::read(remote_bundle.join("sub/added.txt")).unwrap(), b"added");
+    assert_eq!(
+        fs::read(remote_bundle.join("shared.txt")).unwrap(),
+        b"new-content"
+    );
+    assert_eq!(
+        fs::read(remote_bundle.join("keep.txt")).unwrap(),
+        b"keep-me"
+    );
+    assert_eq!(
+        fs::read(remote_bundle.join("sub/added.txt")).unwrap(),
+        b"added"
+    );
 
     // Uploading a folder onto a remote regular file or symlink is always refused.
     fs::write(f.server.host("/home/alice/regular"), b"x").unwrap();
@@ -1788,7 +1905,10 @@ async fn folder_transfer_conflicts_merge_and_safety_checks() {
         .await
         .unwrap_err();
     assert!(matches!(err, SftpError::AlreadyExists(_)), "{err:?}");
-    assert_eq!(fs::read(local_bundle.join("shared.txt")).unwrap(), b"local-old");
+    assert_eq!(
+        fs::read(local_bundle.join("shared.txt")).unwrap(),
+        b"local-old"
+    );
 
     f.sftp
         .start_download_dir(
@@ -1801,10 +1921,19 @@ async fn folder_transfer_conflicts_merge_and_safety_checks() {
         .wait()
         .await
         .expect("merge download");
-    assert_eq!(fs::read(local_bundle.join("shared.txt")).unwrap(), b"new-content");
+    assert_eq!(
+        fs::read(local_bundle.join("shared.txt")).unwrap(),
+        b"new-content"
+    );
     assert_eq!(fs::read(local_bundle.join("keep.txt")).unwrap(), b"keep-me");
-    assert_eq!(fs::read(local_bundle.join("local_only.txt")).unwrap(), b"stay");
-    assert_eq!(fs::read(local_bundle.join("sub/added.txt")).unwrap(), b"added");
+    assert_eq!(
+        fs::read(local_bundle.join("local_only.txt")).unwrap(),
+        b"stay"
+    );
+    assert_eq!(
+        fs::read(local_bundle.join("sub/added.txt")).unwrap(),
+        b"added"
+    );
 
     // Downloading a folder onto a local symlink is refused even with Overwrite.
     let local_link = local.path().join("local_dir_link");

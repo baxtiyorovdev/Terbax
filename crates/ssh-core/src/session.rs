@@ -14,8 +14,9 @@ use crate::jump::{JumpHost, hop_label, validate_chain};
 use crate::known_hosts::{HostKeyInfo, HostKeySecurityWarning, HostKeyVerifier};
 use crate::login::Login;
 use crate::proxy::{normalize_proxy_command, spawn_proxy_command, validate_proxy_command};
-use russh::client::{self, DisconnectReason, Handle, Msg};
-use russh::keys::ssh_key::{Algorithm, PublicKey};
+use russh::client::{self, ChannelOpenHandle, DisconnectReason, Handle, Msg};
+use russh::keys::PublicKeyOrCertificate;
+use russh::keys::ssh_key::Algorithm;
 use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, Pty, Sig};
 use std::borrow::Cow;
 use std::fmt;
@@ -833,8 +834,16 @@ impl client::Handler for SshClientHandler {
 
     async fn check_server_key(
         &mut self,
-        server_public_key: &PublicKey,
+        server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        // Host certificates are never offered, so a server has no reason to send one.
+        let PublicKeyOrCertificate::PublicKey {
+            key: server_public_key,
+            ..
+        } = server_public_key
+        else {
+            return Ok(false);
+        };
         let session_id = self.session_id.clone();
         let events_tx = self.events_tx.clone();
         let state_tx = self.state_tx.clone();
@@ -927,16 +936,12 @@ impl client::Handler for SshClientHandler {
         connected_port: u32,
         _originator_address: &str,
         _originator_port: u32,
+        reply: ChannelOpenHandle,
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
-        match &self.remote_routes {
-            Some(routes) => routes.dispatch(channel, connected_port),
-            None => {
-                // Never accept server-initiated tunnels we did not request.
-                tokio::spawn(async move {
-                    let _ = channel.close().await;
-                });
-            }
+        // Tunnels we did not request are refused by dropping `reply`.
+        if let Some(routes) = &self.remote_routes {
+            routes.dispatch(channel, connected_port, reply);
         }
         Ok(())
     }
@@ -948,7 +953,7 @@ type SharedHandle = Arc<AsyncRwLock<ClientHandle>>;
 /// Shared, cloneable access to a session's live transport.
 ///
 /// The `russh` handle sits behind an async `RwLock`: channel opens take a shared lock,
-/// while `tcpip-forward` requests (which require `&mut Handle`) take it exclusively.
+/// while `tcpip-forward` requests take it exclusively, one at a time.
 /// Forward listener tasks hold a clone so each new tunnel uses whatever transport is live.
 #[derive(Clone)]
 pub(crate) struct TransportCell {
@@ -1059,7 +1064,7 @@ impl TransportCell {
     /// (`0` when the requested non-zero port was granted as-is).
     pub(crate) async fn tcpip_forward(&self, address: &str, port: u32) -> Result<u32, SshError> {
         let handle = self.active().await?;
-        let mut guard = handle.write().await;
+        let guard = handle.write().await;
         timeout(
             DIRECT_TCPIP_OPEN_TIMEOUT,
             guard.tcpip_forward(address, port),
@@ -1906,6 +1911,12 @@ impl SshSession {
             ..client::Config::default()
         };
         russh_config.preferred.compression = self.config.compression.algorithms();
+        // russh no longer offers these by default, but some old servers have nothing newer.
+        russh_config
+            .preferred
+            .mac
+            .to_mut()
+            .extend([russh::mac::HMAC_SHA1_ETM, russh::mac::HMAC_SHA1]);
         let known = self.verifier.known_algorithms(&hop.hostname, hop.port)?;
         prefer_known_host_keys(russh_config.preferred.key.to_mut(), &known);
         if russh_config.channel_buffer_size == 0 {

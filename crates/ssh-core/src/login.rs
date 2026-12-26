@@ -11,9 +11,10 @@ use crate::interactive::{
 use crate::session::PromptTimer;
 use crypto::SecretBytes;
 use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse};
-use russh::keys::ssh_key::{Algorithm, HashAlg, PublicKey};
+use russh::keys::agent::AgentIdentity;
+use russh::keys::ssh_key::{Algorithm, HashAlg};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg};
-use russh::{CryptoVec, MethodKind, Signer};
+use russh::{MethodKind, Signer};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::error::Elapsed;
@@ -351,12 +352,18 @@ struct TimedSigner<'a> {
 impl Signer for TimedSigner<'_> {
     type Error = AgentSignError;
 
-    async fn auth_publickey_sign(
+    async fn auth_sign(
         &mut self,
-        key: &PublicKey,
+        key: &AgentIdentity,
         hash_alg: Option<HashAlg>,
-        to_sign: CryptoVec,
-    ) -> Result<CryptoVec, Self::Error> {
+        to_sign: Vec<u8>,
+    ) -> Result<Vec<u8>, Self::Error> {
+        let AgentIdentity::PublicKey { key, .. } = key else {
+            // Logins offer plain agent keys only.
+            return Err(AgentSignError::Agent(
+                "certificates of the SSH agent are not supported".to_owned(),
+            ));
+        };
         self.timer.open();
         let signed = self.agent.sign_request(key, hash_alg, to_sign).await;
         self.timer.close();

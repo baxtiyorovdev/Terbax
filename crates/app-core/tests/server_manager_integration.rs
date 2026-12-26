@@ -21,9 +21,9 @@ use app_core::{
 };
 use crypto::SecretBytes;
 use platform::{AppDirectories, InMemorySecretStore, PlatformContext, PlatformKind};
-use russh::keys::ssh_key::{HashAlg, PublicKey};
-use russh::server::{Auth, Msg, Server as _, Session};
-use russh::{Channel, ChannelId, CryptoVec, MethodKind, MethodSet, Pty};
+use russh::keys::ssh_key::HashAlg;
+use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session, VerifiedPublicKey};
+use russh::{Channel, ChannelId, MethodKind, MethodSet, Pty};
 use ssh_core::{
     AuthCredentials, ConnectionState, HostKeyDecision, HostKeyPromptHandler,
     HostKeyVerificationRequest,
@@ -102,9 +102,9 @@ impl russh::server::Handler for ServerManagerTestHandler {
     async fn auth_publickey(
         &mut self,
         user: &str,
-        public_key: &PublicKey,
+        key: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
-        let fp = public_key.fingerprint(HashAlg::Sha256).to_string();
+        let fp = key.public_key.fingerprint(HashAlg::Sha256).to_string();
         if self
             .state
             .authorized_keys
@@ -125,9 +125,11 @@ impl russh::server::Handler for ServerManagerTestHandler {
     async fn channel_open_session(
         &mut self,
         _channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
-        Ok(true)
+    ) -> Result<(), Self::Error> {
+        reply.accept().await;
+        Ok(())
     }
 
     async fn pty_request(
@@ -153,7 +155,7 @@ impl russh::server::Handler for ServerManagerTestHandler {
         let count = self.state.shell_opens.fetch_add(1, Ordering::AcqRel) + 1;
         session.channel_success(channel)?;
         let banner = format!("welcome-{}#shell-{count}$ ", self.state.server_tag);
-        session.data(channel, CryptoVec::from_slice(banner.as_bytes()))?;
+        session.data(channel, banner.into_bytes())?;
         Ok(())
     }
 
@@ -168,7 +170,7 @@ impl russh::server::Handler for ServerManagerTestHandler {
                 let cmd = String::from_utf8_lossy(&self.line_buf).trim().to_owned();
                 self.line_buf.clear();
                 let reply = format!("\r\n[{}]:{cmd}\r\n$ ", self.state.server_tag);
-                session.data(channel, CryptoVec::from_slice(reply.as_bytes()))?;
+                session.data(channel, reply.into_bytes())?;
             } else {
                 self.line_buf.push(b);
             }

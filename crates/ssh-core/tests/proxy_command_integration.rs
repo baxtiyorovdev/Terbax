@@ -7,8 +7,8 @@
 
 use crypto::SecretBytes;
 use russh::keys::PrivateKey;
-use russh::server::{Auth, Msg, Server as _, Session};
-use russh::{Channel, ChannelId, CryptoVec, MethodKind, MethodSet};
+use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session};
+use russh::{Channel, ChannelId, MethodKind, MethodSet};
 use ssh_core::{
     AuthCredentials, ConnectionConfig, ConnectionState, HostKeyDecision, HostKeyPromptHandler,
     HostKeySecurityWarning, HostKeyVerificationRequest, HostKeyVerifier, JumpHost, SharedRuntime,
@@ -168,9 +168,11 @@ impl russh::server::Handler for Handler {
     async fn channel_open_session(
         &mut self,
         _channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
-        Ok(true)
+    ) -> Result<(), Self::Error> {
+        reply.accept().await;
+        Ok(())
     }
 
     async fn channel_open_direct_tcpip(
@@ -180,15 +182,16 @@ impl russh::server::Handler for Handler {
         port_to_connect: u32,
         _originator_address: &str,
         _originator_port: u32,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<(), Self::Error> {
         self.state
             .direct_tcpip_targets
             .lock()
             .unwrap()
             .push((host_to_connect.to_owned(), port_to_connect));
         let Ok(port) = u16::try_from(port_to_connect) else {
-            return Ok(false);
+            return Ok(());
         };
         let Ok(Ok(mut tcp)) = timeout(
             IO_TIMEOUT,
@@ -196,13 +199,14 @@ impl russh::server::Handler for Handler {
         )
         .await
         else {
-            return Ok(false);
+            return Ok(());
         };
+        reply.accept().await;
         tokio::spawn(async move {
             let mut stream = channel.into_stream();
             let _ = copy_bidirectional(&mut stream, &mut tcp).await;
         });
-        Ok(true)
+        Ok(())
     }
 
     async fn exec_request(
@@ -217,7 +221,7 @@ impl russh::server::Handler for Handler {
             "user={}:cmd={cmd}\n",
             self.user.as_deref().unwrap_or("unknown")
         );
-        session.data(channel, CryptoVec::from_slice(out.as_bytes()))?;
+        session.data(channel, out.into_bytes())?;
         session.exit_status_request(channel, 0)?;
         session.eof(channel)?;
         session.close(channel)?;
@@ -246,7 +250,7 @@ impl russh::server::Handler for Handler {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         if self.subsystem_channels.contains_key(&channel) {
-            session.data(channel, CryptoVec::from_slice(data))?;
+            session.data(channel, data.to_vec())?;
         }
         Ok(())
     }
@@ -376,7 +380,10 @@ async fn test_direct_ssh_and_subsystem_over_proxy_command() {
         .expect("SSH connect over ProxyCommand succeeds");
 
     assert_eq!(session.state(), ConnectionState::Connected);
-    assert_eq!(session.info().proxy_command.as_deref(), Some(proxy_cmd.as_str()));
+    assert_eq!(
+        session.info().proxy_command.as_deref(),
+        Some(proxy_cmd.as_str())
+    );
     assert_eq!(
         *prompt.seen.lock().unwrap(),
         vec![("127.0.0.1".to_owned(), server.port())]
@@ -406,7 +413,11 @@ async fn test_direct_ssh_and_subsystem_over_proxy_command() {
 
     // Also prove traffic genuinely goes through ProxyCommand (not direct TCP) by using a
     // non-routable logical hostname while ProxyCommand routes directly to our local test server.
-    let proxy_redirect = format!("{} --relay 127.0.0.1 {}", current_exe_quoted(), server.port());
+    let proxy_redirect = format!(
+        "{} --relay 127.0.0.1 {}",
+        current_exe_quoted(),
+        server.port()
+    );
     let redirected = manager
         .connect_with_credentials(
             ConnectionConfig::new("nonexistent.invalid", 2222, "alice")
@@ -461,7 +472,11 @@ async fn test_jump_host_first_hop_uses_proxy_command() {
     let prompt = Arc::new(RecordingPrompt::default());
     let (manager, _) = build_manager(Arc::clone(&prompt));
 
-    let bastion_proxy = format!("{} --relay 127.0.0.1 {}", current_exe_quoted(), bastion.port());
+    let bastion_proxy = format!(
+        "{} --relay 127.0.0.1 {}",
+        current_exe_quoted(),
+        bastion.port()
+    );
     let config = ConnectionConfig::new("127.0.0.1", target.port(), "bob")
         .with_connect_timeout(IO_TIMEOUT)
         .with_jump_hosts(vec![

@@ -15,8 +15,10 @@ use app_core::{
 use crypto::SecretBytes;
 use platform::{AppDirectories, InMemorySecretStore, PlatformContext, PlatformKind};
 use russh::keys::PrivateKey;
-use russh::server::{Auth, Msg, Server as _, Session};
-use russh::{Channel, ChannelId, CryptoVec, MethodKind, MethodSet, Pty};
+use russh::keys::ssh_key::getrandom::SysRng;
+use russh::keys::ssh_key::rand_core::UnwrapErr;
+use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session};
+use russh::{Channel, ChannelId, MethodKind, MethodSet, Pty};
 use ssh_core::{
     AuthCredentials, ChannelInteractiveAuthHandler, ForwardState, HostKeyDecision,
     HostKeyPromptHandler, HostKeyVerificationRequest, InteractiveAuthHandler,
@@ -95,9 +97,11 @@ impl russh::server::Handler for TestHandler {
     async fn channel_open_session(
         &mut self,
         _channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
-        Ok(true)
+    ) -> Result<(), Self::Error> {
+        reply.accept().await;
+        Ok(())
     }
 
     async fn channel_open_direct_tcpip(
@@ -107,8 +111,9 @@ impl russh::server::Handler for TestHandler {
         port_to_connect: u32,
         _originator_address: &str,
         _originator_port: u32,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<(), Self::Error> {
         self.state
             .telemetry
             .lock()
@@ -116,7 +121,7 @@ impl russh::server::Handler for TestHandler {
             .direct_tcpip_targets
             .push((host_to_connect.to_owned(), port_to_connect));
         let Ok(port) = u16::try_from(port_to_connect) else {
-            return Ok(false);
+            return Ok(());
         };
         let Ok(Ok(mut tcp)) = timeout(
             IO_TIMEOUT,
@@ -124,13 +129,14 @@ impl russh::server::Handler for TestHandler {
         )
         .await
         else {
-            return Ok(false);
+            return Ok(());
         };
+        reply.accept().await;
         tokio::spawn(async move {
             let mut stream = channel.into_stream();
             let _ = copy_bidirectional(&mut stream, &mut tcp).await;
         });
-        Ok(true)
+        Ok(())
     }
 
     async fn pty_request(
@@ -178,7 +184,7 @@ impl russh::server::Handler for TestHandler {
     ) -> Result<(), Self::Error> {
         self.shell_channels.push(channel);
         session.channel_success(channel)?;
-        session.data(channel, CryptoVec::from_slice(b"test@host:~$ "))?;
+        session.data(channel, &b"test@host:~$ "[..])?;
         Ok(())
     }
 
@@ -211,7 +217,7 @@ impl russh::server::Handler for TestHandler {
                     .commands
                     .push(cmd.clone());
                 let reply = format!("\r\nran: {cmd}\r\ntest@host:~$ ");
-                session.data(channel, CryptoVec::from_slice(reply.as_bytes()))?;
+                session.data(channel, reply.into_bytes())?;
             } else {
                 self.line_buf.push(b);
             }
@@ -234,7 +240,7 @@ impl Drop for RunningServer {
 
 async fn start_server(username: &str, password: &str) -> RunningServer {
     let key = PrivateKey::random(
-        &mut russh::keys::ssh_key::rand_core::OsRng,
+        &mut UnwrapErr(SysRng),
         russh::keys::ssh_key::Algorithm::Ed25519,
     )
     .expect("server host key");
@@ -878,7 +884,11 @@ async fn proxy_command_persists_through_server_form_and_applies_to_ssh_and_sftp_
 
     // SFTP saved-host target with an ad-hoc ProxyCommand override overrides the saved one.
     match controller
-        .sftp_target_for_host_with_proxy(&host.id, None, Some("nc -X connect -x p:8080 %h %p".to_owned()))
+        .sftp_target_for_host_with_proxy(
+            &host.id,
+            None,
+            Some("nc -X connect -x p:8080 %h %p".to_owned()),
+        )
         .unwrap()
     {
         app_core::SftpHostTarget::Connect { session, .. } => {

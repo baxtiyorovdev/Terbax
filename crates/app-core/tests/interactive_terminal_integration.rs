@@ -20,8 +20,10 @@ use platform::{
     PlatformKind,
 };
 use russh::keys::PrivateKey;
-use russh::server::{Auth, Msg, Server as _, Session};
-use russh::{Channel, ChannelId, CryptoVec, Disconnect, MethodKind, MethodSet, Pty};
+use russh::keys::ssh_key::getrandom::SysRng;
+use russh::keys::ssh_key::rand_core::UnwrapErr;
+use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session};
+use russh::{Channel, ChannelId, Disconnect, MethodKind, MethodSet, Pty};
 use ssh_core::{
     AuthCredentials, HostKeyDecision, HostKeyPromptHandler, HostKeyVerificationRequest,
 };
@@ -103,14 +105,16 @@ impl russh::server::Handler for TerminalTestHandler {
     async fn channel_open_session(
         &mut self,
         _channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<(), Self::Error> {
         let drops = &self.state.drops_before_shell;
         if drops.load(Ordering::Acquire) > 0 {
             drops.fetch_sub(1, Ordering::AcqRel);
             return Err(russh::Error::Disconnect);
         }
-        Ok(true)
+        reply.accept().await;
+        Ok(())
     }
 
     async fn pty_request(
@@ -162,7 +166,7 @@ impl russh::server::Handler for TerminalTestHandler {
         // Send OSC 2 title + ANSI colored greeting prompt
         let banner =
             format!("\x1b]2;terbax-test-shell-{shell_num}\x07\x1b[1;32mterbax@test\x1b[0m:~$ ");
-        session.data(channel, CryptoVec::from_slice(banner.as_bytes()))?;
+        session.data(channel, banner.into_bytes())?;
         Ok(())
     }
 
@@ -181,12 +185,12 @@ impl russh::server::Handler for TerminalTestHandler {
                 0x03 => {
                     // Ctrl+C -> echo ^C and fresh prompt
                     self.line_buf.clear();
-                    session.data(channel, CryptoVec::from_slice(b"^C\r\nterbax@test:~$ "))?;
+                    session.data(channel, &b"^C\r\nterbax@test:~$ "[..])?;
                 }
                 b'\r' | b'\n' => {
                     let cmd = String::from_utf8_lossy(&self.line_buf).trim().to_owned();
                     self.line_buf.clear();
-                    session.data(channel, CryptoVec::from_slice(b"\r\n"))?;
+                    session.data(channel, &b"\r\n"[..])?;
 
                     match cmd.as_str() {
                         "flood" => {
@@ -195,7 +199,7 @@ impl russh::server::Handler for TerminalTestHandler {
                                 let line = format!(
                                     "\x1b[38;2;56;189;248mstream-line-{i:04}\x1b[0m payload\r\n"
                                 );
-                                session.data(channel, CryptoVec::from_slice(line.as_bytes()))?;
+                                session.data(channel, line.into_bytes())?;
                                 if i == 400
                                     && self
                                         .state
@@ -211,20 +215,14 @@ impl russh::server::Handler for TerminalTestHandler {
                                     return Ok(());
                                 }
                             }
-                            session.data(
-                                channel,
-                                CryptoVec::from_slice(b"FLOOD-DONE\r\nterbax@test:~$ "),
-                            )?;
+                            session.data(channel, &b"FLOOD-DONE\r\nterbax@test:~$ "[..])?;
                         }
                         "drop" => {
                             session.disconnect(Disconnect::ConnectionLost, "network drop", "en")?;
                             return Ok(());
                         }
                         "mouse" => {
-                            session.data(
-                                channel,
-                                CryptoVec::from_slice(b"\x1b[?1049h\x1b[?1000;1006hMOUSE-ON"),
-                            )?;
+                            session.data(channel, &b"\x1b[?1049h\x1b[?1000;1006hMOUSE-ON"[..])?;
                         }
                         "exit" => {
                             session.exit_status_request(channel, 0)?;
@@ -233,7 +231,7 @@ impl russh::server::Handler for TerminalTestHandler {
                         }
                         other => {
                             let reply = format!("\x1b[33mran:\x1b[0m {other}\r\nterbax@test:~$ ");
-                            session.data(channel, CryptoVec::from_slice(reply.as_bytes()))?;
+                            session.data(channel, reply.into_bytes())?;
                         }
                     }
                 }
@@ -295,7 +293,7 @@ impl Drop for RunningServer {
 
 async fn start_terminal_server(password: &str) -> RunningServer {
     let server_key = PrivateKey::random(
-        &mut russh::keys::ssh_key::rand_core::OsRng,
+        &mut UnwrapErr(SysRng),
         russh::keys::ssh_key::Algorithm::Ed25519,
     )
     .expect("generate server host key");

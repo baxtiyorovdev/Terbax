@@ -4,10 +4,11 @@
 
 use crypto::SecretBytes;
 use russh::keys::signature::Signer as _;
-use russh::keys::ssh_key::rand_core::OsRng;
+use russh::keys::ssh_key::getrandom::SysRng;
+use russh::keys::ssh_key::rand_core::UnwrapErr;
 use russh::keys::ssh_key::{HashAlg, PublicKey};
 use russh::keys::{Algorithm, PrivateKey, ssh_encoding::Encode};
-use russh::server::{Auth, Response, Server as _};
+use russh::server::{Auth, PublicKeyOffer, Response, Server as _, VerifiedPublicKey};
 use russh::{MethodKind, MethodSet};
 use ssh_core::{
     AgentAuthProvider, AgentLocation, AuthCredentials, ChannelInteractiveAuthHandler,
@@ -79,18 +80,22 @@ impl russh::server::Handler for TestServer {
     async fn auth_publickey_offered(
         &mut self,
         user: &str,
-        key: &PublicKey,
+        offer: PublicKeyOffer<'_>,
     ) -> Result<Auth, Self::Error> {
-        let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
+        let fingerprint = offer.public_key.fingerprint(HashAlg::Sha256).to_string();
         self.offered.lock().expect("lock").push(fingerprint);
-        Ok(if self.is_known(key) {
+        Ok(if self.is_known(offer.public_key) {
             Auth::Accept
         } else {
             reject(Self::methods(user), false)
         })
     }
 
-    async fn auth_publickey(&mut self, user: &str, _key: &PublicKey) -> Result<Auth, Self::Error> {
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        _key: VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
         Ok(match user {
             "mfa" => reject(&[MethodKind::KeyboardInteractive], true),
             _ => Auth::Accept,
@@ -157,7 +162,7 @@ async fn start_server(key: Option<PublicKey>) -> (SocketAddr, TestServer) {
 }
 
 fn new_key() -> PrivateKey {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("generate key")
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).expect("generate key")
 }
 
 // ---------------------------------------------------------------------------

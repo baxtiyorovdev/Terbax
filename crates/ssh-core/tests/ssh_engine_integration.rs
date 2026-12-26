@@ -3,9 +3,9 @@
 use crypto::SecretBytes;
 use platform::InMemorySecretStore;
 use russh::keys::PrivateKey;
-use russh::keys::ssh_key::{HashAlg, PublicKey};
-use russh::server::{Auth, Msg, Server as _, Session};
-use russh::{Channel, ChannelId, CryptoVec, Disconnect, MethodKind, MethodSet, Pty};
+use russh::keys::ssh_key::HashAlg;
+use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session, VerifiedPublicKey};
+use russh::{Channel, ChannelId, Disconnect, MethodKind, MethodSet, Pty};
 use ssh_core::{
     AuthCredentials, AuthenticationProvider, ChannelHostKeyPromptHandler, ConnectionConfig,
     ConnectionState, HostKeyDecision, HostKeyPromptHandler, HostKeySecurityWarning,
@@ -113,7 +113,7 @@ impl russh::server::Handler for TestSshHandler {
     async fn auth_publickey(
         &mut self,
         user: &str,
-        public_key: &PublicKey,
+        key: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         if !self.state.allowed_methods.contains(&MethodKind::PublicKey) {
             return Ok(Auth::Reject {
@@ -121,7 +121,7 @@ impl russh::server::Handler for TestSshHandler {
                 partial_success: false,
             });
         }
-        let fp = public_key.fingerprint(HashAlg::Sha256).to_string();
+        let fp = key.public_key.fingerprint(HashAlg::Sha256).to_string();
         if self
             .state
             .authorized_key_fingerprints
@@ -141,9 +141,11 @@ impl russh::server::Handler for TestSshHandler {
     async fn channel_open_session(
         &mut self,
         _channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
-        Ok(true)
+    ) -> Result<(), Self::Error> {
+        reply.accept().await;
+        Ok(())
     }
 
     async fn pty_request(
@@ -198,7 +200,7 @@ impl russh::server::Handler for TestSshHandler {
             self.pty_size.0,
             self.pty_size.1
         );
-        session.data(channel, CryptoVec::from_slice(banner.as_bytes()))?;
+        session.data(channel, banner.into_bytes())?;
         Ok(())
     }
 
@@ -216,15 +218,15 @@ impl russh::server::Handler for TestSshHandler {
 
         if let Some(rest) = cmd.strip_prefix("echo ") {
             let out = format!("{rest}\n");
-            session.data(channel, CryptoVec::from_slice(out.as_bytes()))?;
+            session.data(channel, out.into_bytes())?;
             session.exit_status_request(channel, 0)?;
         } else if let Some(rest) = cmd.strip_prefix("stderr ") {
             let err_out = format!("{rest}\n");
-            session.extended_data(channel, 1, CryptoVec::from_slice(err_out.as_bytes()))?;
+            session.extended_data(channel, 1, err_out.into_bytes())?;
             session.exit_status_request(channel, 2)?;
         } else if cmd == "whoami" {
             let out = format!("{}\n", self.current_user.as_deref().unwrap_or("unknown"));
-            session.data(channel, CryptoVec::from_slice(out.as_bytes()))?;
+            session.data(channel, out.into_bytes())?;
             session.exit_status_request(channel, 0)?;
         } else if cmd == "disconnect-me" {
             session.disconnect(
@@ -236,11 +238,11 @@ impl russh::server::Handler for TestSshHandler {
         } else if let Some(ms_str) = cmd.strip_prefix("sleep ") {
             let ms = ms_str.trim().parse::<u64>().unwrap_or(500);
             sleep(Duration::from_millis(ms)).await;
-            session.data(channel, CryptoVec::from_slice(b"slept\n"))?;
+            session.data(channel, &b"slept\n"[..])?;
             session.exit_status_request(channel, 0)?;
         } else {
             let msg = format!("unknown command: {cmd}\n");
-            session.extended_data(channel, 1, CryptoVec::from_slice(msg.as_bytes()))?;
+            session.extended_data(channel, 1, msg.into_bytes())?;
             session.exit_status_request(channel, 127)?;
         }
 
@@ -261,15 +263,15 @@ impl russh::server::Handler for TestSshHandler {
             let line = String::from_utf8_lossy(&line_bytes).trim().to_owned();
             if line == "size" {
                 let reply = format!("size={}x{}\n", self.pty_size.0, self.pty_size.1);
-                session.data(channel, CryptoVec::from_slice(reply.as_bytes()))?;
+                session.data(channel, reply.into_bytes())?;
             } else if line == "exit" {
-                session.data(channel, CryptoVec::from_slice(b"bye\n"))?;
+                session.data(channel, &b"bye\n"[..])?;
                 session.exit_status_request(channel, 0)?;
                 session.eof(channel)?;
                 session.close(channel)?;
             } else {
                 let reply = format!("echo:{line}\n");
-                session.data(channel, CryptoVec::from_slice(reply.as_bytes()))?;
+                session.data(channel, reply.into_bytes())?;
             }
         }
         Ok(())

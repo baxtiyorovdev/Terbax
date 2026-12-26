@@ -49,7 +49,20 @@ keyring-core = "1.1.0"
 rfd = "0.18.0"
 ring = "0.17.14"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
-russh = { version = "0.55.0", default-features = false, features = ["ring", "flate2", "rsa"] }
+# russh compiles in only the algorithms enabled here; without these, servers that need
+# AES, DH, ECDSA host keys or HMAC-SHA1 can no longer be reached.
+russh = { version = "0.66.2", default-features = false, features = [
+    "ring",
+    "flate2",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "hash-sha1",
+    "kex-dh",
+    "kex-mlkem",
+    "key-ecdsa",
+    "key-encryption",
+    "key-rsa",
+] }
 russh-sftp = "4.0.0"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }

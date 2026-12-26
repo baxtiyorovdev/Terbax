@@ -4,9 +4,9 @@
 use app_core::{AppController, AppServices, SftpHostTarget};
 use crypto::SecretBytes;
 use platform::{AppDirectories, InMemorySecretStore, PlatformContext, PlatformKind};
-use russh::keys::ssh_key::{HashAlg, PublicKey};
-use russh::server::{Auth, Msg, Server as _, Session};
-use russh::{Channel, ChannelId, CryptoVec, MethodKind, MethodSet};
+use russh::keys::ssh_key::HashAlg;
+use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session, VerifiedPublicKey};
+use russh::{Channel, ChannelId, MethodKind, MethodSet};
 use ssh_core::{
     AuthCredentials, ConnectionState, HostKeyDecision, HostKeyPromptHandler,
     HostKeyVerificationRequest,
@@ -42,9 +42,9 @@ impl russh::server::Handler for AppCoreTestServer {
     async fn auth_publickey(
         &mut self,
         user: &str,
-        public_key: &PublicKey,
+        key: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
-        let fp = public_key.fingerprint(HashAlg::Sha256).to_string();
+        let fp = key.public_key.fingerprint(HashAlg::Sha256).to_string();
         if user == "ops" && self.authorized_fingerprints.contains(&fp) {
             Ok(Auth::Accept)
         } else {
@@ -55,9 +55,11 @@ impl russh::server::Handler for AppCoreTestServer {
     async fn channel_open_session(
         &mut self,
         _channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
-        Ok(true)
+    ) -> Result<(), Self::Error> {
+        reply.accept().await;
+        Ok(())
     }
 
     async fn exec_request(
@@ -69,7 +71,7 @@ impl russh::server::Handler for AppCoreTestServer {
         let cmd = String::from_utf8_lossy(data).trim().to_owned();
         session.channel_success(channel)?;
         let out = format!("app-core-exec:{cmd}\n");
-        session.data(channel, CryptoVec::from_slice(out.as_bytes()))?;
+        session.data(channel, out.into_bytes())?;
         session.exit_status_request(channel, 0)?;
         session.eof(channel)?;
         session.close(channel)?;

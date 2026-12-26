@@ -5,7 +5,6 @@
 //! a FIDO security key signature, and cannot list keys if the agent also holds a certificate.
 
 use crate::SshError;
-use russh::CryptoVec;
 use russh::keys::ssh_key::public::KeyData;
 use russh::keys::{Algorithm, HashAlg, PublicKey};
 use std::fmt;
@@ -138,7 +137,7 @@ impl SshAgent {
                 let name = if comment.is_empty() {
                     key.fingerprint(HashAlg::Sha256).to_string()
                 } else {
-                    comment.to_owned()
+                    comment.to_string()
                 };
                 Err(format!("the SSH agent refused to use the key `{name}`"))
             }
@@ -151,12 +150,10 @@ impl SshAgent {
         &mut self,
         key: &PublicKey,
         hash_alg: Option<HashAlg>,
-        mut request: CryptoVec,
-    ) -> Result<CryptoVec, String> {
+        mut request: Vec<u8>,
+    ) -> Result<Vec<u8>, String> {
         let signature = self.sign(key, hash_alg, &request).await?;
-        let mut field = Vec::with_capacity(signature.len() + 4);
-        put_string(&mut field, &signature);
-        request.extend(&field);
+        put_string(&mut request, &signature);
         Ok(request)
     }
 
@@ -343,7 +340,7 @@ mod tests {
             (&blob(SK_ED25519), "security\u{7} key"),
         ]);
         let keys = parse_identities(&reply).expect("valid reply");
-        let names: Vec<_> = keys.iter().map(|key| key.comment().to_owned()).collect();
+        let names: Vec<_> = keys.iter().map(|key| key.comment().to_string()).collect();
         assert_eq!(names, ["laptop", "security key"]);
         assert_eq!(keys[1].algorithm(), Algorithm::SkEd25519);
     }

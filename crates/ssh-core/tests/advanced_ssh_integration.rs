@@ -6,10 +6,11 @@
 
 use crypto::SecretBytes;
 use russh::keys::PrivateKey;
-use russh::keys::ssh_key::rand_core::OsRng;
+use russh::keys::ssh_key::getrandom::SysRng;
+use russh::keys::ssh_key::rand_core::UnwrapErr;
 use russh::keys::ssh_key::{Algorithm, EcdsaCurve, HashAlg};
-use russh::server::{Auth, Msg, Server as _, Session};
-use russh::{Channel, ChannelId, CryptoVec, MethodKind, MethodSet, Pty};
+use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session};
+use russh::{Channel, ChannelId, MethodKind, MethodSet, Pty};
 use ssh_core::{
     AuthCredentials, CompressionPreference, ConnectionConfig, ConnectionState, ForwardKind,
     ForwardSpec, ForwardState, HostKeyDecision, HostKeyPromptHandler, HostKeySecurityWarning,
@@ -104,9 +105,11 @@ impl russh::server::Handler for Handler {
     async fn channel_open_session(
         &mut self,
         _channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
-        Ok(true)
+    ) -> Result<(), Self::Error> {
+        reply.accept().await;
+        Ok(())
     }
 
     async fn channel_open_direct_tcpip(
@@ -116,8 +119,9 @@ impl russh::server::Handler for Handler {
         port_to_connect: u32,
         _originator_address: &str,
         _originator_port: u32,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<(), Self::Error> {
         self.state
             .telemetry
             .lock()
@@ -125,7 +129,7 @@ impl russh::server::Handler for Handler {
             .direct_tcpip_targets
             .push((host_to_connect.to_owned(), port_to_connect));
         let Ok(port) = u16::try_from(port_to_connect) else {
-            return Ok(false);
+            return Ok(());
         };
         // Connect synchronously so unreachable targets are refused like OpenSSH does.
         let Ok(Ok(mut tcp)) = timeout(
@@ -134,13 +138,14 @@ impl russh::server::Handler for Handler {
         )
         .await
         else {
-            return Ok(false);
+            return Ok(());
         };
+        reply.accept().await;
         tokio::spawn(async move {
             let mut stream = channel.into_stream();
             let _ = copy_bidirectional(&mut stream, &mut tcp).await;
         });
-        Ok(true)
+        Ok(())
     }
 
     async fn tcpip_forward(
@@ -250,7 +255,7 @@ impl russh::server::Handler for Handler {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
-        session.data(channel, CryptoVec::from_slice(b"ready\n"))?;
+        session.data(channel, &b"ready\n"[..])?;
         Ok(())
     }
 
@@ -269,7 +274,7 @@ impl russh::server::Handler for Handler {
         } else {
             format!("unknown: {cmd}\n")
         };
-        session.data(channel, CryptoVec::from_slice(out.as_bytes()))?;
+        session.data(channel, out.into_bytes())?;
         session.exit_status_request(channel, 0)?;
         session.eof(channel)?;
         session.close(channel)?;
@@ -295,6 +300,14 @@ impl TestServer {
 
     /// `fingerprint` is that of the first key.
     async fn start_with_keys(users: &[(&str, &str)], keys: Vec<PrivateKey>) -> Self {
+        Self::start_with(users, keys, russh::Preferred::default()).await
+    }
+
+    async fn start_with(
+        users: &[(&str, &str)],
+        keys: Vec<PrivateKey>,
+        preferred: russh::Preferred,
+    ) -> Self {
         let key = &keys[0];
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
         let state = ServerState {
@@ -312,6 +325,7 @@ impl TestServer {
             auth_rejection_time_initial: Some(Duration::from_millis(0)),
             methods: MethodSet::from(&[MethodKind::Password][..]),
             keys,
+            preferred,
             ..russh::server::Config::default()
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1094,7 +1108,7 @@ async fn cancellation_aborts_jump_chain_during_host_key_prompt() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn additional_host_key_does_not_look_like_a_changed_one() {
-    let key = |algorithm| PrivateKey::random(&mut OsRng, algorithm).unwrap();
+    let key = |algorithm| PrivateKey::random(&mut UnwrapErr(SysRng), algorithm).unwrap();
     let ecdsa = key(Algorithm::Ecdsa {
         curve: EcdsaCurve::NistP256,
     });
@@ -1163,6 +1177,35 @@ async fn stopping_a_forward_cancels_in_flight_tunnels() {
 // ---------------------------------------------------------------------------
 // Connection options
 // ---------------------------------------------------------------------------
+
+/// `russh` compiles most algorithms in only on request (see the workspace `Cargo.toml`) and
+/// no longer offers HMAC-SHA1 by default, so an upgrade can lock out older servers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn servers_with_only_older_algorithms_stay_reachable() {
+    use russh::{cipher, kex, mac};
+    for (kex, cipher, mac) in [
+        (kex::DH_G14_SHA256, cipher::AES_128_CTR, mac::HMAC_SHA1),
+        (kex::DH_G16_SHA512, cipher::AES_256_CTR, mac::HMAC_SHA1_ETM),
+        (kex::CURVE25519, cipher::AES_256_GCM, mac::HMAC_SHA256),
+    ] {
+        let key = PrivateKey::random(
+            &mut UnwrapErr(SysRng),
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP256,
+            },
+        )
+        .unwrap();
+        let preferred = russh::Preferred {
+            kex: vec![kex].into(),
+            cipher: vec![cipher].into(),
+            mac: vec![mac].into(),
+            ..russh::Preferred::default()
+        };
+        let server = TestServer::start_with(&[("alice", "pw-alice")], vec![key], preferred).await;
+        let (manager, _) = manager_with(CountingPrompt::trusting());
+        connect_direct(&manager, &server).await;
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn compression_terminal_type_and_environment_are_applied() {

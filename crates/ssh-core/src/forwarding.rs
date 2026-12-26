@@ -17,7 +17,7 @@ use crate::SshError;
 use crate::cancel::CancellationToken;
 use crate::session::TransportCell;
 use russh::Channel;
-use russh::client::Msg;
+use russh::client::{ChannelOpenHandle, Msg};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -408,28 +408,25 @@ impl RemoteRoutes {
     }
 
     /// Handles a server-initiated `forwarded-tcpip` channel: connects to the local target
-    /// registered for `connected_port` and pipes data, or closes unknown channels.
-    pub(crate) fn dispatch(&self, channel: Channel<Msg>, connected_port: u32) {
+    /// registered for `connected_port` and pipes data. Dropping `reply` refuses the channel.
+    pub(crate) fn dispatch(
+        &self,
+        channel: Channel<Msg>,
+        connected_port: u32,
+        reply: ChannelOpenHandle,
+    ) {
         let Some(route) = self.get(connected_port) else {
-            tokio::spawn(async move {
-                let _ = channel.close().await;
-            });
             return;
         };
         if route.cancel.is_cancelled() {
-            tokio::spawn(async move {
-                let _ = channel.close().await;
-            });
             return;
         }
         let Some(slot) = route.stats.try_acquire() else {
-            tokio::spawn(async move {
-                let _ = channel.close().await;
-            });
             return;
         };
         tokio::spawn(async move {
             let _slot = slot;
+            reply.accept().await;
             let target = (route.target_host.as_str(), route.target_port);
             let connect = tokio::select! {
                 biased;
