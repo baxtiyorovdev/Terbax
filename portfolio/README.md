@@ -1,69 +1,69 @@
-# Terbax: материалы для портфолио
+# Terbax: portfolio materials
 
-## Короткое описание
+## Short description
 
-**Terbax** — лёгкий SSH-клиент для компьютера и телефона на Rust. Терминал, SFTP, ключи и туннели в одном приложении, без аккаунта и облака.
+**Terbax** is a light SSH client for desktop and phone, written in Rust. Terminal, SFTP, keys and tunnels in one app, with no account and no cloud.
 
-## Полное описание
+## Full description
 
-**Terbax** — SSH-клиент для Windows, Linux и Android. В нём есть всё для ежедневной работы с серверами: терминал с вкладками, файловый менеджер SFTP, SSH-ключи, проброс портов и сохранённые команды. Регистрация не нужна, данные хранятся только на устройстве.
+**Terbax** is an SSH client for Windows, Linux and Android. It covers everyday work with servers: a tabbed terminal, an SFTP file manager, SSH keys, port forwarding and saved commands. There is no sign-up, and your data stays on your device.
 
-**Возможности**
+**Features**
 
-- Терминал xterm-256color: вкладки, поиск по истории, поддержка мыши в `htop`, `tmux` и `vim`, переподключение после обрыва связи.
-- SFTP в две панели: перетаскивание, права доступа и очередь передачи. Работает через уже открытую SSH-сессию.
-- Локальный, удалённый и SOCKS5-проброс портов, цепочки до 4 jump-хостов.
-- Группы, избранное, теги и импорт серверов из `~/.ssh/config`.
-- Зашифрованный бэкап в одном файле с предпросмотром перед восстановлением.
+- xterm-256color terminal: tabs, scrollback search, mouse support in `htop`, `tmux` and `vim`, and automatic reconnection after a lost connection.
+- Two-pane SFTP: drag and drop, permissions and a transfer queue. It reuses the open SSH session.
+- Local, remote and SOCKS5 port forwarding, and chains of up to 4 jump hosts.
+- Groups, favourites, tags and server import from `~/.ssh/config`.
+- Encrypted backup in a single file, with a preview before you restore.
 
-**Безопасность**
+**Security**
 
-- Приватные ключи лежат в системном хранилище: Windows Credential Manager, Secret Service или Android Keystore. Если его нет, Terbax создаёт своё, зашифрованное XChaCha20-Poly1305 с Argon2id.
-- Ключ каждого сервера проверяется. Если он изменился, соединение блокируется.
-- Обновления проверяются по подписи и SHA-256.
+- Private keys are kept in the system store: Windows Credential Manager, Secret Service or Android Keystore. If there is none, Terbax creates its own vault, encrypted with XChaCha20-Poly1305 and Argon2id.
+- Every server's key is checked. If it has changed, the connection is blocked.
+- Updates are verified by signature and SHA-256.
 
-**Как устроено**
+**How it is built**
 
-Проект разбит на независимые Rust-модули: SSH, SFTP, эмулятор терминала, ключи, хранилище, бэкап. Логика отделена от интерфейса, поэтому приложения для компьютера и Android работают на одном ядре.
+The project is split into independent Rust modules: SSH, SFTP, terminal emulator, keys, storage and backup. The logic is separate from the interface, so the desktop and Android apps share one core.
 
-**Стек:** Rust, Slint, Tokio, russh, SQLite, Kotlin (Android), GitHub Actions.
+**Stack:** Rust, Slint, Tokio, russh, SQLite, Kotlin (Android), GitHub Actions.
 
-**Ссылка:** https://github.com/baxtiyorovdev/Terbax
+**Link:** https://github.com/baxtiyorovdev/Terbax
 
-## Скриншоты
+## Screenshots
 
-### 1. Дашборд (`01-dashboard.png`)
+### 1. Dashboard (`01-dashboard.png`)
 
-**Коротко:** все серверы и активные сессии на одном экране.
+**Short:** All servers and active sessions on one screen.
 
-**Подробно:** сводка по серверам, группам, ключам и открытым сессиям. Отсюда можно подключиться к недавнему или избранному серверу либо ввести адрес в строке быстрого подключения.
+**Full:** An overview of servers, groups, keys and open sessions. Connect to a recent or favourite server from here, or type an address in the quick connect bar.
 
-### 2. Терминал (`02-terminal.png`)
+### 2. Terminal (`02-terminal.png`)
 
-**Коротко:** полноценный терминал с вкладками, `tmux` и `htop`.
+**Short:** A full terminal with tabs, `tmux` and `htop`.
 
-**Подробно:** три SSH-сессии во вкладках, в активной работает `tmux` с `htop` и историей Git. Справа данные сессии, настройки шрифта и сохранённые команды.
+**Full:** Three SSH sessions in tabs; the active one runs `tmux` with `htop` and a Git history. Session details, font settings and saved commands are on the right.
 
 ### 3. SFTP (`03-sftp.png`)
 
-**Коротко:** файлы компьютера и сервера рядом, с очередью передачи.
+**Short:** Local and server files side by side, with a transfer queue.
 
-**Подробно:** слева локальная папка, справа папка на сервере. Файлы можно перетаскивать между панелями, а внизу видны прогресс и скорость. Повторный вход не нужен: SFTP использует открытую SSH-сессию.
+**Full:** The local folder is on the left and the server folder is on the right. Drag files between the panes and follow progress and speed below. There is no second login, because SFTP uses the open SSH session.
 
-### 4. Проброс портов (`04-forwarding.png`)
+### 4. Port forwarding (`04-forwarding.png`)
 
-**Коротко:** SSH-туннели без длинных команд.
+**Short:** SSH tunnels without long commands.
 
-**Подробно:** локальные, удалённые и SOCKS5-правила сохраняются для каждого сервера и могут запускаться при подключении. Для активных туннелей видны соединения и трафик.
+**Full:** Local, remote and SOCKS5 rules are saved for each server and can start when you connect. Active tunnels show their connections and traffic.
 
-### 5. Сниппеты (`05-snippets.png`)
+### 5. Snippets (`05-snippets.png`)
 
-**Коротко:** частые команды запускаются в один клик.
+**Short:** Run frequent commands in one click.
 
-**Подробно:** библиотека команд с категориями и поиском. Команда отправляется в активный терминал, а опасные команды сначала требуют подтверждения.
+**Full:** A command library with categories and search. A command goes straight to the active terminal, and destructive ones ask for confirmation first.
 
-### 6. Мобильная версия (`06-mobile.png`)
+### 6. Mobile (`06-mobile.png`)
 
-**Коротко:** те же серверы, терминал и файлы на телефоне.
+**Short:** The same servers, terminal and files on your phone.
 
-**Подробно:** интерфейс Android-приложения для сенсорного экрана: список серверов, терминал с панелью клавиш `Esc`, `Tab`, `Ctrl` и файловый менеджер. Работает на том же Rust-ядре, что и версия для компьютера.
+**Full:** The Android app's touch interface: a server list, a terminal with an `Esc`, `Tab` and `Ctrl` key bar, and a file manager. It runs on the same Rust core as the desktop app.
