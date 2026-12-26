@@ -65,7 +65,8 @@ fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(rows))
 }
 
-/// Installs Snippets and Profiles & Forwarding callbacks on `window`.
+/// Installs Snippets and Profiles & Forwarding callbacks on `window` and loads the
+/// saved snippets.
 pub fn install(
     window: &MainWindow,
     controller: Rc<RefCell<AppController>>,
@@ -290,6 +291,10 @@ pub fn install(
     bind!(profiles.on_refresh_forwards, |win, ctx| {
         render_forwards(&win, ctx);
     });
+
+    // The sidebar count and the Terminal page panel show snippets before the Snippets
+    // page is ever opened.
+    refresh_snippets(window, &ctx);
 }
 
 /// Refreshes a Terminal sub-page when it becomes visible.
